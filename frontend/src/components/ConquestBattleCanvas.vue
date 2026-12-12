@@ -608,7 +608,7 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
     hitShake: 0,
     hitFlash: 0,
   });
-  if (!isBandit) playArenaSfx('shoot', muted.value);
+  if (!isBandit) playArenaSfx('march', muted.value);
   return true;
 }
 
@@ -1707,7 +1707,7 @@ function updateSimulation(dt) {
         }
         spawnMuzzleFlash(mx, my, ac.angle);
         spawnSmoke(mx, my, 3, true);
-        playArenaSfx('knock', muted.value);
+        playArenaSfx('cannon', muted.value);
       } else {
         ac.cd = 0.25;
       }
@@ -1788,7 +1788,9 @@ function updateSimulation(dt) {
             spawnMuzzleFlash(mx, my, node.cannonAngle);
             spawnSmoke(mx, my, 3, true);
             addScreenShake(3.2);
-            playArenaSfx('knock', muted.value);
+            playArenaSfx('cannon', muted.value);
+          } else {
+            playArenaSfx('shoot', muted.value);
           }
         } else {
           node.turretCd = 0.28;
@@ -2075,7 +2077,7 @@ function updateSimulation(dt) {
         spawnSmoke(target.x, target.y, 3, true);
         spawnRing(target.x, target.y, '#7ad4ff', targetR + 24);
         spawnFloat(target.x, target.y - targetR - 14, `🧱 TƯỜNG CHẶN ĐỨNG! (-${res.wallDamageDealt} HP · Còn ${res.nextWallHp}/${target.wallMaxHp})`, '#a8e2ff');
-        playArenaSfx('shield', muted.value);
+        playArenaSfx('wall_hit', muted.value);
       } else if (res.captured) {
         target.siegeShake = 1.35;
         target.burnTimer = 4.5;
@@ -2085,6 +2087,7 @@ function updateSimulation(dt) {
         spawnParticles(target.x, target.y, '#8a7a66', 16, 1.4, true);
         spawnParticles(target.x, target.y, c.color, 18, 1.35, true);
         spawnSmoke(target.x, target.y, 6, true);
+        if (res.wallBroken) playArenaSfx('wall_break', muted.value);
         playArenaSfx('capture', muted.value);
 
         if (attF && c.general) {
@@ -2166,7 +2169,7 @@ function updateSimulation(dt) {
           res.wallBroken ? `💥 VỠ TƯỜNG! Nhưng quân ${target.short} vẫn đẩy lùi địch!` : `🛡️ ${target.short} giữ vững!`,
           res.wallBroken ? '#ffbe6b' : '#a4d9f5'
         );
-        playArenaSfx('knock', muted.value);
+        playArenaSfx(res.wallBroken ? 'wall_break' : 'clash', muted.value);
       }
 
       refreshStationedIcons();
@@ -2200,7 +2203,7 @@ function updateSimulation(dt) {
         spawnSmoke(mx, my, 3, false);
         spawnRing(mx, my, '#ffbe55', 56);
         addScreenShake(5.2);
-        playArenaSfx('shield', muted.value);
+        playArenaSfx('clash', muted.value);
 
         if (!clashRes.winner) {
           spawnFloat(mx, my - 22, '⚔️ ĐỤNG ĐỘ DỌC ĐƯỜNG!', '#ffdd88');

@@ -78,6 +78,7 @@ const turnSide = ref('SOUTH');
 const selectedPieceId = ref(null);
 const hoveredAction = ref(null);
 const lastMove = ref(null);
+const impactCell = ref(null);
 const lastActionToast = ref('');
 const aiStrategyBadge = ref('');
 const moveLogs = ref([]);
@@ -282,6 +283,12 @@ function executeAction(pieceId, action, strategyLabel = '') {
   const res = applyChessAction(pieces.value, boardGrid.value, pieceId, action);
   pieces.value = res.pieces;
   lastMove.value = { fromR, fromC, toR: action.toRow, toC: action.toCol };
+  if (action.kind === 'ATTACK') {
+    impactCell.value = { r: action.toRow, c: action.toCol };
+    window.setTimeout(() => {
+      if (impactCell.value?.r === action.toRow && impactCell.value?.c === action.toCol) impactCell.value = null;
+    }, 450);
+  }
   aiStrategyBadge.value = strategyLabel || aiStrategyBadge.value;
   const logText = strategyLabel ? `[${strategyLabel}] ${res.log}` : res.log;
   lastActionToast.value = logText;
@@ -295,17 +302,23 @@ function executeAction(pieceId, action, strategyLabel = '') {
     text: logText,
   });
 
-  playArenaSfx(
-    action.kind === 'ATTACK' ? 'capture' : ['HEAL', 'EMBARK', 'DISEMBARK'].includes(action.kind) ? 'revive' : 'knock',
-    false
-  );
+  if (action.kind === 'ATTACK') {
+    const onFort = boardGrid.value?.[action.toRow]?.[action.toCol] === 'THANH_TRI';
+    const atkSfx = actor.type === 'PHAO_THACH' ? 'cannon' : ['CUNG_BINH', 'THUY_BINH'].includes(actor.type) ? 'shoot' : 'clash';
+    playArenaSfx(atkSfx, false);
+    if (onFort) playArenaSfx('wall_hit', false);
+  } else if (['HEAL', 'EMBARK', 'DISEMBARK'].includes(action.kind)) {
+    playArenaSfx('revive', false);
+  } else {
+    playArenaSfx('march', false);
+  }
 
   if (res.winner) {
     winnerSide.value = res.winner;
     const winName = res.winner === 'SOUTH' ? southRegion.value?.name : northRegion.value?.name;
     lastActionToast.value = `👑 ${winName?.toUpperCase()} TOÀN THẮNG TAM QUỐC ĐỊA KỲ!`;
     moveLogs.value.unshift({ id: 'win', side: 'SYS', text: lastActionToast.value });
-    playArenaSfx('drum', false);
+    playArenaSfx('capture', false);
     const sEmp = mp.season?.territories?.[regionSouthCode.value]?.dominantEmpireCode || regionSouthCode.value;
     const nEmp = mp.season?.territories?.[regionNorthCode.value]?.dominantEmpireCode || regionNorthCode.value;
     mp.reportSeasonBattle({
@@ -665,6 +678,7 @@ onBeforeUnmount(() => {
                   'is-embark': legalByCell.get(`${rIdx},${cIdx}`)?.kind === 'EMBARK',
                   'is-disembark': legalByCell.get(`${rIdx},${cIdx}`)?.kind === 'DISEMBARK',
                   'is-last': lastMove && ((lastMove.fromR === rIdx && lastMove.fromC === cIdx) || (lastMove.toR === rIdx && lastMove.toC === cIdx)),
+                  'is-impact-atk': impactCell && impactCell.r === rIdx && impactCell.c === cIdx,
                   'border-line': rIdx === 5,
                 }"
                 :title="`${String.fromCharCode(65 + cIdx)}${CHESS_BOARD.ROWS - rIdx} · ${CHESS_TERRAINS[terrainCode]?.name}: ${CHESS_TERRAINS[terrainCode]?.desc}`"
@@ -679,6 +693,7 @@ onBeforeUnmount(() => {
                 <div
                   v-if="pieceOn(rIdx, cIdx)"
                   class="chess-token"
+                  :data-ptype="pieceOn(rIdx, cIdx).type"
                   :class="[
                     pieceOn(rIdx, cIdx).side.toLowerCase(),
                     {
@@ -962,8 +977,8 @@ onBeforeUnmount(() => {
 .doc-list b{color:#f5dda4}
 
 /* === FULLSCREEN CHESS WAR ROOM 100% (14×12) === */
-.chess-fullscreen{position:fixed;inset:0;z-index:140;width:100vw;height:100vh;display:grid;grid-template-rows:44px minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden}
-.fs-topbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 10px;background:#16120d;border-bottom:1px solid #594930;white-space:nowrap}
+.chess-fullscreen{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:46px minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+.fs-topbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 10px;background:linear-gradient(180deg,#1c160f,#120e09);border-bottom:1px solid #594930;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
 .fs-sides{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden}
 .fs-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;background:#1d1711;border:1px solid #4c402d;font-size:.75rem;flex-shrink:0}
 .fs-chip.north{border-left:4px solid #3c86d4}
@@ -1001,7 +1016,15 @@ onBeforeUnmount(() => {
 [data-terrain=RUNG]{background:radial-gradient(circle at 30% 30%,#386b35,#1e3d1e 65%,#142914)}
 [data-terrain=SA_MAC]{background:repeating-linear-gradient(165deg,#b89752 0px,#b89752 9px,#9e7e3e 9px,#9e7e3e 16px)}
 [data-terrain=CAU_DA]{background:repeating-linear-gradient(90deg,#9c825a 0px,#9c825a 6px,#6b5538 6px,#6b5538 9px);border:1.5px solid #e5c685 !important}
-[data-terrain=THANH_TRI]{background:radial-gradient(circle at 50% 50%,#b07232,#6e3f18);border:2px solid #ffd96b !important;box-shadow:inset 0 0 12px rgba(255,217,107,.45)}
+[data-terrain=THANH_TRI]{background:linear-gradient(180deg,#52463a 0%,#3a3026 55%,#2b221a 100%);border:2px solid #ffd96b !important;box-shadow:inset 0 4px 0 #8a7965,inset 0 -3px 0 #1f1812,inset 0 0 14px rgba(255,214,96,.38)}
+[data-terrain=THANH_TRI]::before{content:'';position:absolute;top:0;left:4%;right:4%;height:5px;background:repeating-linear-gradient(90deg,#d9b86c 0,#d9b86c 6px,transparent 6px,transparent 11px);opacity:.9;pointer-events:none}
+.board-cell.is-impact-atk::after{content:'';position:absolute;inset:-4px;z-index:8;pointer-events:none;background:radial-gradient(circle,rgba(255,244,170,.95) 0%,rgba(255,112,42,.75) 45%,transparent 75%);animation:ch-hit .44s ease-out forwards}
+.board-cell.is-impact-atk .chess-token{animation:ch-shake .3s cubic-bezier(.36,.07,.19,.97)}
+@keyframes ch-shake{0%,100%{transform:translate3d(0,0,0)}20%{transform:translate3d(-5px,3px,0)}45%{transform:translate3d(5px,-3px,0)}70%{transform:translate3d(-3px,-2px,0)}85%{transform:translate3d(2px,2px,0)}}
+@keyframes ch-hit{0%{transform:scale(.45);opacity:1}60%{transform:scale(1.2);opacity:.9}100%{transform:scale(1.55);opacity:0}}
+@keyframes ch-king-glow{0%,100%{box-shadow:0 0 12px #ffe46b88}50%{box-shadow:0 0 20px #ffe46bee}}
+@keyframes ch-ship-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes ch-fire-pulse{0%,100%{box-shadow:0 3px 10px rgba(255,115,36,.45)}50%{box-shadow:0 0 16px rgba(255,152,58,.9)}}
 
 .board-cell:hover{box-shadow:inset 0 0 0 2px rgba(255,236,160,.65)}
 .board-cell.border-line{border-bottom:2px dashed rgba(255,228,130,.6)}
@@ -1019,8 +1042,12 @@ onBeforeUnmount(() => {
 .chess-token{position:relative;width:93%;height:93%;border-radius:50%;display:grid;justify-items:center;align-content:center;border:2.4px solid #f5dca0;box-shadow:0 3px 8px rgba(0,0,0,.78);transition:transform .12s ease;z-index:2}
 .chess-token.south{background:radial-gradient(circle at 35% 28%,#db5246,#731a15);border-color:#ffd08a}
 .chess-token.north{background:radial-gradient(circle at 35% 28%,#3c88d6,#143a68);border-color:#9ed6ff}
-.chess-token.is-king{border-width:3px;border-color:#ffe46b;box-shadow:0 0 13px #ffe46baa}
-.chess-token.is-ship{border-radius:14px;border-color:#7ce8ff;border-width:2.6px}
+.chess-token.is-king{border-width:3px;border-color:#ffe46b;animation:ch-king-glow 2.2s ease-in-out infinite}
+.chess-token.is-ship{border-radius:14px;border-color:#7ce8ff;border-width:2.6px;animation:ch-ship-bob 2s ease-in-out infinite}
+.chess-token[data-ptype=PHAO_THACH]{border-color:#ff9c42;animation:ch-fire-pulse 1.9s ease-in-out infinite}
+.chess-token[data-ptype=HO_VE]{border-color:#78d2ff}
+.chess-token[data-ptype=QUAN_Y]{border-color:#76f5b0}
+.chess-token[data-ptype=KY_BINH]{border-color:#ffe085}
 .chess-token.has-ambush{box-shadow:0 0 0 2px #6bf28f,0 3px 8px rgba(0,0,0,.8)}
 .chess-token.has-blitz{box-shadow:0 0 0 2px #66ecff,0 3px 8px rgba(0,0,0,.8)}
 .chess-token.selected{transform:scale(1.1);box-shadow:0 0 0 3px #ffe878,0 6px 14px #000;z-index:5}

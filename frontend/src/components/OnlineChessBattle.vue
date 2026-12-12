@@ -142,7 +142,7 @@ function concludeMatch(result) {
   toast.value = result.winnerSide === 'DRAW'
     ? '🤝 HAI BÊN ĐỒNG Ý HÒA — CHIA ĐÔI LÃNH THỔ 50/50!'
     : `👑 ${result.winnerName} CHIẾN THẮNG!`;
-  playArenaSfx('drum', false);
+  playArenaSfx('capture', false);
   emit('match-recorded', result);
   if (props.isHost && !props.spectator) {
     mp.sendPacket('MP_MATCH_END', { roomId: props.room.id, result });
@@ -178,7 +178,16 @@ function applyMoveLocal(pieceId, action, fromRemote = false) {
   selectedId.value = null;
   hoveredAction.value = null;
   logs.value.unshift({ id: `${Date.now()}-${Math.random()}`, side: actorSide, text: res.log });
-  playArenaSfx(action.kind === 'ATTACK' ? 'capture' : 'knock', false);
+  if (action.kind === 'ATTACK') {
+    const onFort = boardGrid.value?.[action.toRow]?.[action.toCol] === 'THANH_TRI';
+    const atkSfx = actor.type === 'PHAO_THACH' ? 'cannon' : ['CUNG_BINH', 'THUY_BINH'].includes(actor.type) ? 'shoot' : 'clash';
+    playArenaSfx(atkSfx, false);
+    if (onFort) playArenaSfx('wall_hit', false);
+  } else if (['HEAL', 'EMBARK', 'DISEMBARK'].includes(action.kind)) {
+    playArenaSfx('revive', false);
+  } else {
+    playArenaSfx('march', false);
+  }
 
   if (!fromRemote && !props.spectator) {
     mp.sendPacket('MP_CHESS_MOVE', { roomId: props.room.id, pieceId, action });
@@ -382,6 +391,7 @@ onBeforeUnmount(() => {
               <div
                 v-if="pieceOn(rIdx, cIdx)"
                 class="tok"
+                :data-ptype="pieceOn(rIdx, cIdx).type"
                 :class="[pieceOn(rIdx, cIdx).side.toLowerCase(), { selected: selectedId === pieceOn(rIdx, cIdx).id, king: pieceOn(rIdx, cIdx).type === 'CHU_CONG', ship: ['THUY_BINH', 'THUYEN_CHO'].includes(pieceOn(rIdx, cIdx).type) }]"
               >
                 <span class="lv">Lv{{ pieceOn(rIdx, cIdx).level }}</span>
@@ -457,8 +467,9 @@ onBeforeUnmount(() => {
 [data-terrain=BIEN]{background:repeating-linear-gradient(12deg,#134670 0,#134670 10px,#20669b 10px,#20669b 18px)}
 [data-terrain=RUNG]{background:radial-gradient(circle,#386b35,#162e16)}
 [data-terrain=SA_MAC]{background:#a68746}
-[data-terrain=CAU_DA]{background:#8c744e;border-color:#e5c685 !important}
-[data-terrain=THANH_TRI]{background:#8f5520;border:2px solid #ffd96b !important}
+[data-terrain=CAU_DA]{background:repeating-linear-gradient(90deg,#9c825a 0,#9c825a 6px,#6b5538 6px,#6b5538 9px);border-color:#e5c685 !important}
+[data-terrain=THANH_TRI]{background:linear-gradient(180deg,#52463a 0%,#3a3026 55%,#2b221a 100%);border:2px solid #ffd96b !important;box-shadow:inset 0 4px 0 #8a7965,inset 0 -3px 0 #1f1812,inset 0 0 14px rgba(255,214,96,.35)}
+[data-terrain=THANH_TRI]::before{content:'';position:absolute;top:0;left:4%;right:4%;height:5px;background:repeating-linear-gradient(90deg,#d9b86c 0,#d9b86c 6px,transparent 6px,transparent 11px);opacity:.9;pointer-events:none}
 .oc-cell.is-move{box-shadow:inset 0 0 0 2.5px #6ef5a4}
 .oc-cell.is-attack{box-shadow:inset 0 0 0 3px #ff5e52}
 .oc-cell.is-boat{box-shadow:inset 0 0 0 3px #4ef2ff}
@@ -467,12 +478,19 @@ onBeforeUnmount(() => {
 .oc-cell.is-impact-atk .tok{animation:chess-shake .3s cubic-bezier(.36,.07,.19,.97)}
 @keyframes chess-shake{0%,100%{transform:translate3d(0,0,0)}20%{transform:translate3d(-5px,3px,0)}45%{transform:translate3d(5px,-3px,0)}70%{transform:translate3d(-3px,-2px,0)}85%{transform:translate3d(2px,2px,0)}}
 @keyframes chess-hit{0%{transform:scale(.45);opacity:1}60%{transform:scale(1.2);opacity:.9}100%{transform:scale(1.55);opacity:0}}
+@keyframes tok-king-glow{0%,100%{box-shadow:0 4px 12px rgba(255,214,74,.45),inset 0 2px 5px rgba(255,250,210,.55)}50%{box-shadow:0 0 18px rgba(255,226,105,.88),inset 0 2px 6px rgba(255,255,230,.8)}}
+@keyframes tok-ship-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes tok-fire-pulse{0%,100%{box-shadow:0 3px 10px rgba(255,115,36,.45)}50%{box-shadow:0 0 16px rgba(255,152,58,.9)}}
 .ico{position:absolute;top:1px;left:2px;font-size:clamp(8px,.85vw,12px);opacity:.7;pointer-events:none}
 .tok{position:relative;width:93%;height:93%;border-radius:50%;display:grid;justify-items:center;align-content:center;border:2.4px solid #f5dca0;z-index:2;box-shadow:0 4px 8px rgba(0,0,0,.65),inset 0 2px 4px rgba(255,245,205,.32),inset 0 -3px 6px rgba(0,0,0,.45);transition:transform .14s ease,box-shadow .14s ease}
 .tok.south{background:radial-gradient(circle at 32% 24%,#eb6152,#6b1510 78%,#3b0907);border-color:#ffd08a}
 .tok.north{background:radial-gradient(circle at 32% 24%,#4b99eb,#143a68 78%,#0a1e38);border-color:#9ed6ff}
-.tok.king{border-width:3px;border-color:#ffe46b;box-shadow:0 4px 12px rgba(255,214,74,.4),inset 0 2px 5px rgba(255,250,210,.5)}
-.tok.ship{border-radius:12px;border-color:#7ce8ff}
+.tok.king{border-width:3px;border-color:#ffe46b;animation:tok-king-glow 2.2s ease-in-out infinite}
+.tok.ship{border-radius:12px;border-color:#7ce8ff;animation:tok-ship-bob 2s ease-in-out infinite}
+.tok[data-ptype=PHAO_THACH]{border-color:#ff9c42;animation:tok-fire-pulse 1.9s ease-in-out infinite}
+.tok[data-ptype=HO_VE]{border-color:#78d2ff}
+.tok[data-ptype=QUAN_Y]{border-color:#76f5b0}
+.tok[data-ptype=KY_BINH]{border-color:#ffe085}
 .tok.selected{transform:scale(1.1) translateY(-2px);box-shadow:0 8px 16px rgba(0,0,0,.7),0 0 0 3px #ffe878}
 .lv{position:absolute;top:-3px;right:-3px;padding:0 3px;border-radius:999px;background:#1a130b;border:1px solid #d9b86c;color:#ffe68a;font:800 .55rem sans-serif}
 .pass{position:absolute;top:-4px;left:-4px;width:21px;height:21px;border-radius:50%;background:#0e384a;border:1.5px solid #7ef0ff;font-size:.8rem;display:grid;place-items:center}
