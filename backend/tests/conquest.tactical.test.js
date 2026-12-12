@@ -2,13 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AMBUSH_RULES,
+  BATTLE_CALENDAR_CONSTANTS,
+  CITY_TIER_RULES,
   CONQUEST_CONSTANTS,
   CONQUEST_WEATHER_EVENTS,
   FOG_OF_WAR_RULES,
   buildTacticalTerrainFeatures,
   canDeployAmbushSquad,
+  computeBattleCalendar,
+  computeFactionModifiers,
   computePointTerrainEffect,
+  computeShiftedRiverPoints,
   evaluateNodeVisibility,
+  resolveMaritimeProfile,
 } from '../../frontend/src/data/conquestEngine.js';
 
 test('Sương Mù Chiến Tranh: ẩn quân số địch mặc định, lộ khi quân ta áp sát/mai phục và kích hoạt Thám Báo 7s khi địch áp đảo >= 1.5x', () => {
@@ -85,4 +91,46 @@ test('Mai Phục Dọc Đường kiểm tra chặt thành nối liền, quân t�
 
   const maxOut = canDeployAmbushSquad({ fromNode, toNode, factionId: 'F1', adjacency, existingAmbushes: AMBUSH_RULES.MAX_PER_FACTION, ratio: 0.5 });
   assert.equal(maxOut.ok, false);
+});
+
+test('Lịch Năm & 4 Mùa (Xuân/Hạ/Thu/Đông), 8 thời tiết, Sông đổi dòng, Biển Đảo thủy chiến & 4 Công Trình Phụ mới hoạt động chuẩn', () => {
+  const s1 = computeBattleCalendar(10);
+  assert.equal(s1.year, 1);
+  assert.equal(s1.season.code, 'XUAN');
+
+  const s2 = computeBattleCalendar(BATTLE_CALENDAR_CONSTANTS.SECONDS_PER_SEASON * 4 + 5);
+  assert.equal(s2.year, 2);
+  assert.equal(s2.season.code, 'XUAN');
+
+  // Nước Ròng sông cạn nhanh hơn Nước Lớn!
+  assert.ok(CONQUEST_WEATHER_EVENTS.NUOC_RONG.riverWidthScale < CONQUEST_WEATHER_EVENTS.NUOC_LEN.riverWidthScale);
+  assert.ok(CONQUEST_WEATHER_EVENTS.SUONG_MU.scoutRadius < 160);
+
+  // Vùng sát biển/ngoài đảo (Lâm Ấp / Giao Châu / Dương Châu) tạo Bờ Biển & Quần Đảo Thủy Chiến!
+  const seaProf = resolveMaritimeProfile(['TU_LE', 'LAM_AP']);
+  assert.equal(seaProf.coastal, true);
+  assert.equal(seaProf.islandHeavy, true);
+  const tf = buildTacticalTerrainFeatures(3200, 1800, { id: 'NAM_MAN' }, [{ code: 'IS1', tier: 'DO_THANH', x: 2850, y: 900 }], ['TU_LE', 'LAM_AP']);
+  assert.ok(tf.sea);
+  assert.ok(tf.sea.islands.length >= 1);
+
+  // Sông đổi dòng chảy làm dịch chuyển tọa độ lòng sông
+  const shifted = computeShiftedRiverPoints(tf.river, 3200, 1800, 1.2);
+  assert.notEqual(shifted[5].x, tf.river.points[5].x);
+
+  // 4 Công trình phụ mới (Bến Thủy Quân, Lò Rèn, Đài Phong Hỏa, Y Xá) cấp buff đúng!
+  assert.ok(CITY_TIER_RULES.BEN_THUY_QUAN && CITY_TIER_RULES.LO_REN && CITY_TIER_RULES.DAI_PHONG_HOA && CITY_TIER_RULES.Y_XA);
+  const mods = computeFactionModifiers(
+    { id: 'F1', militaryScore: 0 },
+    [
+      { ownerId: 'F1', tier: 'BEN_THUY_QUAN' },
+      { ownerId: 'F1', tier: 'LO_REN' },
+      { ownerId: 'F1', tier: 'DAI_PHONG_HOA' },
+      { ownerId: 'F1', tier: 'Y_XA' },
+    ]
+  );
+  assert.equal(mods.boatSpeedBonus, 0.35);
+  assert.equal(mods.scoutRangeBonus, 190);
+  assert.equal(mods.generalHealMult, 2.0);
+  assert.ok(mods.attackBonus >= 0.16);
 });

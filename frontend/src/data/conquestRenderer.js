@@ -294,6 +294,75 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
   const py = ux;
   const facing = ux < -0.15 ? -1 : 1;
 
+  // === NẾU ĐANG VƯỢT SÔNG HOẶC THỦY CHIẾN TRÊN BIỂN -> TỰ ĐỘNG HIỆN CHIẾN THUYỀN TAM QUỐC! ===
+  if (c.onWater) {
+    const ang = Math.atan2(uy, ux);
+    const bob = Math.sin(elapsed * 7 + c.phase) * 2.5;
+    const oar = Math.sin(elapsed * 12 + c.phase) * 0.45;
+    ctx.save();
+    ctx.translate(cx, cy + bob);
+    ctx.rotate(ang);
+    // Sóng nước rẽ chữ V phía sau thuyền
+    ctx.strokeStyle = 'rgba(205, 244, 255, 0.72)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(-10, -14); ctx.lineTo(-34, -24);
+    ctx.moveTo(-10, 14); ctx.lineTo(-34, 24);
+    ctx.stroke();
+    // 2 hàng mái chèo khua nước nhịp nhàng
+    ctx.strokeStyle = '#d9b572';
+    ctx.lineWidth = 2.6;
+    for (const ox of [-10, 0, 10]) {
+      ctx.beginPath();
+      ctx.moveTo(ox, -11); ctx.lineTo(ox - 8 + oar * 10, -23);
+      ctx.moveTo(ox, 11); ctx.lineTo(ox - 8 + oar * 10, 23);
+      ctx.stroke();
+    }
+    // Thân chiến thuyền gỗ mũi nhọn
+    ctx.fillStyle = c.hitFlash > 0 ? '#fff5cc' : '#5e3b1e';
+    ctx.strokeStyle = '#e5be6a';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(32, 0);
+    ctx.quadraticCurveTo(16, -15, -26, -11);
+    ctx.lineTo(-22, 0);
+    ctx.lineTo(-26, 11);
+    ctx.quadraticCurveTo(16, 15, 32, 0);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Cánh buồm chiến màu phe căng gió
+    ctx.fillStyle = c.color;
+    ctx.strokeStyle = '#fff0b8';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(2, -16);
+    ctx.quadraticCurveTo(15, 0, 2, 16);
+    ctx.lineTo(-6, 12);
+    ctx.quadraticCurveTo(2, 0, -6, -12);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+
+    if (c.general) {
+      drawGeneralUnit(ctx, c.general, cx + ux * 12, cy - 10 + bob, ux, uy, c.color, elapsed, 0.92, false);
+    }
+    const genTag = c.general ? `${GENERAL_GARRISON_BUFFS[c.general.role]?.auraTag?.slice(0, 2) || '⚔️'}` : '';
+    const badgeTxt = `⛵${genTag}${c.troops}`;
+    const bw = Math.max(70, badgeTxt.length * 18 + 24);
+    const badgeY = cy - 68;
+    ctx.fillStyle = 'rgba(8, 18, 28, 0.95)';
+    ctx.strokeStyle = c.hitFlash > 0 ? '#ff6a42' : '#7ae8ff';
+    ctx.lineWidth = 2.8;
+    ctx.fillRect(cx - bw / 2, badgeY, bw, 36);
+    ctx.strokeRect(cx - bw / 2, badgeY, bw, 36);
+    ctx.font = '900 26px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e8fbff';
+    ctx.fillText(badgeTxt, cx, badgeY + 18);
+    return;
+  }
+
   const soldierCount = Math.min(7, Math.max(3, Math.ceil(c.troops / 11)));
   const stride = elapsed * 15 + c.phase;
 
@@ -697,6 +766,65 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
       ctx.arc(x, y, r + 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
       ctx.stroke();
     }
+  } else if (node.tier === 'BEN_THUY_QUAN') {
+    // BẾN THỦY QUÂN: Cầu tàu gỗ + nhà kho bến cảng + mỏ neo xanh ngọc
+    const w = r * 1.62;
+    const h = r * 1.15;
+    ctx.fillStyle = '#243a47';
+    ctx.strokeStyle = '#7ce8ff';
+    ctx.lineWidth = 2.8;
+    ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    ctx.fillStyle = '#6e4926';
+    ctx.fillRect(x - w * 0.62, y + h * 0.25, w * 1.24, 12);
+    ctx.fillStyle = roofCol;
+    ctx.beginPath();
+    ctx.moveTo(x - 28, y + 4); ctx.lineTo(x, y - 24); ctx.lineTo(x + 28, y + 4);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  } else if (node.tier === 'LO_REN') {
+    // LÒ RÈN BINH KHÍ: Xưởng đá đen + ánh lửa lò nung đỏ rực!
+    const w = r * 1.6;
+    const h = r * 1.16;
+    ctx.fillStyle = '#2b2420';
+    ctx.strokeStyle = '#ff9d42';
+    ctx.lineWidth = 2.8;
+    ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    const glow = 14 + Math.sin(elapsed * 12) * 3;
+    ctx.fillStyle = 'rgba(255, 118, 30, 0.55)';
+    ctx.beginPath(); ctx.arc(x, y - 4, glow, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = roofCol;
+    ctx.beginPath();
+    ctx.moveTo(x - 30, y - 2); ctx.lineTo(x - 16, y - 24); ctx.lineTo(x + 16, y - 24); ctx.lineTo(x + 30, y - 2);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  } else if (node.tier === 'DAI_PHONG_HOA') {
+    // ĐÀI PHONG HỎA: Tháp đá cao + ngọn lửa báo hiệu cháy rực trên đỉnh!
+    ctx.fillStyle = stoneCol;
+    ctx.strokeStyle = '#ffe078';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(x - 24, y + 24); ctx.lineTo(x - 16, y - 24); ctx.lineTo(x + 16, y - 24); ctx.lineTo(x + 24, y + 24);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ff6a22';
+    ctx.beginPath();
+    ctx.arc(x, y - 28, 10 + Math.sin(elapsed * 15) * 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff09c';
+    ctx.beginPath(); ctx.arc(x, y - 28, 5, 0, Math.PI * 2); ctx.fill();
+  } else if (node.tier === 'Y_XA') {
+    // Y XÁ DÃ CHIẾN: Lều Quân Y mái ngọc bích + chữ thập cứu thương!
+    ctx.fillStyle = '#1d362d';
+    ctx.strokeStyle = '#8ef5be';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.ellipse(x, y + 4, r * 0.9, r * 0.65, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = roofCol;
+    ctx.beginPath();
+    ctx.moveTo(x - 26, y + 12); ctx.lineTo(x, y - 22); ctx.lineTo(x + 26, y + 12);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
   } else {
     // HUYỆN THÀNH: Tường đá vuông vức + lỗ châu mai + nha môn mái ngói màu phe + cổng thành!
     const w = r * 1.66;
@@ -945,16 +1073,79 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
 }
 
 /**
- * Vẽ Sông Chắn Ngang (tự mở rộng + cuộn sóng trắng khi Nước Lên!) & Dãy Núi Hiểm Yếu chiến lược!
+ * Vẽ Bờ Biển & Quần Đảo Thủy Chiến + Sông Đổi Dòng (Thủy Triều Nước Lớn / Nước Ròng!) + Dãy Núi Hiểm Yếu!
  */
-export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapsed = 0) {
+export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapsed = 0, W = 3200, H = 1800) {
   if (!terrainFeatures) return;
   const isFlood = weather?.code === 'NUOC_LEN';
+  const isLowTide = weather?.code === 'NUOC_RONG';
   const isSnow = weather?.code === 'BAO_TUYET';
 
+  // 0. VÙNG BIỂN ĐÔNG / HẢI ĐẢO (cho các vùng sát biển & hải đảo -> Thủy chiến 100%!)
+  const sea = terrainFeatures.sea;
+  if (sea?.coastPoints?.length >= 2) {
+    ctx.save();
+    // Bãi cát vàng ven bờ biển
+    ctx.beginPath();
+    ctx.moveTo(sea.coastPoints[0].x - 24, sea.coastPoints[0].y);
+    for (let i = 1; i < sea.coastPoints.length; i += 1) {
+      ctx.lineTo(sea.coastPoints[i].x - 24, sea.coastPoints[i].y);
+    }
+    ctx.lineTo(W + 40, H + 40);
+    ctx.lineTo(W + 40, -40);
+    ctx.closePath();
+    ctx.fillStyle = isLowTide ? 'rgba(205, 178, 118, 0.72)' : 'rgba(182, 154, 102, 0.56)';
+    ctx.fill();
+
+    // Mặt biển xanh sâu
+    ctx.beginPath();
+    ctx.moveTo(sea.coastPoints[0].x, sea.coastPoints[0].y);
+    for (let i = 1; i < sea.coastPoints.length; i += 1) {
+      ctx.lineTo(sea.coastPoints[i].x, sea.coastPoints[i].y);
+    }
+    ctx.lineTo(W + 40, H + 40);
+    ctx.lineTo(W + 40, -40);
+    ctx.closePath();
+    ctx.fillStyle = isFlood ? 'rgba(14, 74, 128, 0.86)' : 'rgba(16, 82, 126, 0.8)';
+    ctx.fill();
+
+    // Viền sóng trắng vỗ bờ biển động
+    ctx.strokeStyle = 'rgba(205, 245, 255, 0.55)';
+    ctx.lineWidth = 6;
+    ctx.setLineDash([22, 18]);
+    ctx.lineDashOffset = -elapsed * 32;
+    ctx.beginPath();
+    ctx.moveTo(sea.coastPoints[0].x + 6, sea.coastPoints[0].y);
+    for (let i = 1; i < sea.coastPoints.length; i += 1) {
+      ctx.lineTo(sea.coastPoints[i].x + 6 + Math.sin(elapsed * 2 + i) * 5, sea.coastPoints[i].y);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Tên vùng biển
+    ctx.font = '800 22px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(185, 236, 255, 0.72)';
+    ctx.fillText(`🌊 ${sea.name}`, W - 44, H - 46);
+
+    // Vẽ từng Hòn Đảo Cát & Cỏ bao quanh các thành ngoài khơi!
+    for (const isl of sea.islands || []) {
+      ctx.fillStyle = 'rgba(206, 244, 255, 0.34)';
+      ctx.beginPath(); ctx.ellipse(isl.x, isl.y + 6, isl.r + 12 + Math.sin(elapsed * 3 + isl.x) * 4, (isl.r + 8) * 0.78, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#b99b62';
+      ctx.beginPath(); ctx.ellipse(isl.x, isl.y + 4, isl.r, isl.r * 0.74, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#476838';
+      ctx.beginPath(); ctx.ellipse(isl.x, isl.y + 2, isl.r * 0.84, isl.r * 0.62, 0, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 1. SÔNG CHẮN NGANG ĐỔI DÒNG + THỦY TRIỀU NƯỚC LỚN / NƯỚC RÒNG!
   const river = terrainFeatures.river;
   if (river?.points?.length >= 2) {
-    const effW = (river.baseWidth || 78) * (weather?.riverWidthScale || 1);
+    const naturalTide = 1 + Math.sin(elapsed * 0.13) * 0.22;
+    const tideScale = Math.max(0.52, Math.min(1.65, (weather?.riverWidthScale || 1) * naturalTide));
+    const effW = (river.baseWidth || 82) * tideScale;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -969,19 +1160,20 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
       const last = river.points[river.points.length - 1];
       ctx.lineTo(last.x, last.y);
     };
+    // Bờ phù sa / bãi cát nổi rõ khi Nước Ròng!
     traceRiver();
-    ctx.strokeStyle = isFlood ? 'rgba(54, 130, 170, 0.45)' : 'rgba(92, 76, 48, 0.55)';
-    ctx.lineWidth = effW + 26;
+    ctx.strokeStyle = isLowTide ? 'rgba(196, 168, 112, 0.72)' : isFlood ? 'rgba(54, 130, 170, 0.45)' : 'rgba(92, 76, 48, 0.55)';
+    ctx.lineWidth = Math.max((river.baseWidth || 82) * 1.25, effW + 28);
     ctx.stroke();
     traceRiver();
     ctx.strokeStyle = isSnow ? 'rgba(130, 185, 215, 0.84)' : isFlood ? 'rgba(20, 96, 152, 0.88)' : 'rgba(24, 92, 126, 0.82)';
     ctx.lineWidth = effW;
     ctx.stroke();
     traceRiver();
-    ctx.strokeStyle = isFlood ? 'rgba(198, 244, 255, 0.65)' : 'rgba(138, 218, 245, 0.42)';
+    ctx.strokeStyle = isFlood ? 'rgba(198, 244, 255, 0.68)' : 'rgba(138, 218, 245, 0.44)';
     ctx.lineWidth = effW * 0.28;
     ctx.setLineDash([28, 34]);
-    ctx.lineDashOffset = -elapsed * (isFlood ? 110 : 48);
+    ctx.lineDashOffset = -elapsed * (isFlood ? 120 : isLowTide ? 28 : 52);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
@@ -1027,11 +1219,11 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
 }
 
 /**
- * Vẽ hiệu ứng Thời Tiết Động (Bão Tuyết, Bão Cát, Lũ Mưa, Cuồng Phong) siêu nhẹ 60fps!
+ * Vẽ 8 hiệu ứng Thời Tiết Động (Bão Tuyết, Bão Cát, Lũ Mưa, Mưa Phùn, Sương Mù, Nước Ròng, Gió Đông) siêu nhẹ 60fps!
  */
 export function drawDynamicWeatherOverlay(ctx, W, H, weather, elapsed = 0, isMobile = false) {
   if (!weather || weather.code === 'QUANG_DANG') return;
-  const count = isMobile ? 36 : 74;
+  const count = isMobile ? 34 : 70;
   ctx.save();
   if (weather.code === 'BAO_TUYET') {
     ctx.fillStyle = 'rgba(180, 225, 255, 0.12)';
@@ -1055,28 +1247,42 @@ export function drawDynamicWeatherOverlay(ctx, W, H, weather, elapsed = 0, isMob
       ctx.lineTo(sx + 75 + (i % 3) * 30, sy + 8);
     }
     ctx.stroke();
-  } else if (weather.code === 'NUOC_LEN') {
-    ctx.fillStyle = 'rgba(24, 62, 98, 0.12)';
+  } else if (weather.code === 'NUOC_LEN' || weather.code === 'MUA_PHUN') {
+    const heavy = weather.code === 'NUOC_LEN';
+    ctx.fillStyle = heavy ? 'rgba(24, 62, 98, 0.13)' : 'rgba(62, 88, 112, 0.08)';
     ctx.fillRect(0, 0, W, H);
-    ctx.strokeStyle = 'rgba(165, 228, 255, 0.42)';
-    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = heavy ? 'rgba(165, 228, 255, 0.45)' : 'rgba(190, 225, 245, 0.34)';
+    ctx.lineWidth = heavy ? 2.4 : 1.7;
     ctx.beginPath();
     for (let i = 0; i < count; i += 1) {
-      const sx = ((i * 173 - elapsed * 140) % W + W) % W;
-      const sy = ((i * 127 + elapsed * 680) % H + H) % H;
+      const sx = ((i * 173 - elapsed * (heavy ? 150 : 80)) % W + W) % W;
+      const sy = ((i * 127 + elapsed * (heavy ? 700 : 460)) % H + H) % H;
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx - 12, sy + 36);
+      ctx.lineTo(sx - (heavy ? 12 : 6), sy + (heavy ? 36 : 22));
     }
     ctx.stroke();
-  } else if (weather.code === 'THUAN_PHONG') {
+  } else if (weather.code === 'SUONG_MU') {
+    ctx.fillStyle = 'rgba(210, 226, 238, 0.14)';
+    ctx.fillRect(0, 0, W, H);
+    const fogCount = isMobile ? 8 : 14;
+    ctx.fillStyle = 'rgba(225, 238, 248, 0.13)';
+    for (let i = 0; i < fogCount; i += 1) {
+      const fx = ((i * 347 + elapsed * (28 + (i % 3) * 14)) % (W + 500)) - 250;
+      const fy = (i * 197) % H;
+      ctx.beginPath(); ctx.ellipse(fx, fy, 260 + (i % 3) * 70, 95 + (i % 2) * 35, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  } else if (weather.code === 'NUOC_RONG') {
+    ctx.fillStyle = 'rgba(255, 224, 152, 0.06)';
+    ctx.fillRect(0, 0, W, H);
+  } else if (weather.code === 'GIO_DONG' || weather.code === 'THUAN_PHONG') {
     ctx.strokeStyle = 'rgba(210, 255, 226, 0.38)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     for (let i = 0; i < Math.floor(count * 0.6); i += 1) {
-      const sx = ((i * 251 + elapsed * 620) % W + W) % W;
+      const sx = ((i * 251 + elapsed * 640) % W + W) % W;
       const sy = ((i * 149) % H + H) % H;
       ctx.moveTo(sx, sy);
-      ctx.lineTo(sx + 110, sy - 6);
+      ctx.lineTo(sx + 115, sy - 6);
     }
     ctx.stroke();
   }

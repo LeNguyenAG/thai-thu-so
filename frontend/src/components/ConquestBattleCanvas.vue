@@ -56,10 +56,12 @@ import {
   canDeployAmbushSquad,
   chooseAiConquestMove,
   chooseBanditRaidMove,
+  computeBattleCalendar,
   computeCitadelTurretDamage,
   computeFactionModifiers,
   computeNodeRegenPerSec,
   computePointTerrainEffect,
+  computeShiftedRiverPoints,
   evaluateNodeVisibility,
   evaluateRegionLegacyBuffs,
   initGeneralCombatState,
@@ -166,9 +168,11 @@ const isFullMap = computed(() => isBrowserFullscreen.value || isPseudoFullscreen
 
 const hud = ref({
   elapsed: 0,
+  calendar: null,
   biome: null,
   weather: null,
   weatherRemaining: 0,
+  isMaritimeMap: false,
   factions: [],
   feed: [],
   inspectedNode: null,
@@ -334,15 +338,17 @@ function initGame() {
     };
   }
 
-  const terrainFeatures = buildTacticalTerrainFeatures(W, H, biome, nodes);
+  const terrainFeatures = buildTacticalTerrainFeatures(W, H, biome, nodes, factions.map((f) => f.regionCode));
 
   state = {
     elapsed: 0,
     biome,
     ambient,
     terrainFeatures,
+    riverShiftPhase: 0,
+    lastSeasonKey: '1-0',
     weather: CONQUEST_WEATHER_EVENTS.QUANG_DANG,
-    weatherTimer: 18,
+    weatherTimer: 16,
     intelMemory: {},
     buffSpawnTimer: 16,
     banditTimer: 9.5,
@@ -1449,11 +1455,12 @@ function triggerAmbushStrike(factionId, ambushId) {
     return false;
   }
 
-  // Tập kích bất ngờ (+35% sát thương!) trực tiếp vào đoàn quân địch!
+  // Tập kích bất ngờ (+35% ST; nếu địch đang ngồi thuyền sang sông/biển -> "Bán Độ Nhi Kích" +45% ST!)
+  const isHalfCross = Boolean(targetConvoy.onWater);
   const fakeAmbushConvoy = {
     ownerId: factionId,
     troops: Math.floor(am.troops),
-    attackBonus: AMBUSH_RULES.STRIKE_ATTACK_BONUS,
+    attackBonus: isHalfCross ? 0.45 : AMBUSH_RULES.STRIKE_ATTACK_BONUS,
   };
   const clashRes = resolveMidRoadClash(fakeAmbushConvoy, targetConvoy);
   const mx = (am.x + targetConvoy.x) / 2;
@@ -1507,7 +1514,14 @@ function triggerAmbushStrike(factionId, ambushId) {
         hitFlash: 0,
       });
     }
-    spawnFloat(mx, my - 30, `🥷 TẬP KÍCH +35%! Thắng gọn (còn ${clashRes.remainingA} quân)!`, '#9ef5bc');
+    spawnFloat(
+      mx,
+      my - 30,
+      isHalfCross
+        ? `⛵⚔️ BÁN ĐỘ NHI KÍCH +45%! Thắng gọn (còn ${clashRes.remainingA} quân)!`
+        : `🥷 TẬP KÍCH +35%! Thắng gọn (còn ${clashRes.remainingA} quân)!`,
+      '#9ef5bc'
+    );
   } else {
     spawnFloat(mx, my - 30, '🥷 PHỤC BINH TẬP KÍCH CẢM TỬ!', '#ffad85');
   }
@@ -1814,6 +1828,7 @@ function buildOnlineSnapshotPayload(includeFullNodeMeta = false) {
       isCannon: Boolean(p.isCannon),
     })),
     fx,
+    riverShiftPhase: Number((state.riverShiftPhase || 0).toFixed(2)),
     weather: state.weather ? { code: state.weather.code, timer: Math.ceil(state.weatherTimer || 0) } : null,
     ambushes: (state.ambushes || []).map((a) => ({
       id: a.id, ownerId: a.ownerId, color: a.color, aCode: a.aCode, bCode: a.bCode, edgeKey: a.edgeKey,
@@ -1954,6 +1969,12 @@ function applyOnlineSnapshot(snap) {
       }
     }
   }
+  if (typeof snap.riverShiftPhase === 'number' && Math.abs(snap.riverShiftPhase - (state.riverShiftPhase || 0)) > 0.05) {
+    state.riverShiftPhase = snap.riverShiftPhase;
+    if (state.terrainFeatures?.river) {
+      state.terrainFeatures.river.points = computeShiftedRiverPoints(state.terrainFeatures.river, W, H, state.riverShiftPhase);
+    }
+  }
   if (snap.weather?.code && CONQUEST_WEATHER_EVENTS[snap.weather.code]) {
     state.weather = CONQUEST_WEATHER_EVENTS[snap.weather.code];
     state.weatherTimer = snap.weather.timer ?? state.weatherTimer;
@@ -2031,6 +2052,7 @@ function updateSimulation(dt) {
       if (n.cannonRecoil > 0) n.cannonRecoil = Math.max(0, n.cannonRecoil - dt * 4);
       if (n.huntBuff) n.pulse += dt * 4;
     }
+    const guestCal = computeBattleCalendar(state.elapsed);
     for (let i = 0; i < state.convoys.length; i += 1) {
       const c = state.convoys[i];
       if (c.hitShake > 0) c.hitShake = Math.max(0, c.hitShake - dt * 5);
@@ -2039,7 +2061,13 @@ function updateSimulation(dt) {
       const dy = c.ty - c.y;
       const d = Math.hypot(dx, dy);
       if (d > 10) {
-        const terr = computePointTerrainEffect(c.x, c.y, dx / d, state.terrainFeatures, state.weather);
+        const hasDock = state.nodes.some((n) => n.ownerId === c.ownerId && n.tier === 'BEN_THUY_QUAN');
+        const terr = computePointTerrainEffect(c.x, c.y, dx / d, state.terrainFeatures, state.weather, {
+          elapsed: state.elapsed,
+          season: guestCal.season,
+          hasNavalDock: hasDock,
+        });
+        c.onWater = terr.onWater;
         c.x += (dx / d) * c.speed * terr.speedMult * dt;
         c.y += (dy / d) * c.speed * terr.speedMult * dt;
       }
@@ -2106,14 +2134,36 @@ function updateSimulation(dt) {
   updateKeyboardNavigation(dt);
   updateAmbientLife(state.ambient, W, H, state.elapsed, dt);
 
-  // Chu kỳ Thời Tiết Động (Nước Lên, Bão Tuyết, Bão Cát, Cuồng Phong) tạo bước ngoặt chiến thuật!
-  state.weatherTimer = (state.weatherTimer ?? 18) - dt;
+  // 1. LỊCH NĂM & 4 MÙA CHIẾN TRẬN (Năm 1 -> Năm 2 -> Năm 3... · Xuân/Hạ/Thu/Đông!)
+  const cal = computeBattleCalendar(state.elapsed);
+  const seasonKey = `${cal.year}-${cal.seasonIdx}`;
+  if (seasonKey !== state.lastSeasonKey) {
+    state.lastSeasonKey = seasonKey;
+    pushFeed(`📅 BƯỚC SANG NĂM ${cal.year} · ${cal.season.icon} ${cal.season.name.toUpperCase()} — ${cal.season.summary}`);
+    spawnFloat(W * 0.5, 130, `📅 NĂM ${cal.year} · ${cal.season.icon} ${cal.season.name.toUpperCase()}!`, cal.season.color);
+    playSyncSfx('drum');
+    // Sang Năm mới -> Sông đổi dòng chảy tự nhiên theo mùa lũ!
+    if (cal.seasonIdx === 0 && cal.year > 1 && state.terrainFeatures?.river) {
+      state.riverShiftPhase = (state.riverShiftPhase || 0) + 0.72;
+      state.terrainFeatures.river.points = computeShiftedRiverPoints(state.terrainFeatures.river, W, H, state.riverShiftPhase);
+      pushFeed(`🌊 ${state.terrainFeatures.river.name} ĐỔI DÒNG CHẢY bước sang Năm ${cal.year}!`);
+      spawnFloat(W * 0.5, 220, '🌊 SÔNG ĐỔI DÒNG CHẢY!', '#7ae8ff');
+    }
+  }
+
+  // 2. CHU KỲ 8 LOẠI THỜI TIẾT ĐA DẠNG THEO MÙA & THỦY TRIỀU NƯỚC LỚN / NƯỚC RÒNG!
+  state.weatherTimer = (state.weatherTimer ?? 16) - dt;
   if (state.weatherTimer <= 0) {
-    const nextW = rollNextWeather(state.weather?.code, state.biome?.id);
+    const nextW = rollNextWeather(state.weather?.code, state.biome?.id, cal.season.code);
     state.weather = nextW;
     state.weatherTimer = nextW.durationSec;
-    pushFeed(`${nextW.icon} THIÊN THỜI ĐỔI: ${nextW.name} — ${nextW.summary}`);
+    pushFeed(`${nextW.icon} THIÊN THỜI (${cal.shortLabel}): ${nextW.name} — ${nextW.summary}`);
     spawnFloat(W * 0.5, 190, `${nextW.icon} ${nextW.name.toUpperCase()}!`, nextW.color);
+    if (nextW.code === 'NUOC_LEN' && state.terrainFeatures?.river) {
+      // Lũ lớn làm khúc sông uốn lượn dịch dòng nhẹ!
+      state.riverShiftPhase = (state.riverShiftPhase || 0) + 0.42;
+      state.terrainFeatures.river.points = computeShiftedRiverPoints(state.terrainFeatures.river, W, H, state.riverShiftPhase);
+    }
     if (nextW.code !== 'QUANG_DANG') playSyncSfx('drum');
   }
 
@@ -2715,7 +2765,13 @@ function updateSimulation(dt) {
     }
 
     const boostMult = !c.isBandit && (state.factionById[c.ownerId]?.speedBoostTimer || 0) > 0 ? 1.75 : 1;
-    const terr = computePointTerrainEffect(c.x, c.y, dx / dist, state.terrainFeatures, state.weather);
+    const hasDock = !c.isBandit && state.nodes.some((n) => n.ownerId === c.ownerId && n.tier === 'BEN_THUY_QUAN');
+    const terr = computePointTerrainEffect(c.x, c.y, dx / dist, state.terrainFeatures, state.weather, {
+      elapsed: state.elapsed,
+      season: cal.season,
+      hasNavalDock: hasDock,
+    });
+    c.onWater = terr.onWater;
     c.x += (dx / dist) * c.speed * boostMult * terr.speedMult * dt;
     c.y += (dy / dist) * c.speed * boostMult * terr.speedMult * dt;
   }
@@ -2894,8 +2950,11 @@ function updateSimulation(dt) {
 function syncHud() {
   if (!state) return;
   const viewerFid = isSpectator.value ? null : primaryMobileFid.value;
+  const cal = computeBattleCalendar(state.elapsed);
   hud.value = {
     elapsed: Math.floor(state.elapsed),
+    calendar: cal,
+    isMaritimeMap: Boolean(state.terrainFeatures?.sea),
     biome: state.biome ? { icon: state.biome.icon, name: state.biome.name, summary: state.biome.summary } : null,
     weather: state.weather ? { code: state.weather.code, icon: state.weather.icon, name: state.weather.name, summary: state.weather.summary, color: state.weather.color } : null,
     weatherRemaining: Math.ceil(state.weatherTimer || 0),
@@ -3602,8 +3661,8 @@ function render() {
   }
   ctx.setTransform(pixelScale * z, 0, 0, pixelScale * z, tx, ty);
 
-  // 1a. Sông Chắn Ngang (tự dâng lũ rộng khi Nước Lên!) & Dãy Núi Hiểm Yếu chiến lược!
-  drawTacticalTerrainOverlay(ctx, state.terrainFeatures, state.weather, state.elapsed);
+  // 1a. Bờ Biển/Quần Đảo Thủy Chiến + Sông Đổi Dòng (Thủy Triều Nước Lớn/Ròng) + Dãy Núi Hiểm Yếu!
+  drawTacticalTerrainOverlay(ctx, state.terrainFeatures, state.weather, state.elapsed, W, H);
 
   // 1b. Hố pháo & vết cháy xém tàn tích giao tranh trên mặt đất
   for (let i = 0; i < state.scorchMarks.length; i += 1) {
@@ -4726,10 +4785,13 @@ onBeforeUnmount(() => {
         @contextmenu.prevent
       />
 
-      <!-- HUY HIỆU THỜI TIẾT ĐỘNG GÓC TRÊN TRÁI (SÔNG LŨ / BÃO TUYẾT / BÃO CÁT / CUỒNG PHONG!) -->
-      <div v-if="hud.weather && !hideFloatingChrome" class="weather-badge" :style="{ '--wc': hud.weather.color }" :title="hud.weather.summary">
-        <span>{{ hud.weather.icon }} <b>{{ hud.weather.name }}</b></span>
-        <small>{{ hud.weatherRemaining }}s</small>
+      <!-- HUY HIỆU LỊCH NĂM & 4 MÙA + THỜI TIẾT ĐỘNG GÓC TRÊN TRÁI (NƯỚC LỚN / RÒNG / BÃO TUYẾT / SƯƠNG MÙ / GIÓ ĐÔNG!) -->
+      <div v-if="(hud.calendar || hud.weather) && !hideFloatingChrome" class="weather-badge" :style="{ '--wc': hud.weather?.color || '#ffe699' }" :title="`${hud.calendar?.season?.summary || ''} · ${hud.weather?.summary || ''}`">
+        <span v-if="hud.calendar" class="cal-tag" :style="{ color: hud.calendar.season.color }">📅 {{ hud.calendar.shortLabel }}</span>
+        <span v-if="hud.weather" class="w-sep">·</span>
+        <span v-if="hud.weather">{{ hud.weather.icon }} <b>{{ hud.weather.name }}</b></span>
+        <small v-if="hud.weather">{{ hud.weatherRemaining }}s</small>
+        <small v-if="hud.isMaritimeMap" class="sea-tag">⛵Thủy</small>
       </div>
 
       <!-- PHẢN HỒI LỆNH NHANH RÕ RÀNG (HIỆN NGAY TRÊN ĐIỆN THOẠI & PC!) -->
@@ -4974,7 +5036,10 @@ onBeforeUnmount(() => {
 .ratio-dock button.active,.cmd-dock button.active{border-color:#f5c852;background:#4a3510;color:#fff4be;box-shadow:0 0 8px rgba(245,200,82,.4)}
 .cmd-dock .dock-close{border-color:#8a443c;background:#2e1613;color:#f7b0a6}
 
-.weather-badge{position:absolute;top:calc(6px + env(safe-area-inset-top));left:calc(6px + env(safe-area-inset-left));z-index:24;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:9px;background:rgba(16,12,8,.82);border:1px solid color-mix(in srgb,var(--wc) 65%,#524430);color:#fff2cc;font-size:.74rem;pointer-events:none;font-variant-numeric:tabular-nums}
+.weather-badge{position:absolute;top:calc(6px + env(safe-area-inset-top));left:calc(6px + env(safe-area-inset-left));z-index:24;display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:9px;background:rgba(16,12,8,.84);border:1px solid color-mix(in srgb,var(--wc) 65%,#524430);color:#fff2cc;font-size:.73rem;pointer-events:none;font-variant-numeric:tabular-nums;max-width:calc(100dvw - 140px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cal-tag{font-weight:900}
+.w-sep{opacity:.5}
+.sea-tag{padding:1px 5px;border-radius:5px;background:#12384f;border:1px solid #5cd6ff;color:#b8f0ff;font-size:.66rem;font-weight:800}
 .weather-badge b{color:var(--wc)}
 .weather-badge small{color:#c9b898;font-weight:800}
 .cmd-toast-bar{position:absolute;left:50%;top:calc(44px + env(safe-area-inset-top));transform:translateX(-50%);z-index:35;max-width:calc(100dvw - 24px);padding:6px 14px;border-radius:999px;background:rgba(28,20,10,.94);border:1.5px solid #f0c259;color:#fff0b3;font-size:.78rem;font-weight:800;text-align:center;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.72)}

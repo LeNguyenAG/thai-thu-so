@@ -20,8 +20,14 @@ import {
 } from '@lucide/vue';
 import { ARENA_CONSTANTS, evaluateAiExperience, evaluateGrainStatus, playArenaSfx } from '../data/arenaEngine.js';
 import { unlockWarAudio } from '../data/warAudioEngine.js';
-import { GENERAL_GARRISON_BUFFS } from '../data/conquestEngine.js';
-import { drawGeneralUnit } from '../data/conquestRenderer.js';
+import {
+  CONQUEST_WEATHER_EVENTS,
+  GENERAL_GARRISON_BUFFS,
+  computeBattleCalendar,
+  resolveMaritimeProfile,
+  rollNextWeather,
+} from '../data/conquestEngine.js';
+import { drawDynamicWeatherOverlay, drawGeneralUnit } from '../data/conquestRenderer.js';
 import { acquireFocusMode } from '../utils/activityManager.js';
 import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import ArenaControlModal from './ArenaControlModal.vue';
@@ -82,6 +88,8 @@ const hud = ref({
   phase: 'OPENING',
   openingTimer: 0,
   elapsedSeconds: 0,
+  calendar: null,
+  weather: null,
   biome: null,
   leftAlive: 0,
   rightAlive: 0,
@@ -383,10 +391,14 @@ function initRound() {
   });
   const ambient = createAmbientLife(W, H, biome);
 
+  const maritime = resolveMaritimeProfile([cfg.left.region.code, cfg.right.region.code]);
   const hasOpening = left.launcher.openingShotLeft > 0 || right.launcher.openingShotLeft > 0;
   state = {
     phase: hasOpening ? 'OPENING' : 'FIGHT',
     biome,
+    maritime,
+    weather: CONQUEST_WEATHER_EVENTS.QUANG_DANG,
+    weatherTimer: 16,
     ambient,
     openingTimer: hasOpening ? 6 : 0,
     elapsedSeconds: 0,
@@ -940,6 +952,7 @@ function buildArenaSnapshot() {
     phase: state.phase,
     openingTimer: state.openingTimer,
     elapsedSeconds: state.elapsedSeconds,
+    weather: state.weather ? { code: state.weather.code, timer: Math.ceil(state.weatherTimer || 0) } : null,
     leftL: packL(state.left.launcher),
     rightL: packL(state.right.launcher),
     leftBlocks: packBlocks(state.left.blocks),
@@ -977,6 +990,10 @@ function applyArenaState(snap) {
   state.phase = snap.phase;
   state.openingTimer = snap.openingTimer;
   state.elapsedSeconds = snap.elapsedSeconds;
+  if (snap.weather?.code && CONQUEST_WEATHER_EVENTS[snap.weather.code]) {
+    state.weather = CONQUEST_WEATHER_EVENTS[snap.weather.code];
+    state.weatherTimer = snap.weather.timer ?? state.weatherTimer;
+  }
   Object.assign(state.left.launcher, snap.leftL);
   if (isOnlineGuest.value) {
     state.right.launcher.grain = snap.rightL.grain;
@@ -1126,6 +1143,15 @@ function updatePhysics(dt) {
     }
   } else if (state.phase === 'FIGHT') {
     state.elapsedSeconds += dt;
+    state.weatherTimer = (state.weatherTimer ?? 16) - dt;
+    if (state.weatherTimer <= 0) {
+      const cal = computeBattleCalendar(state.elapsedSeconds);
+      const nextW = rollNextWeather(state.weather?.code, state.biome?.id, cal.season.code);
+      state.weather = nextW;
+      state.weatherTimer = nextW.durationSec;
+      spawnFloat(CENTER_X, BOARD_TOP + 90, `${nextW.icon} ${nextW.name.toUpperCase()} (${cal.shortLabel})!`, nextW.color);
+      pushFeed(`${nextW.icon} Thiên thời (${cal.shortLabel}): ${nextW.name} — ${nextW.summary}`);
+    }
 
     state.grainTickTimer -= dt;
     if (state.grainTickTimer <= 0) {
@@ -1417,6 +1443,8 @@ function syncHud() {
     phase: state.phase,
     openingTimer: Math.ceil(state.openingTimer),
     elapsedSeconds: Math.floor(state.elapsedSeconds),
+    calendar: computeBattleCalendar(state.elapsedSeconds),
+    weather: state.weather ? { icon: state.weather.icon, name: state.weather.name, color: state.weather.color } : null,
     biome: state.biome ? { icon: state.biome.icon, name: state.biome.name, summary: state.biome.summary } : null,
     leftAlive: state.left.blocks.filter((b) => b.alive && !['FORT', 'DEPOT'].includes(b.type)).length,
     rightAlive: state.right.blocks.filter((b) => b.alive && !['FORT', 'DEPOT'].includes(b.type)).length,
@@ -1859,7 +1887,22 @@ function render() {
   ctx.lineWidth = 3.5;
   ctx.strokeRect(24, BOARD_TOP - 8, W - 48, BOARD_H + 16);
 
-  // Vẽ Thành Trì & Tháp Canh Căn Cứ 2 bên cánh Sa Bàn kèm tên Kinh Đô thật từ DB!
+  // Vẽ Thành Trì & Tháp Canh Căn Cứ 2 bên cánh Sa Bàn + dải Sóng Biển nếu có vùng duyên hải/hải đảo!
+  if (state.maritime?.coastal) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(18, 92, 138, 0.36)';
+    ctx.fillRect(CENTER_X - CENTER_ZONE_W / 2, BOARD_TOP, CENTER_ZONE_W, BOARD_H);
+    ctx.strokeStyle = 'rgba(188, 240, 255, 0.42)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([18, 16]);
+    ctx.lineDashOffset = -state.elapsedSeconds * 42;
+    ctx.beginPath();
+    ctx.moveTo(CENTER_X - CENTER_ZONE_W / 2 + 8, BOARD_TOP); ctx.lineTo(CENTER_X - CENTER_ZONE_W / 2 + 8, BOARD_BOTTOM);
+    ctx.moveTo(CENTER_X + CENTER_ZONE_W / 2 - 8, BOARD_TOP); ctx.lineTo(CENTER_X + CENTER_ZONE_W / 2 - 8, BOARD_BOTTOM);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
   drawSideCitadelBackdrop(ctx, 'left', props.matchConfig.left.region);
   drawSideCitadelBackdrop(ctx, 'right', props.matchConfig.right.region);
 
@@ -2119,6 +2162,7 @@ function render() {
   }
   ctx.globalAlpha = 1;
   drawAmbientLife(ctx, state.ambient, state.elapsedSeconds);
+  drawDynamicWeatherOverlay(ctx, W, H, state.weather, state.elapsedSeconds, isMobileDevice.value);
 
   for (let i = 0; i < state.floats.length; i += 1) {
     const fl = state.floats[i];
@@ -2481,6 +2525,7 @@ onBeforeUnmount(() => {
           <span>🌾{{ hud.leftGrain }}</span>
         </div>
         <div class="afs-mid">
+          <span v-if="hud.calendar" class="afs-time">{{ hud.calendar.shortLabel }} {{ hud.weather?.icon || '' }}</span>
           <span class="afs-time">{{ hud.phase === 'OPENING' ? `⚔️${hud.openingTimer}s` : formatElapsed(hud.elapsedSeconds) }}</span>
           <button class="afs-btn" tabindex="-1" @click="cycleArenaZoom">🔍{{ Math.round(zoomLevel * 100) }}%</button>
           <button v-if="!isSpectator" class="afs-btn" :class="{ gold: showTouchControls }" tabindex="-1" @click="showTouchControls = !showTouchControls">🎛️</button>

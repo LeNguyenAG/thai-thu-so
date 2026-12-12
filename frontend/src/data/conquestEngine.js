@@ -138,6 +138,64 @@ export const CITY_TIER_RULES = Object.freeze({
     turret: { kind: 'ARCHER', name: 'Cung Thủ Doanh Trại', range: 195, interval: 1.35, baseDmg: 2, splashRadius: 0, minTroops: 5 },
     summary: 'Căn cứ dã chiến tự xây (95s): +22% thủ, 🏹 Cung thủ bắn địch tầm gần (195px — thấp hơn Pháo), +0.75/s, tiếp tế +10%; hết hạn tự rút quân an toàn!',
   },
+  BEN_THUY_QUAN: {
+    tier: 'BEN_THUY_QUAN',
+    name: 'Bến Thủy Quân (Cảng Thuyền)',
+    icon: '⚓',
+    defaultTroops: 20,
+    cap: Infinity,
+    regenPerSec: 0.85,
+    wallMaxHp: 50,
+    wallRegenPerSec: 0.7,
+    radius: 44,
+    defenseBonus: 0.16,
+    boatSpeedBonus: 0.35,
+    turret: { kind: 'ARCHER', name: 'Thủy Cung Thủ', range: 215, interval: 1.4, baseDmg: 2, splashRadius: 0, minTroops: 6 },
+    summary: 'Chiếm được tăng +35% tốc Chiến Thuyền vượt sông/biển & miễn phạt Lũ Dâng cho toàn phe!',
+  },
+  LO_REN: {
+    tier: 'LO_REN',
+    name: 'Lò Rèn Binh Khí',
+    icon: '⚒️',
+    defaultTroops: 22,
+    cap: Infinity,
+    regenPerSec: 0.8,
+    wallMaxHp: 55,
+    wallRegenPerSec: 0.7,
+    radius: 44,
+    defenseBonus: 0.15,
+    globalAttackBonus: 0.16,
+    summary: 'Rèn giáp sắt & đao sắc: tăng +16% sức công cho toàn bộ quân & tướng phe chiếm giữ!',
+  },
+  DAI_PHONG_HOA: {
+    tier: 'DAI_PHONG_HOA',
+    name: 'Đài Phong Hỏa (Trinh Sát)',
+    icon: '🗼',
+    defaultTroops: 16,
+    cap: Infinity,
+    regenPerSec: 0.7,
+    wallMaxHp: 45,
+    wallRegenPerSec: 0.6,
+    radius: 42,
+    defenseBonus: 0.18,
+    scoutRangeBonus: 190,
+    summary: 'Đốt khói báo hiệu: mở rộng tầm trinh sát xuyên Sương Mù +190px & tăng tốc phát hiện địch!',
+  },
+  Y_XA: {
+    tier: 'Y_XA',
+    name: 'Y Xá Dã Chiến',
+    icon: '🏥',
+    defaultTroops: 16,
+    cap: Infinity,
+    regenPerSec: 0.85,
+    wallMaxHp: 40,
+    wallRegenPerSec: 0.6,
+    radius: 42,
+    defenseBonus: 0.12,
+    woundedRecoveryBonus: 0.18,
+    generalHealMult: 2.0,
+    summary: 'Cứu chữa thương binh +18% & giúp Tướng trọng thương hồi máu nhanh gấp đôi (×2)!',
+  },
 });
 
 export function resolveAmbushCannonClash(convoy, cannon) {
@@ -620,10 +678,14 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
       { code: 'DEPOT_SOUTH', name: 'Kho Lương Nam Đạo', short: 'Kho Lương Nam', tier: 'KHO_LUONG', x: W * 0.50, y: H * 0.88, ownerId: null },
       { code: 'PASS_NORTH', name: 'Quan Ải Bắc Kiều', short: 'Quan Ải Bắc', tier: 'QUAN_AI_BIEN', x: W * 0.48, y: H * 0.33, ownerId: null },
       { code: 'PASS_SOUTH', name: 'Quan Ải Nam Kiều', short: 'Quan Ải Nam', tier: 'QUAN_AI_BIEN', x: W * 0.52, y: H * 0.69, ownerId: null },
-      { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', x: W * 0.38, y: H * 0.43, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-      { code: 'BANDIT_2', name: 'Trại Sơn Tặc Thanh Phong', short: 'Sơn Tặc Thanh Phong', tier: 'TRAI_SON_TAC', x: W * 0.62, y: H * 0.40, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-      { code: 'BANDIT_3', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', x: W * 0.39, y: H * 0.62, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-      { code: 'BANDIT_4', name: 'Trại Sơn Tặc Bạch Ba', short: 'Sơn Tặc Bạch Ba', tier: 'TRAI_SON_TAC', x: W * 0.61, y: H * 0.63, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'DOCK_MID', name: 'Bến Thủy Quân Trung Giang', short: 'Bến Thủy Quân', tier: 'BEN_THUY_QUAN', x: W * 0.49, y: H * 0.43, ownerId: null },
+      { code: 'FORGE_WEST', name: 'Lò Rèn Thiết Sơn', short: 'Lò Rèn Binh Khí', tier: 'LO_REN', x: W * 0.31, y: H * 0.31, ownerId: null },
+      { code: 'BEACON_EAST', name: 'Đài Phong Hỏa Đông Lĩnh', short: 'Đài Phong Hỏa', tier: 'DAI_PHONG_HOA', x: W * 0.69, y: H * 0.69, ownerId: null },
+      { code: 'MEDIC_SOUTH', name: 'Y Xá Hoa Đà', short: 'Y Xá Dã Chiến', tier: 'Y_XA', x: W * 0.50, y: H * 0.78, ownerId: null },
+      { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', x: W * 0.38, y: H * 0.48, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'BANDIT_2', name: 'Trại Sơn Tặc Thanh Phong', short: 'Sơn Tặc Thanh Phong', tier: 'TRAI_SON_TAC', x: W * 0.62, y: H * 0.37, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'BANDIT_3', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', x: W * 0.38, y: H * 0.67, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'BANDIT_4', name: 'Trại Sơn Tặc Bạch Ba', short: 'Sơn Tặc Bạch Ba', tier: 'TRAI_SON_TAC', x: W * 0.62, y: H * 0.56, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
     ]
     : [
       { code: 'RELAY_WEST', name: 'Dịch Trạm Tây Đạo', short: 'Trạm Tây Đạo', tier: 'DICH_TRAM', x: W * 0.33, y: H * 0.52, ownerId: null },
@@ -634,10 +696,14 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
       { code: 'DEPOT_WEST', name: 'Kho Lương Tây', short: 'Kho Lương Tây', tier: 'KHO_LUONG', x: W * 0.32, y: H * 0.68, ownerId: null },
       { code: 'DEPOT_EAST', name: 'Kho Lương Đông', short: 'Kho Lương Đông', tier: 'KHO_LUONG', x: W * 0.68, y: H * 0.68, ownerId: null },
       { code: 'PASS_CENTER', name: 'Quan Ải Trung Nguyên', short: 'Quan Ải Trung', tier: 'QUAN_AI_BIEN', x: W * 0.50, y: H * 0.49, ownerId: null },
-      { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', x: W * 0.37, y: H * 0.34, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-      { code: 'BANDIT_2', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', x: W * 0.63, y: H * 0.34, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-      { code: 'BANDIT_3', name: 'Trại Sơn Tặc Thanh Phong', short: 'Sơn Tặc Thanh Phong', tier: 'TRAI_SON_TAC', x: W * 0.40, y: H * 0.64, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-      { code: 'BANDIT_4', name: 'Trại Sơn Tặc Bạch Ba', short: 'Sơn Tặc Bạch Ba', tier: 'TRAI_SON_TAC', x: W * 0.60, y: H * 0.64, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'DOCK_MID', name: 'Bến Thủy Quân Giang Tân', short: 'Bến Thủy Quân', tier: 'BEN_THUY_QUAN', x: W * 0.49, y: H * 0.38, ownerId: null },
+      { code: 'FORGE_MID', name: 'Lò Rèn Binh Khí', short: 'Lò Rèn', tier: 'LO_REN', x: W * 0.34, y: H * 0.34, ownerId: null },
+      { code: 'BEACON_MID', name: 'Đài Phong Hỏa', short: 'Đài Phong Hỏa', tier: 'DAI_PHONG_HOA', x: W * 0.66, y: H * 0.34, ownerId: null },
+      { code: 'MEDIC_MID', name: 'Y Xá Dã Chiến', short: 'Y Xá', tier: 'Y_XA', x: W * 0.50, y: H * 0.61, ownerId: null },
+      { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', x: W * 0.39, y: H * 0.42, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'BANDIT_2', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', x: W * 0.61, y: H * 0.42, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'BANDIT_3', name: 'Trại Sơn Tặc Thanh Phong', short: 'Sơn Tặc Thanh Phong', tier: 'TRAI_SON_TAC', x: W * 0.40, y: H * 0.68, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+      { code: 'BANDIT_4', name: 'Trại Sơn Tặc Bạch Ba', short: 'Sơn Tặc Bạch Ba', tier: 'TRAI_SON_TAC', x: W * 0.60, y: H * 0.68, ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
     ];
 
   for (const nt of neutralTemplates) {
@@ -784,10 +850,18 @@ export function computeFactionModifiers(faction, allNodes = []) {
     bigCitiesCount: owned.filter((n) => n.tier === 'DO_THANH').length,
     depotsCount: owned.filter((n) => n.tier === 'KHO_LUONG').length,
     relaysCount: owned.filter((n) => n.tier === 'DICH_TRAM').length,
+    navalDocksCount: owned.filter((n) => n.tier === 'BEN_THUY_QUAN').length,
+    forgesCount: owned.filter((n) => n.tier === 'LO_REN').length,
+    beaconsCount: owned.filter((n) => n.tier === 'DAI_PHONG_HOA').length,
+    medicsCount: owned.filter((n) => n.tier === 'Y_XA').length,
+    scoutRangeBonus: owned.some((n) => n.tier === 'DAI_PHONG_HOA') ? 190 : 0,
+    boatSpeedBonus: owned.some((n) => n.tier === 'BEN_THUY_QUAN') ? 0.35 : 0,
+    woundedRecoveryBonus: owned.some((n) => n.tier === 'Y_XA') ? 0.18 : 0,
+    generalHealMult: owned.some((n) => n.tier === 'Y_XA') ? 2.0 : 1.0,
     legacy,
     globalRegenPct: Math.min(1.4, globalRegenPct),
     marchSpeedPct: Math.min(1.35, marchSpeedPct),
-    attackBonus: Math.min(0.75, attackBonus),
+    attackBonus: Math.min(0.85, attackBonus),
     defenseBonus: Math.min(0.55, defenseBonus),
     flatRegenBonus: Math.min(2.6, flatRegenBonus),
   };
@@ -1041,41 +1115,176 @@ export function chooseAiConquestMove(faction, allNodes, adjacency, activeConvoys
 }
 
 // ============================================================================
-// HỆ THỐNG THỜI TIẾT ĐỘNG, SÔNG CHẮN NGANG, NÚI HIỂM YẾU, SƯƠNG MÙ & MAI PHỤC!
+// HỆ THỐNG LỊCH 4 MÙA (NĂM 1, 2, 3...), 8 THỜI TIẾT ĐA DẠNG, SÔNG ĐỔI DÒNG & BIỂN ĐẢO THỦY CHIẾN!
 // ============================================================================
 
+export const BATTLE_CALENDAR_CONSTANTS = Object.freeze({
+  SECONDS_PER_SEASON: 35, // 1 Mùa = 35s · 1 Năm (4 Mùa) = 140s · Chạy liên tiếp Năm 1 -> Năm 2 -> Năm 3...
+  SEASONS_PER_YEAR: 4,
+});
+
+export const BATTLE_SEASONS = Object.freeze([
+  {
+    idx: 0,
+    code: 'XUAN',
+    name: 'Mùa Xuân',
+    short: 'Xuân',
+    icon: '🌸',
+    color: '#ffb7d5',
+    regenMult: 1.15,
+    attackMult: 1.0,
+    defenseMult: 1.0,
+    marchSpeedMult: 1.04,
+    summary: 'Vạn vật sinh sôi: hồi quân +15%, hành quân +4%, dễ có Mưa Phùn & Sương Mù.',
+    weatherPool: ['QUANG_DANG', 'MUA_PHUN', 'SUONG_MU', 'NUOC_RONG'],
+  },
+  {
+    idx: 1,
+    code: 'HA',
+    name: 'Mùa Hạ',
+    short: 'Hạ',
+    icon: '☀️',
+    color: '#ffcf66',
+    regenMult: 1.02,
+    attackMult: 1.12,
+    defenseMult: 0.96,
+    marchSpeedMult: 1.0,
+    summary: 'Hè rực lửa & mưa lũ: sức công +12%, dễ gặp Nước Lớn / Lũ Dâng & Gió Đông Hỏa Phong!',
+    weatherPool: ['QUANG_DANG', 'NUOC_LEN', 'GIO_DONG', 'MUA_PHUN', 'BAO_CAT'],
+  },
+  {
+    idx: 2,
+    code: 'THU',
+    name: 'Mùa Thu',
+    short: 'Thu',
+    icon: '🍂',
+    color: '#f2a452',
+    regenMult: 1.12,
+    attackMult: 1.05,
+    defenseMult: 1.0,
+    marchSpeedMult: 1.12,
+    summary: 'Thu cao khí sảng, mùa gặt no đủ: hành quân +12%, hồi quân +12%, dễ gặp Gió Đông & Bão Cát!',
+    weatherPool: ['QUANG_DANG', 'GIO_DONG', 'NUOC_RONG', 'BAO_CAT', 'SUONG_MU'],
+  },
+  {
+    idx: 3,
+    code: 'DONG',
+    name: 'Mùa Đông',
+    short: 'Đông',
+    icon: '❄️',
+    color: '#a8dcff',
+    regenMult: 0.84,
+    attackMult: 0.96,
+    defenseMult: 1.12,
+    marchSpeedMult: 0.9,
+    summary: 'Hàn khí buốt giá: thủ thành +12%, hồi quân -16%, hành quân -10%, hay có Bão Tuyết & Sương Mù!',
+    weatherPool: ['BAO_TUYET', 'SUONG_MU', 'NUOC_RONG', 'QUANG_DANG'],
+  },
+]);
+
+export function computeBattleCalendar(elapsedSeconds = 0) {
+  const sec = Math.max(0, Number(elapsedSeconds || 0));
+  const totalSeasons = Math.floor(sec / BATTLE_CALENDAR_CONSTANTS.SECONDS_PER_SEASON);
+  const year = Math.floor(totalSeasons / 4) + 1;
+  const seasonIdx = totalSeasons % 4;
+  const season = BATTLE_SEASONS[seasonIdx];
+  const seasonProgress = (sec % BATTLE_CALENDAR_CONSTANTS.SECONDS_PER_SEASON) / BATTLE_CALENDAR_CONSTANTS.SECONDS_PER_SEASON;
+  const monthInSeason = Math.min(3, Math.floor(seasonProgress * 3) + 1);
+  const monthOfYear = seasonIdx * 3 + monthInSeason;
+  const seasonSecondsLeft = Math.ceil(BATTLE_CALENDAR_CONSTANTS.SECONDS_PER_SEASON - (sec % BATTLE_CALENDAR_CONSTANTS.SECONDS_PER_SEASON));
+  return {
+    year,
+    seasonIdx,
+    season,
+    monthInSeason,
+    monthOfYear,
+    seasonSecondsLeft,
+    label: `Năm ${year} · ${season.icon} ${season.short} (Th.${monthOfYear})`,
+    shortLabel: `N${year}·${season.icon}${season.short}`,
+  };
+}
+
+// 8 Loại Thời Tiết Đa Dạng Tam Quốc (kết hợp thủy triều Nước Lớn / Nước Ròng, Sương Mù, Mưa Phùn, Bão Tuyết, Bão Cát, Gió Đông!)
 export const CONQUEST_WEATHER_EVENTS = Object.freeze({
   QUANG_DANG: {
     code: 'QUANG_DANG',
     name: 'Quang Đãng',
     icon: '☀️',
     color: '#ffe699',
-    durationSec: 22,
+    durationSec: 20,
     marchSpeedMult: 1.0,
-    riverSpeedMult: 0.78, // Bình thường qua sông chậm 22%
+    riverSpeedMult: 0.78,
     mountainSpeedMult: 0.85,
     regenMult: 1.0,
     scoutRadius: 275,
     cannonDmgMult: 1.0,
     riverWidthScale: 1.0,
     windX: 0,
-    summary: 'Trời quang mây tạnh · Hành quân & trinh sát ổn định (vượt sông chậm 22%).',
+    summary: 'Trời quang mây tạnh · Hành quân & trinh sát ổn định (thuyền qua sông chậm 22%).',
   },
   NUOC_LEN: {
     code: 'NUOC_LEN',
-    name: 'Nước Lên · Lũ Dâng',
+    name: 'Nước Lớn · Lũ Dâng',
     icon: '🌊',
     color: '#5ed6ff',
     durationSec: 17,
     marchSpeedMult: 0.94,
-    riverSpeedMult: 0.56, // Lũ dâng qua sông cực chậm -44%!
+    riverSpeedMult: 0.56,
     mountainSpeedMult: 0.84,
     regenMult: 0.95,
     scoutRadius: 245,
     cannonDmgMult: 0.9,
-    riverWidthScale: 1.48,
+    riverWidthScale: 1.52, // Sông phình rộng to!
     windX: 0,
-    summary: 'Sông dâng rộng & chảy xiết: vượt sông chậm -44% (rất dễ bị phục kích & đại bác tỉa ven sông)!',
+    summary: 'Triều cường & lũ lớn: sông mở rộng +52%, chảy xiết (-44% tốc vượt sông) — dễ bị phục kích bên bờ kia!',
+  },
+  NUOC_RONG: {
+    code: 'NUOC_RONG',
+    name: 'Nước Ròng · Sông Cạn',
+    icon: '🏖️',
+    color: '#f2d085',
+    durationSec: 16,
+    marchSpeedMult: 1.02,
+    riverSpeedMult: 1.06, // Sông cạn lộ bãi bồi -> vượt sông nhanh hơn!
+    mountainSpeedMult: 0.86,
+    regenMult: 1.0,
+    scoutRadius: 285,
+    cannonDmgMult: 1.0,
+    riverWidthScale: 0.58, // Sông thu nhỏ cạn dòng!
+    windX: 0,
+    summary: 'Nước ròng lộ bãi cát nông: sông thu hẹp còn 58%, quân vượt sông nhanh +6% — thời cơ vượt giang tổng công!',
+  },
+  MUA_PHUN: {
+    code: 'MUA_PHUN',
+    name: 'Mưa Phùn · Đường Lầy',
+    icon: '🌧️',
+    color: '#88c9f2',
+    durationSec: 16,
+    marchSpeedMult: 0.84,
+    riverSpeedMult: 0.74,
+    mountainSpeedMult: 0.74,
+    regenMult: 1.04,
+    scoutRadius: 220,
+    cannonDmgMult: 0.82,
+    riverWidthScale: 1.15,
+    windX: -0.2,
+    summary: 'Mưa dầm đường trơn lầy (-16% tốc bộ binh), thuốc súng ẩm (-18% sát thương pháo).',
+  },
+  SUONG_MU: {
+    code: 'SUONG_MU',
+    name: 'Sương Mù Dày Đặc',
+    icon: '🌫️',
+    color: '#d4e2ed',
+    durationSec: 16,
+    marchSpeedMult: 0.92,
+    riverSpeedMult: 0.72,
+    mountainSpeedMult: 0.8,
+    regenMult: 1.0,
+    scoutRadius: 145, // Giảm mạnh tầm trinh sát!
+    cannonDmgMult: 0.86,
+    riverWidthScale: 1.0,
+    windX: 0,
+    summary: 'Sương mù phủ kín chiến trường (tầm nhìn chỉ còn 145px) — thiên đường giấu Phục Binh & đánh úp!',
   },
   BAO_TUYET: {
     code: 'BAO_TUYET',
@@ -1083,13 +1292,13 @@ export const CONQUEST_WEATHER_EVENTS = Object.freeze({
     icon: '❄️',
     color: '#c9ecff',
     durationSec: 16,
-    marchSpeedMult: 0.72, // Toàn bản đồ chậm -28%!
-    riverSpeedMult: 0.85, // Mặt sông đóng băng nhẹ dễ vượt hơn lũ
-    mountainSpeedMult: 0.68, // Đèo núi tuyết cực chậm!
+    marchSpeedMult: 0.72,
+    riverSpeedMult: 0.86,
+    mountainSpeedMult: 0.68,
     regenMult: 0.85,
-    scoutRadius: 215,
+    scoutRadius: 210,
     cannonDmgMult: 0.88,
-    riverWidthScale: 0.95,
+    riverWidthScale: 0.92,
     windX: -0.6,
     summary: 'Bão tuyết phủ kín: hành quân chậm -28%, đèo núi đóng băng -32%, hồi lính -15% — ưu thế phòng thủ!',
   },
@@ -1103,71 +1312,151 @@ export const CONQUEST_WEATHER_EVENTS = Object.freeze({
     riverSpeedMult: 0.76,
     mountainSpeedMult: 0.8,
     regenMult: 0.92,
-    scoutRadius: 165, // Sương mù cát che khuất tầm nhìn!
-    cannonDmgMult: 0.78, // Pháo bắn giảm độ chuẩn -22%
-    riverWidthScale: 0.9,
+    scoutRadius: 165,
+    cannonDmgMult: 0.78,
+    riverWidthScale: 0.88,
     windX: 1.0,
-    summary: 'Bão cát giảm mạnh tầm trinh sát (165px) & giảm -22% sát thương pháo — thời cơ vàng để giấu quân Mai Phục!',
+    summary: 'Bão cát giảm mạnh tầm trinh sát (165px) & giảm -22% sát thương pháo — dễ giấu quân Mai Phục!',
   },
-  THUAN_PHONG: {
-    code: 'THUAN_PHONG',
-    name: 'Cuồng Phong · Gió Đông',
-    icon: '🌪️',
+  GIO_DONG: {
+    code: 'GIO_DONG',
+    name: 'Gió Đông · Hỏa Phong',
+    icon: '🔥',
     color: '#9ef5c8',
     durationSec: 15,
     marchSpeedMult: 1.05,
-    riverSpeedMult: 0.75,
+    riverSpeedMult: 0.88,
     mountainSpeedMult: 0.86,
-    regenMult: 1.05,
+    regenMult: 1.04,
     scoutRadius: 285,
-    cannonDmgMult: 1.15, // Gió mạnh trợ hỏa pháo +15%!
-    riverWidthScale: 1.05,
-    windX: 1.1,
-    summary: 'Gió lớn thổi từ Tây sang Đông: quân đi xuôi gió +22% tốc, đi ngược gió -14%, pháo & hỏa công +15% lực!',
+    cannonDmgMult: 1.2,
+    riverWidthScale: 1.04,
+    windX: 1.15,
+    summary: 'Gió Đông Xích Bích: đi xuôi Tây→Đông +22% tốc, ngược gió -14%, pháo & hỏa công +20% uy lực!',
+  },
+  // Giữ alias tương thích cũ cho THUAN_PHONG nếu còn snapshot cũ
+  THUAN_PHONG: {
+    code: 'GIO_DONG',
+    name: 'Gió Đông · Hỏa Phong',
+    icon: '🔥',
+    color: '#9ef5c8',
+    durationSec: 15,
+    marchSpeedMult: 1.05,
+    riverSpeedMult: 0.88,
+    mountainSpeedMult: 0.86,
+    regenMult: 1.04,
+    scoutRadius: 285,
+    cannonDmgMult: 1.2,
+    riverWidthScale: 1.04,
+    windX: 1.15,
+    summary: 'Gió Đông Xích Bích: đi xuôi Tây→Đông +22% tốc, ngược gió -14%, pháo & hỏa công +20% uy lực!',
   },
 });
 
-export function rollNextWeather(prevCode = 'QUANG_DANG', biomeId = '') {
-  if (prevCode !== 'QUANG_DANG') return CONQUEST_WEATHER_EVENTS.QUANG_DANG;
-  const pool = ['NUOC_LEN', 'BAO_TUYET', 'BAO_CAT', 'THUAN_PHONG'];
-  if (biomeId === 'GIANG_NAM' || biomeId === 'NAM_MAN') pool.push('NUOC_LEN', 'THUAN_PHONG');
-  else if (biomeId === 'TAY_BAC' || biomeId === 'BAC_CUONG') pool.push('BAO_TUYET', 'BAO_CAT');
-  else if (biomeId === 'TAY_THUC') pool.push('NUOC_LEN', 'BAO_TUYET');
-  const picked = pool[Math.floor(Math.random() * pool.length)] || 'NUOC_LEN';
-  return CONQUEST_WEATHER_EVENTS[picked];
+export function rollNextWeather(prevCode = 'QUANG_DANG', biomeId = '', seasonCode = 'XUAN') {
+  const seasonObj = BATTLE_SEASONS.find((s) => s.code === seasonCode) || BATTLE_SEASONS[0];
+  const basePool = [...(seasonObj.weatherPool || ['QUANG_DANG', 'NUOC_LEN', 'SUONG_MU'])];
+  if (biomeId === 'GIANG_NAM' || biomeId === 'NAM_MAN') basePool.push('NUOC_LEN', 'MUA_PHUN', 'GIO_DONG');
+  else if (biomeId === 'TAY_BAC' || biomeId === 'BAC_CUONG') basePool.push('BAO_TUYET', 'BAO_CAT');
+  else if (biomeId === 'TAY_THUC') basePool.push('SUONG_MU', 'NUOC_LEN');
+
+  const candidates = basePool.filter((c) => c !== prevCode);
+  const picked = candidates[Math.floor(Math.random() * candidates.length)] || 'QUANG_DANG';
+  return CONQUEST_WEATHER_EVENTS[picked] || CONQUEST_WEATHER_EVENTS.QUANG_DANG;
+}
+
+// Hồ sơ địa lý Bờ Biển & Hải Đảo theo đúng bản đồ Tam Quốc thực tế!
+export const COASTAL_REGION_PROFILES = Object.freeze({
+  GIAO_CHAU: { coastal: true, islandHeavy: true, seaName: 'Biển Đông · Vịnh Giao Chỉ', seaRatio: 0.36 },
+  LAM_AP: { coastal: true, islandHeavy: true, seaName: 'Biển Nam Hải · Đảo Lâm Ấp', seaRatio: 0.38 },
+  DUONG_CHAU: { coastal: true, islandHeavy: true, seaName: 'Đông Hải · Giang Đông', seaRatio: 0.34 },
+  THANH_CHAU: { coastal: true, islandHeavy: true, seaName: 'Vịnh Bột Hải · Bán Đảo Sơn Đông', seaRatio: 0.32 },
+  TU_CHAU: { coastal: true, islandHeavy: false, seaName: 'Hoàng Hải · Bờ Đông Từ Châu', seaRatio: 0.24 },
+  U_CHAU: { coastal: true, islandHeavy: false, seaName: 'Vịnh Liêu Đông', seaRatio: 0.22 },
+  KY_CHAU: { coastal: true, islandHeavy: false, seaName: 'Bờ Biển Bột Hải', seaRatio: 0.2 },
+});
+
+export function resolveMaritimeProfile(regionCodes = []) {
+  let coastal = false;
+  let islandHeavy = false;
+  let seaRatio = 0;
+  let seaName = '';
+  for (const code of regionCodes || []) {
+    const p = COASTAL_REGION_PROFILES[code];
+    if (!p) continue;
+    coastal = true;
+    if (p.islandHeavy) islandHeavy = true;
+    if (p.seaRatio > seaRatio) {
+      seaRatio = p.seaRatio;
+      seaName = p.seaName;
+    }
+  }
+  return { coastal, islandHeavy, seaRatio, seaName };
 }
 
 /**
- * Sinh Sông Chắn Ngang + Dãy Núi Hiểm Yếu tạo bàn đạp chiến thuật thực thụ trên sa bàn W×H!
+ * Sinh Sông Đổi Dòng Chảy + Bờ Biển & Hải Đảo (nếu có vùng sát biển/đảo!) + Dãy Núi Hiểm Yếu!
  */
-export function buildTacticalTerrainFeatures(W, H, biome, nodes = []) {
+export function buildTacticalTerrainFeatures(W, H, biome, nodes = [], regionCodes = []) {
   const seed = String(biome?.id || 'TRUNG_NGUYEN').split('').reduce((s, ch) => s + ch.charCodeAt(0) * 19, 101);
-  // 1. Sông chắn ngang chia cắt trung tuyến (uốn lượn mềm mại dọc từ Bắc xuống Nam)
-  const riverPoints = [];
-  const riverBaseX = W * (0.47 + ((seed % 7) - 3) * 0.015);
-  const amp = 140 + (seed % 4) * 24;
-  for (let i = 0; i <= 14; i += 1) {
-    const t = i / 14;
-    const y = -40 + t * (H + 80);
-    const x = riverBaseX + Math.sin(t * Math.PI * 2.1 + (seed % 5)) * amp;
-    riverPoints.push({ x: Math.round(x), y: Math.round(y) });
-  }
-  const riverWidth = biome?.id === 'GIANG_NAM' ? 92 : biome?.id === 'TAY_BAC' ? 68 : 78;
+  const maritime = resolveMaritimeProfile(regionCodes);
 
-  // 2. 3 Cụm Núi Hiểm Yếu / Đèo Cao đặt tránh đè trực tiếp lên tâm thành, nhưng kề sát các nút chốt chặn!
+  // 1. Sông chắn ngang chia cắt trung tuyến (lưu cấu trúc gốc để ĐỔI DÒNG CHẢY theo riverShiftPhase!)
+  const riverBaseX = W * (maritime.islandHeavy ? 0.44 : 0.48 + ((seed % 7) - 3) * 0.014);
+  const amp = 145 + (seed % 4) * 24;
+  const riverWidth = biome?.id === 'GIANG_NAM' || maritime.islandHeavy ? 96 : biome?.id === 'TAY_BAC' ? 70 : 82;
+  const river = {
+    baseX: Math.round(riverBaseX),
+    amp,
+    seedPhase: seed % 5,
+    baseWidth: riverWidth,
+    name: biome?.id === 'GIANG_NAM' ? 'Trường Giang' : maritime.coastal ? 'Cửa Biển Đại Giang' : 'Hoàng Hà Chi Lưu',
+    points: [],
+  };
+  river.points = computeShiftedRiverPoints(river, W, H, 0);
+
+  // 2. Bờ Biển & Quần Đảo Thủy Chiến nếu có vùng sát biển/ngoài đảo!
+  let sea = null;
+  if (maritime.coastal) {
+    const coastStartX = Math.round(W * (1 - maritime.seaRatio));
+    const coastPoints = [];
+    for (let i = 0; i <= 12; i += 1) {
+      const t = i / 12;
+      const y = -30 + t * (H + 60);
+      const x = coastStartX + Math.sin(t * Math.PI * 2.4 + seed) * 95 - (t > 0.72 ? (t - 0.72) * 420 : 0);
+      coastPoints.push({ x: Math.round(x), y: Math.round(y) });
+    }
+    // Các thành nằm trong vùng biển tự động được dựng thành 🏝️ ĐẢO GIỮA BIỂN (đánh với chúng = 100% THỦY CHIẾN!)
+    const islands = [];
+    for (const n of nodes || []) {
+      const coastXAtY = coastStartX + Math.sin((n.y / H) * Math.PI * 2.4 + seed) * 95 - (n.y / H > 0.72 ? (n.y / H - 0.72) * 420 : 0);
+      if (n.x >= coastXAtY - 40 || (maritime.islandHeavy && n.y >= H * 0.74 && n.x >= W * 0.56)) {
+        islands.push({ code: n.code, x: Math.round(n.x), y: Math.round(n.y), r: (CITY_TIER_RULES[n.tier]?.radius || 46) + 52 });
+      }
+    }
+    sea = {
+      name: maritime.seaName,
+      islandHeavy: maritime.islandHeavy,
+      coastStartX,
+      coastPoints,
+      islands,
+    };
+  }
+
+  // 3. 3 Cụm Núi Hiểm Yếu / Đèo Cao
   const candidateCenters = [
-    { x: W * 0.31, y: H * 0.28, r: 122 },
-    { x: W * 0.69, y: H * 0.72, r: 126 },
-    { x: W * 0.50, y: H * 0.19, r: 108 },
-    { x: W * 0.51, y: H * 0.82, r: 112 },
+    { x: W * 0.30, y: H * 0.25, r: 120 },
+    { x: W * 0.68, y: H * 0.74, r: 122 },
+    { x: W * 0.49, y: H * 0.18, r: 106 },
+    { x: W * 0.49, y: H * 0.83, r: 110 },
   ];
   const mountains = [];
-  for (let i = 0; i < candidateCenters.length && mountains.length < 3; i += 1) {
+  for (let i = 0; i < candidateCenters.length && mountains.length < (maritime.islandHeavy ? 2 : 3); i += 1) {
     const c = candidateCenters[(i + seed) % candidateCenters.length];
     let mx = c.x;
     let my = c.y;
     for (let tries = 0; tries < 5; tries += 1) {
-      const clash = nodes.find((n) => Math.hypot(n.x - mx, n.y - my) < 118);
+      const clash = nodes.find((n) => Math.hypot(n.x - mx, n.y - my) < 122);
       if (!clash) break;
       mx += (mx < W * 0.5 ? -55 : 55);
       my += (my < H * 0.5 ? 45 : -45);
@@ -1180,10 +1469,46 @@ export function buildTacticalTerrainFeatures(W, H, biome, nodes = []) {
     });
   }
 
-  return {
-    river: { points: riverPoints, baseWidth: riverWidth, name: biome?.id === 'GIANG_NAM' ? 'Trường Giang' : 'Hoàng Hà Chi Lưu' },
-    mountains,
-  };
+  return { river, sea, mountains, maritime };
+}
+
+/**
+ * Tính tọa độ dòng sông theo pha Đổi Dòng Chảy (`shiftPhase`) — mỗi khi đổi dòng, lòng sông uốn lượn dịch chuyển mềm mại!
+ */
+export function computeShiftedRiverPoints(river, W = 3200, H = 1800, shiftPhase = 0) {
+  const pts = [];
+  const baseX = river.baseX ?? W * 0.48;
+  const amp = river.amp ?? 150;
+  const seedPhase = river.seedPhase ?? 0;
+  const lateralShift = Math.sin(shiftPhase * 1.15) * 115;
+  for (let i = 0; i <= 14; i += 1) {
+    const t = i / 14;
+    const y = -40 + t * (H + 80);
+    const x = baseX + lateralShift + Math.sin(t * Math.PI * 2.1 + seedPhase + shiftPhase) * amp;
+    pts.push({ x: Math.round(x), y: Math.round(y) });
+  }
+  return pts;
+}
+
+export function isPointInSea(x, y, sea) {
+  if (!sea || !sea.coastPoints?.length) return false;
+  // Nếu nằm trên đất đảo quanh thành -> không tính là đang dưới nước
+  for (let i = 0; i < (sea.islands || []).length; i += 1) {
+    const isl = sea.islands[i];
+    if (Math.hypot(x - isl.x, y - isl.y) <= isl.r * 0.72) return false;
+  }
+  // Nội suy đường bờ biển tại tọa độ y
+  const pts = sea.coastPoints;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    if ((y >= a.y && y <= b.y) || i === pts.length - 2) {
+      const t = Math.max(0, Math.min(1, (y - a.y) / Math.max(1, b.y - a.y)));
+      const coastX = a.x + (b.x - a.x) * t;
+      return x >= coastX;
+    }
+  }
+  return false;
 }
 
 export function distancePointToPolyline(px, py, pts) {
@@ -1202,22 +1527,41 @@ export function distancePointToPolyline(px, py, pts) {
 }
 
 /**
- * Tính hệ số tốc độ hành quân thực tế tại điểm (x, y) dựa trên Sông, Núi & Thời Tiết Động!
+ * Tính hiệu ứng địa hình + Thủy Triều Nước Lớn/Ròng + Bờ Biển/Thủy Chiến + Mùa + Thời Tiết Động tại (x, y)!
  */
-export function computePointTerrainEffect(x, y, dirX, terrainFeatures, weather = CONQUEST_WEATHER_EVENTS.QUANG_DANG) {
+export function computePointTerrainEffect(
+  x,
+  y,
+  dirX,
+  terrainFeatures,
+  weather = CONQUEST_WEATHER_EVENTS.QUANG_DANG,
+  { elapsed = 0, season = null, hasNavalDock = false } = {}
+) {
   const w = weather || CONQUEST_WEATHER_EVENTS.QUANG_DANG;
-  let speedMult = w.marchSpeedMult ?? 1.0;
+  const seasonSpeed = season?.marchSpeedMult ?? 1.0;
+  let speedMult = (w.marchSpeedMult ?? 1.0) * seasonSpeed;
   let onRiver = false;
+  let onSea = false;
   let onMountain = false;
 
+  // Thủy triều tự nhiên Nước Lớn ↔ Nước Ròng (chu kỳ 48s) kết hợp thời tiết!
+  const naturalTide = 1 + Math.sin(elapsed * 0.13) * 0.22;
+  const tideWidthScale = Math.max(0.52, Math.min(1.65, (w.riverWidthScale || 1) * naturalTide));
+
   if (terrainFeatures?.river?.points?.length) {
-    const effHalfW = ((terrainFeatures.river.baseWidth || 78) * (w.riverWidthScale || 1)) * 0.55;
+    const effHalfW = ((terrainFeatures.river.baseWidth || 82) * tideWidthScale) * 0.56;
     if (distancePointToPolyline(x, y, terrainFeatures.river.points) <= effHalfW) {
       onRiver = true;
-      speedMult *= (w.riverSpeedMult ?? 0.78);
+      const riverMult = hasNavalDock ? Math.max(0.95, (w.riverSpeedMult ?? 0.78) + 0.35) : (w.riverSpeedMult ?? 0.78);
+      speedMult *= riverMult;
     }
   }
-  if (terrainFeatures?.mountains?.length) {
+  if (terrainFeatures?.sea && isPointInSea(x, y, terrainFeatures.sea)) {
+    onSea = true;
+    const seaMult = hasNavalDock ? 1.18 : (w.code === 'NUOC_LEN' ? 0.66 : 0.84);
+    speedMult *= seaMult;
+  }
+  if (!onSea && terrainFeatures?.mountains?.length) {
     for (let i = 0; i < terrainFeatures.mountains.length; i += 1) {
       const m = terrainFeatures.mountains[i];
       if (Math.hypot(x - m.x, y - m.y) <= m.r * 1.05) {
@@ -1227,13 +1571,17 @@ export function computePointTerrainEffect(x, y, dirX, terrainFeatures, weather =
       }
     }
   }
-  if (w.code === 'THUAN_PHONG' && Math.abs(dirX) > 0.15) {
+  if ((w.code === 'GIO_DONG' || w.code === 'THUAN_PHONG') && Math.abs(dirX) > 0.15) {
     speedMult *= dirX > 0 ? 1.22 : 0.86;
   }
+  const onWater = onRiver || onSea;
   return {
-    speedMult: Math.max(0.32, Math.min(1.5, speedMult)),
+    speedMult: Math.max(0.32, Math.min(1.6, speedMult)),
     onRiver,
+    onSea,
+    onWater,
     onMountain,
+    tideWidthScale,
   };
 }
 
