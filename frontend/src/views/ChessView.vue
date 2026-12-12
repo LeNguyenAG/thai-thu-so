@@ -18,6 +18,9 @@ import {
 } from '@lucide/vue';
 import api from '../api/axios.js';
 import LoadingState from '../components/LoadingState.vue';
+import SeasonTerritoryMap from '../components/SeasonTerritoryMap.vue';
+import { useAuthStore } from '../stores/auth.store.js';
+import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import { playArenaSfx } from '../data/arenaEngine.js';
 import { acquireFocusMode, deepClone } from '../utils/activityManager.js';
 import {
@@ -45,6 +48,18 @@ const guideTab = ref('RULES');
 const bootstrap = ref(null);
 
 const stage = ref('LOBBY'); // LOBBY | PLAY
+const auth = useAuthStore();
+const mp = useMultiplayerStore();
+const canAdvanceSeason = computed(() => ['ADMIN', 'KING'].includes(auth.user?.systemRole));
+
+async function handleAdvanceSeason() {
+  const nextNum = (mp.season?.seasonNumber || 1) + 1;
+  if (!window.confirm(`Chốt sổ Mùa ${mp.season?.seasonNumber || 1} vào Bảng Vàng và mở Mùa ${nextNum}?`)) return;
+  try {
+    await mp.advanceSeason();
+    notice.value = `🏆 Đã khởi tranh MÙA ${nextNum} cho toàn bộ 22 vùng!`;
+  } catch { /* ignore */ }
+}
 const playMode = ref('PVE_1P'); // PVE_1P | PVP_2P | AI_VS_AI
 const aiDelayMs = ref(1650); // AI đi chậm rãi dễ nhìn (mặc định 1.65s, đổi được 2.3s / 1.2s)
 const regionSouthCode = ref('KINH_CHAU');
@@ -291,6 +306,18 @@ function executeAction(pieceId, action, strategyLabel = '') {
     lastActionToast.value = `👑 ${winName?.toUpperCase()} TOÀN THẮNG TAM QUỐC ĐỊA KỲ!`;
     moveLogs.value.unshift({ id: 'win', side: 'SYS', text: lastActionToast.value });
     playArenaSfx('drum', false);
+    const sEmp = mp.season?.territories?.[regionSouthCode.value]?.dominantEmpireCode || regionSouthCode.value;
+    const nEmp = mp.season?.territories?.[regionNorthCode.value]?.dominantEmpireCode || regionNorthCode.value;
+    mp.reportSeasonBattle({
+      gameType: 'CHESS',
+      mode: 'LOCAL',
+      outcome: 'FULL_CONQUEST',
+      winnerEmpireCode: res.winner === 'SOUTH' ? sEmp : nEmp,
+      participants: [
+        { regionCode: regionSouthCode.value, empireCode: sEmp, displayName: southRegion.value?.name, isAi: playMode.value === 'AI_VS_AI', won: res.winner === 'SOUTH' },
+        { regionCode: regionNorthCode.value, empireCode: nEmp, displayName: northRegion.value?.name, isAi: playMode.value !== 'PVP_2P', won: res.winner === 'NORTH' },
+      ],
+    }).catch(() => {});
     return;
   }
 
@@ -406,6 +433,8 @@ function pieceOn(r, c) {
 
 onMounted(() => {
   loadBootstrap();
+  mp.connect();
+  mp.fetchSeason().catch(() => {});
   document.addEventListener('fullscreenchange', onFullscreenChange);
 });
 onBeforeUnmount(() => {
@@ -446,6 +475,23 @@ onBeforeUnmount(() => {
       </header>
 
       <div v-if="notice" class="alert alert-success">{{ notice }}</div>
+
+      <!-- BẢN ĐỒ MÙA GIẢI DÙNG CHUNG -->
+      <SeasonTerritoryMap
+        v-if="mp.season"
+        :season="mp.season"
+        :empires="mp.empires"
+        :regions-by-code="regionsByCode"
+        :active-slots="[
+          { factionId: 'NAM', regionCode: regionSouthCode, displayName: southRegion?.name, color: '#d94d42' },
+          { factionId: 'BAC', regionCode: regionNorthCode, displayName: northRegion?.name, color: '#3a88d4' },
+        ]"
+        :selected-region-code="regionSouthCode"
+        :can-advance-season="canAdvanceSeason"
+        :compact="true"
+        @select-region="(code) => { regionSouthCode = code; }"
+        @advance-season="handleAdvanceSeason"
+      />
 
       <section class="lobby-grid">
         <article class="panel setup-card">

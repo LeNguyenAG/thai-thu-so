@@ -1,0 +1,463 @@
+import { ARENA_REGIONS } from './arena.rules.js';
+
+export const REGION_BY_CODE = Object.freeze(
+  Object.fromEntries(ARENA_REGIONS.map((r) => [r.code, r])),
+);
+
+export const ALL_REGION_CODES = Object.freeze(ARENA_REGIONS.map((r) => r.code));
+
+function normalizeShares(rawShares = []) {
+  const merged = new Map();
+  for (const s of rawShares) {
+    const code = s?.empireCode;
+    const shareVal = Number(s?.share || 0);
+    if (!code || !REGION_BY_CODE[code] || shareVal <= 0) continue;
+    merged.set(code, (merged.get(code) || 0) + shareVal);
+  }
+  let entries = Array.from(merged.entries())
+    .filter(([, val]) => val >= 5)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+
+  if (!entries.length) return [];
+
+  const total = entries.reduce((sum, [, v]) => sum + v, 0);
+  let normalized = entries.map(([code, val]) => ({
+    empireCode: code,
+    empireName: REGION_BY_CODE[code].name,
+    empireShort: REGION_BY_CODE[code].short,
+    color: REGION_BY_CODE[code].color,
+    share: Math.max(5, Math.round((val / total) * 100)),
+  }));
+
+  // Cân chỉnh tổng đúng bằng 100%
+  const diff = 100 - normalized.reduce((s, item) => s + item.share, 0);
+  if (diff !== 0 && normalized[0]) {
+    normalized[0].share = Math.max(1, normalized[0].share + diff);
+  }
+
+  // Nếu 1 phe chiếm >= 95% thì quy về 100% trọn vẹn
+  if (normalized.length === 1 || normalized[0].share >= 95) {
+    const top = normalized[0];
+    normalized = [{ ...top, share: 100 }];
+  }
+
+  return normalized;
+}
+
+export function createFreshSeason(seasonNumber = 1, hallOfFame = []) {
+  const territories = {};
+  for (const r of ARENA_REGIONS) {
+    territories[r.code] = {
+      regionCode: r.code,
+      nativeName: r.name,
+      nativeShort: r.short,
+      nativeColor: r.color,
+      shares: [
+        {
+          empireCode: r.code,
+          empireName: r.name,
+          empireShort: r.short,
+          color: r.color,
+          share: 100,
+        },
+      ],
+      dominantEmpireCode: r.code,
+      isSplit: false,
+      lastBattleAt: null,
+    };
+  }
+  return {
+    seasonNumber: Math.max(1, Number(seasonNumber) || 1),
+    status: 'ACTIVE', // ACTIVE | UNIFIED
+    startedAt: new Date().toISOString(),
+    unifiedAt: null,
+    champion: null,
+    territories,
+    battles: [],
+    hallOfFame: Array.isArray(hallOfFame) ? [...hallOfFame] : [],
+  };
+}
+
+export function computeSeasonEmpires(season) {
+  const map = new Map();
+  const territories = season?.territories || {};
+
+  for (const r of ARENA_REGIONS) {
+    const terr = territories[r.code];
+    const shares = terr?.shares?.length
+      ? terr.shares
+      : [{ empireCode: r.code, empireName: r.name, empireShort: r.short, color: r.color, share: 100 }];
+
+    for (const s of shares) {
+      if (!REGION_BY_CODE[s.empireCode] || s.share <= 0) continue;
+      if (!map.has(s.empireCode)) {
+        const meta = REGION_BY_CODE[s.empireCode];
+        map.set(s.empireCode, {
+          empireCode: s.empireCode,
+          empireName: meta.name,
+          empireShort: meta.short,
+          color: meta.color,
+          fullRegions: [],
+          partialRegions: [],
+          weightedRegions: 0,
+        });
+      }
+      const emp = map.get(s.empireCode);
+      emp.weightedRegions += s.share / 100;
+      if (s.share >= 99) {
+        emp.fullRegions.push(r.code);
+      } else {
+        emp.partialRegions.push({ regionCode: r.code, regionName: r.name, share: s.share });
+      }
+    }
+  }
+
+  return Array.from(map.values())
+    .map((emp) => {
+      const rounded = Math.round(emp.weightedRegions * 100) / 100;
+      const allOwnedCodes = [
+        ...emp.fullRegions,
+        ...emp.partialRegions.map((p) => p.regionCode),
+      ];
+      const conqueredNames = emp.fullRegions
+        .filter((c) => c !== emp.empireCode)
+        .map((c) => REGION_BY_CODE[c]?.name || c);
+      const splitNames = emp.partialRegions.map((p) => `${p.share}% ${p.regionName}`);
+      const extraParts = [...conqueredNames, ...splitNames];
+      return {
+        ...emp,
+        weightedRegions: rounded,
+        sharePct: Math.round((rounded / ARENA_REGIONS.length) * 1000) / 10,
+        allOwnedCodes,
+        displayTitle: extraParts.length
+          ? `${emp.empireName} (${extraParts.slice(0, 3).join(', ')}${extraParts.length > 3 ? ` +${extraParts.length - 3}` : ''})`
+          : emp.empireName,
+      };
+    })
+    .sort((a, b) => b.weightedRegions - a.weightedRegions || b.fullRegions.length - a.fullRegions.length);
+}
+
+export function resolveControllingEmpire(season, regionCode) {
+  const terr = season?.territories?.[regionCode];
+  if (!terr || !terr.shares?.length) return regionCode;
+  return terr.dominantEmpireCode || terr.shares[0].empireCode || regionCode;
+}
+
+function setTerritoryShares(season, regionCode, nextShares, nowIso) {
+  const terr = season.territories[regionCode];
+  if (!terr) return null;
+  const normalized = normalizeShares(nextShares);
+  if (!normalized.length) return null;
+  terr.shares = normalized;
+  terr.isSplit = normalized.length > 1;
+  terr.dominantEmpireCode = normalized.length > 1 && normalized[0].share === normalized[1].share
+    ? normalized[0].empireCode
+    : normalized[0].empireCode;
+  terr.lastBattleAt = nowIso;
+  return terr;
+}
+
+/**
+ * Ghi nhận kết quả trận chiến (từ bất kỳ mini-game nào: CONQUEST, ARENA, CHESS — Online hoặc Local)
+ * vào Mùa Giải hiện tại:
+ * - FULL_CONQUEST: Chuyển toàn bộ 100% phần đất của các phe thua sang phe/liên minh thắng!
+ * - PARTIAL_CONQUEST: Chia tỷ lệ % theo đúng số thành thực tế mỗi bên chiếm trong vùng đó -> sơn 2 màu!
+ * - SURRENDER / DRAW: Chia đôi lãnh thổ tranh chấp (mặc định 50/50 hoặc theo thành đã chiếm 30%–70%) -> sơn nửa màu bên này, nửa màu phe kia!
+ */
+export function applySeasonBattleResult(seasonInput, payload = {}) {
+  const season = JSON.parse(JSON.stringify(seasonInput || createFreshSeason(1)));
+  if (season.status === 'UNIFIED') {
+    return { season, changedRegions: [], unifiedNow: false };
+  }
+
+  const nowIso = new Date().toISOString();
+  const gameType = ['CONQUEST', 'ARENA', 'CHESS'].includes(payload.gameType) ? payload.gameType : 'CONQUEST';
+  const mode = payload.mode === 'ONLINE' ? 'ONLINE' : 'LOCAL';
+  const outcome = ['FULL_CONQUEST', 'PARTIAL_CONQUEST', 'SURRENDER', 'DRAW'].includes(payload.outcome)
+    ? payload.outcome
+    : 'FULL_CONQUEST';
+
+  const rawParticipants = Array.isArray(payload.participants) ? payload.participants : [];
+  const participants = rawParticipants
+    .filter((p) => p && REGION_BY_CODE[p.regionCode || p.empireCode])
+    .map((p) => {
+      const regCode = REGION_BY_CODE[p.regionCode] ? p.regionCode : p.empireCode;
+      const empCode = REGION_BY_CODE[p.empireCode]
+        ? p.empireCode
+        : resolveControllingEmpire(season, regCode);
+      return {
+        regionCode: regCode,
+        empireCode: empCode,
+        empireName: REGION_BY_CODE[empCode]?.name || empCode,
+        displayName: p.displayName || REGION_BY_CODE[empCode]?.name || empCode,
+        teamId: p.teamId || 'FFA',
+        isAi: Boolean(p.isAi),
+        won: Boolean(p.won),
+        surrendered: Boolean(p.surrendered),
+        citiesHeld: Math.max(0, Number(p.citiesHeld || 0)),
+      };
+    });
+
+  if (participants.length < 2) {
+    return { season, changedRegions: [], unifiedNow: false };
+  }
+
+  const changedRegions = [];
+  const breakdown = payload.regionCityBreakdown && typeof payload.regionCityBreakdown === 'object'
+    ? payload.regionCityBreakdown
+    : null;
+
+  const winners = participants.filter((p) => p.won);
+  const losers = participants.filter((p) => !p.won);
+  const primaryWinner = winners.sort((a, b) => b.citiesHeld - a.citiesHeld)[0]
+    || (payload.winnerEmpireCode && REGION_BY_CODE[payload.winnerEmpireCode]
+      ? { empireCode: payload.winnerEmpireCode, empireName: REGION_BY_CODE[payload.winnerEmpireCode].name }
+      : null);
+
+  // 1. Nếu có bản phân bổ thành cụ thể theo từng vùng (Chiến Thế Lực đình chiến/đầu hàng/một phần)
+  if (breakdown && (outcome === 'PARTIAL_CONQUEST' || outcome === 'SURRENDER' || outcome === 'DRAW')) {
+    for (const [targetRegionCode, countsByEmpire] of Object.entries(breakdown)) {
+      if (!season.territories[targetRegionCode] || !countsByEmpire || typeof countsByEmpire !== 'object') continue;
+      const entries = Object.entries(countsByEmpire)
+        .filter(([emp, cnt]) => REGION_BY_CODE[emp] && Number(cnt) > 0);
+      if (!entries.length) continue;
+
+      const total = entries.reduce((s, [, c]) => s + Number(c), 0);
+      let nextShares = entries.map(([emp, cnt]) => ({
+        empireCode: emp,
+        share: Math.round((Number(cnt) / total) * 100),
+      }));
+
+      // Nếu kết quả là SURRENDER hoặc DRAW và 1 bên đang giữ 100% số thành trong vùng nhưng chưa toàn thắng,
+      // vẫn chia một lát cắt hòa/bảo toàn nếu có 2 bên tranh chấp!
+      if (nextShares.length === 1 && outcome === 'DRAW' && participants.length >= 2) {
+        const other = participants.find((p) => p.empireCode !== nextShares[0].empireCode);
+        if (other) {
+          nextShares = [
+            { empireCode: nextShares[0].empireCode, share: 50 },
+            { empireCode: other.empireCode, share: 50 },
+          ];
+        }
+      }
+
+      const updated = setTerritoryShares(season, targetRegionCode, nextShares, nowIso);
+      if (updated) {
+        changedRegions.push({
+          regionCode: targetRegionCode,
+          regionName: updated.nativeName,
+          shares: updated.shares,
+          isSplit: updated.isSplit,
+        });
+      }
+    }
+  } else if (outcome === 'DRAW') {
+    // 2. Hòa nhau (không có breakdown chi tiết): chia đôi 50% / 50% vùng tranh chấp chính của bên phòng thủ!
+    const a = participants[0];
+    const b = participants[1];
+    const contestedRegion = b.regionCode;
+    const updated = setTerritoryShares(season, contestedRegion, [
+      { empireCode: a.empireCode, share: 50 },
+      { empireCode: b.empireCode, share: 50 },
+    ], nowIso);
+    if (updated) {
+      changedRegions.push({
+        regionCode: contestedRegion,
+        regionName: updated.nativeName,
+        shares: updated.shares,
+        isSplit: updated.isSplit,
+      });
+    }
+  } else if (outcome === 'SURRENDER' || outcome === 'PARTIAL_CONQUEST') {
+    // 3. Đầu hàng bảo toàn quân hoặc chiếm một phần: bên thắng lấy 50% vùng của bên thua/đầu hàng, bên thua giữ 50%!
+    const winnerEmp = primaryWinner?.empireCode || participants[0].empireCode;
+    const targets = losers.length ? losers : [participants[1]];
+    for (const loser of targets) {
+      const targetCode = loser.regionCode;
+      if (loser.empireCode === winnerEmp) continue;
+      const terr = season.territories[targetCode];
+      if (!terr) continue;
+      // Gộp 50% từ phần của bên thua sang bên thắng (nếu bên thắng đã giữ >=50% từ trận trước thì trọn vẹn 100%!)
+      const existingWinnerShare = terr.shares.find((s) => s.empireCode === winnerEmp)?.share || 0;
+      const existingLoserShare = terr.shares.find((s) => s.empireCode === loser.empireCode)?.share || 0;
+      const transfer = Math.min(existingLoserShare || 50, 50);
+      const nextShares = terr.shares
+        .map((s) => (s.empireCode === loser.empireCode ? { ...s, share: Math.max(0, s.share - transfer) } : { ...s }))
+        .filter((s) => s.share > 0);
+      if (existingWinnerShare > 0) {
+        for (const s of nextShares) {
+          if (s.empireCode === winnerEmp) s.share += transfer;
+        }
+      } else {
+        nextShares.push({ empireCode: winnerEmp, share: transfer });
+      }
+      const updated = setTerritoryShares(season, targetCode, nextShares, nowIso);
+      if (updated) {
+        changedRegions.push({
+          regionCode: targetCode,
+          regionName: updated.nativeName,
+          shares: updated.shares,
+          isSplit: updated.isSplit,
+        });
+      }
+    }
+  } else if (primaryWinner) {
+    // 4. FULL_CONQUEST: Chuyển toàn bộ vùng đất mục tiêu của phe thua sang phe/liên minh thắng!
+    const winnerTeam = winners.length > 1 ? winners : [primaryWinner];
+    const loserEmpires = new Set(losers.map((l) => l.empireCode));
+    const targetRegionCodes = new Set(losers.map((l) => l.regionCode));
+
+    // Ngoài vùng trực tiếp tham chiến của kẻ thua, nếu đây là đòn quyết định của cùng 1 đế chế thua, lấy thêm tối đa 1 vùng trực thuộc nếu cần
+    for (const targetCode of targetRegionCodes) {
+      const terr = season.territories[targetCode];
+      if (!terr) continue;
+
+      if (winnerTeam.length === 1) {
+        const wCode = winnerTeam[0].empireCode;
+        // Chuyển toàn bộ cổ phần của các phe thua (hoặc 100% nếu vùng này do phe thua làm chủ) sang phe thắng!
+        const nextShares = terr.shares.map((s) => (
+          loserEmpires.has(s.empireCode) || terr.dominantEmpireCode === s.empireCode
+            ? { ...s, empireCode: wCode }
+            : { ...s }
+        ));
+        if (!nextShares.some((s) => s.empireCode === wCode)) {
+          nextShares.push({ empireCode: wCode, share: 100 });
+        }
+        const updated = setTerritoryShares(season, targetCode, nextShares, nowIso);
+        if (updated) {
+          changedRegions.push({
+            regionCode: targetCode,
+            regionName: updated.nativeName,
+            shares: updated.shares,
+            isSplit: updated.isSplit,
+          });
+        }
+      } else {
+        // Liên minh nhiều đồng minh thắng cùng nhau:
+        // Nếu 1 đồng minh đóng góp áp đảo (citiesHeld chênh > 1), đồng minh đó hưởng trọn; ngược lại chia đều cho tổ đội đồng minh!
+        const sortedAllies = [...winnerTeam].sort((a, b) => b.citiesHeld - a.citiesHeld);
+        const dominantAlly = sortedAllies[0].citiesHeld >= (sortedAllies[1]?.citiesHeld || 0) + 2;
+        const nextShares = dominantAlly
+          ? [{ empireCode: sortedAllies[0].empireCode, share: 100 }]
+          : sortedAllies.map((ally) => ({
+            empireCode: ally.empireCode,
+            share: Math.round(100 / sortedAllies.length),
+          }));
+        const updated = setTerritoryShares(season, targetCode, nextShares, nowIso);
+        if (updated) {
+          changedRegions.push({
+            regionCode: targetCode,
+            regionName: updated.nativeName,
+            shares: updated.shares,
+            isSplit: updated.isSplit,
+          });
+        }
+      }
+    }
+  }
+
+  const battleSummary = payload.summary || buildBattleSummaryText({
+    gameType,
+    outcome,
+    primaryWinner,
+    winners,
+    losers,
+    changedRegions,
+  });
+
+  season.battles = [
+    {
+      id: `B_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      at: nowIso,
+      gameType,
+      mode,
+      outcome,
+      winnerEmpireCode: primaryWinner?.empireCode || null,
+      winnerName: winners.length > 1
+        ? `Liên Minh ${winners.map((w) => w.empireName).join(' + ')}`
+        : (primaryWinner?.empireName || 'Hòa'),
+      participants: participants.map((p) => ({
+        empireCode: p.empireCode,
+        empireName: p.empireName,
+        regionCode: p.regionCode,
+        displayName: p.displayName,
+        teamId: p.teamId,
+        isAi: p.isAi,
+        won: p.won,
+      })),
+      changes: changedRegions,
+      summary: battleSummary,
+    },
+    ...(season.battles || []),
+  ].slice(0, 60);
+
+  // Kiểm tra điều kiện THỐNG NHẤT THIÊN HẠ: chỉ còn 1 thế lực duy nhất nắm giữ toàn bộ 22 vùng!
+  const empires = computeSeasonEmpires(season);
+  let unifiedNow = false;
+  if (empires.length === 1) {
+    const champ = empires[0];
+    unifiedNow = true;
+    season.status = 'UNIFIED';
+    season.unifiedAt = nowIso;
+    season.champion = {
+      seasonNumber: season.seasonNumber,
+      empireCode: champ.empireCode,
+      empireName: champ.empireName,
+      color: champ.color,
+      playerNames: winners.filter((w) => !w.isAi).map((w) => w.displayName),
+      totalBattles: season.battles.length,
+      startedAt: season.startedAt,
+      unifiedAt: nowIso,
+    };
+    const alreadyInHof = (season.hallOfFame || []).some((h) => h.seasonNumber === season.seasonNumber);
+    if (!alreadyInHof) {
+      season.hallOfFame = [season.champion, ...(season.hallOfFame || [])].slice(0, 20);
+    }
+  }
+
+  return { season, changedRegions, unifiedNow, empires };
+}
+
+function buildBattleSummaryText({ gameType, outcome, primaryWinner, winners, losers, changedRegions }) {
+  const gameLabel = gameType === 'ARENA' ? 'Rút Gỗ' : gameType === 'CHESS' ? 'Địa Kỳ' : 'Chiến Thế Lực';
+  const changeDesc = changedRegions
+    .map((c) => (c.isSplit
+      ? `${c.regionName} chia màu (${c.shares.map((s) => `${s.share}% ${s.empireShort || s.empireName}`).join(' / ')})`
+      : `${c.regionName} quy phục ${c.shares[0]?.empireName || ''}`))
+    .join('; ');
+  if (outcome === 'DRAW') {
+    return `[${gameLabel}] Bất phân thắng bại — ${changeDesc || 'chia đôi chiến tuyến'}.`;
+  }
+  const winStr = winners.length > 1
+    ? `Liên minh ${winners.map((w) => w.empireName).join(' + ')}`
+    : (primaryWinner?.empireName || 'Phe thắng');
+  const loseStr = losers.map((l) => l.empireName).join(', ');
+  if (outcome === 'SURRENDER') {
+    return `[${gameLabel}] ${loseStr} đầu hàng bảo toàn quân trước ${winStr} — ${changeDesc || 'nhượng nửa đất'}.`;
+  }
+  return `[${gameLabel}] ${winStr} đánh bại ${loseStr || 'địch'} — ${changeDesc || 'giữ vững bờ cõi'}.`;
+}
+
+export function startNextSeasonState(currentSeason) {
+  const hallOfFame = [...(currentSeason?.hallOfFame || [])];
+  const hasThisSeasonInHof = hallOfFame.some((h) => h.seasonNumber === currentSeason?.seasonNumber);
+
+  if (currentSeason && !hasThisSeasonInHof && (currentSeason.battles?.length || 0) > 0) {
+    const topEmpire = computeSeasonEmpires(currentSeason)[0];
+    if (topEmpire) {
+      hallOfFame.unshift({
+        seasonNumber: currentSeason.seasonNumber,
+        empireCode: topEmpire.empireCode,
+        empireName: topEmpire.empireName,
+        color: topEmpire.color,
+        weightedRegions: topEmpire.weightedRegions,
+        playerNames: [],
+        totalBattles: currentSeason.battles.length,
+        startedAt: currentSeason.startedAt,
+        unifiedAt: new Date().toISOString(),
+        endedEarly: currentSeason.status !== 'UNIFIED',
+      });
+    }
+  }
+
+  return createFreshSeason((currentSeason?.seasonNumber || 1) + 1, hallOfFame.slice(0, 20));
+}

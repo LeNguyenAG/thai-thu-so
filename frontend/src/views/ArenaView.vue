@@ -5,6 +5,9 @@ import api from '../api/axios.js';
 import LoadingState from '../components/LoadingState.vue';
 import ArenaBattleCanvas from '../components/ArenaBattleCanvas.vue';
 import ArenaControlModal from '../components/ArenaControlModal.vue';
+import SeasonTerritoryMap from '../components/SeasonTerritoryMap.vue';
+import { useAuthStore } from '../stores/auth.store.js';
+import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import {
   ARENA_CONTROL_PRESETS,
   applyArenaPreset,
@@ -47,6 +50,18 @@ const selectedMatchupId = ref(10);
 const playMode = ref('PVE_AI'); // PVP_2P | PVE_AI | AI_VS_AI
 const arenaControls = ref(loadArenaControls('PVE_AI'));
 const stage = ref('CAMPAIGN'); // CAMPAIGN | SETUP | BATTLE | RESULT
+const auth = useAuthStore();
+const mp = useMultiplayerStore();
+const canAdvanceSeason = computed(() => ['ADMIN', 'KING'].includes(auth.user?.systemRole));
+
+async function handleAdvanceSeason() {
+  const nextNum = (mp.season?.seasonNumber || 1) + 1;
+  if (!window.confirm(`Chốt sổ Mùa ${mp.season?.seasonNumber || 1} vào Bảng Vàng và mở Mùa ${nextNum}?`)) return;
+  try {
+    await mp.advanceSeason();
+    notice.value = `🏆 Đã khởi tranh MÙA ${nextNum} cho toàn bộ 22 vùng!`;
+  } catch { /* ignore */ }
+}
 
 function updateArenaControls(next) {
   arenaControls.value = next;
@@ -397,6 +412,18 @@ function declareSurrender(sideKey) {
   };
   parallelLogs.value.unshift({ id: Date.now(), at: new Date().toLocaleTimeString('vi-VN'), summary: `${session.matchupLabel}: ${session.finalSummary.headline}` });
   saveCampaign();
+  const winEmp = mp.season?.territories?.[victor.code]?.dominantEmpireCode || victor.code;
+  const surEmp = mp.season?.territories?.[surrendering.code]?.dominantEmpireCode || surrendering.code;
+  mp.reportSeasonBattle({
+    gameType: 'ARENA',
+    mode: 'LOCAL',
+    outcome: 'SURRENDER',
+    winnerEmpireCode: winEmp,
+    participants: [
+      { regionCode: victor.code, empireCode: winEmp, displayName: victor.name, won: true },
+      { regionCode: surrendering.code, empireCode: surEmp, displayName: surrendering.name, won: false, surrendered: true },
+    ],
+  }).catch(() => {});
   stage.value = 'RESULT';
 }
 
@@ -486,6 +513,18 @@ function finalizeBattle() {
   };
   parallelLogs.value.unshift({ id: Date.now(), at: new Date().toLocaleTimeString('vi-VN'), summary: `${session.matchupLabel}: ${session.finalSummary.headline}` });
   saveCampaign();
+  const leftEmp = mp.season?.territories?.[regL.code]?.dominantEmpireCode || regL.code;
+  const rightEmp = mp.season?.territories?.[regR.code]?.dominantEmpireCode || regR.code;
+  mp.reportSeasonBattle({
+    gameType: 'ARENA',
+    mode: 'LOCAL',
+    outcome: 'FULL_CONQUEST',
+    winnerEmpireCode: leftWon ? leftEmp : rightEmp,
+    participants: [
+      { regionCode: regL.code, empireCode: leftEmp, displayName: regL.name, isAi: playMode.value === 'AI_VS_AI', won: leftWon },
+      { regionCode: regR.code, empireCode: rightEmp, displayName: regR.name, isAi: playMode.value !== 'PVP_2P', won: !leftWon },
+    ],
+  }).catch(() => {});
   stage.value = 'RESULT';
 }
 
@@ -552,7 +591,11 @@ function syncParallelTimer() {
 }
 
 watch([autoParallel, parallelSpeed], syncParallelTimer);
-onMounted(() => loadArena(false));
+onMounted(() => {
+  loadArena(false);
+  mp.connect();
+  mp.fetchSeason().catch(() => {});
+});
 onBeforeUnmount(() => { if (parallelTimer) window.clearInterval(parallelTimer); });
 </script>
 
@@ -579,6 +622,19 @@ onBeforeUnmount(() => { if (parallelTimer) window.clearInterval(parallelTimer); 
     </header>
 
     <div v-if="notice" class="alert alert-success">{{ notice }}</div>
+
+    <!-- BẢN ĐỒ MÙA GIẢI DÙNG CHUNG CHO CẢ 3 MINI-GAME -->
+    <SeasonTerritoryMap
+      v-if="stage === 'CAMPAIGN' && mp.season"
+      :season="mp.season"
+      :empires="mp.empires"
+      :regions-by-code="regionMap"
+      :selected-region-code="selectedRegionCode"
+      :can-advance-season="canAdvanceSeason"
+      :compact="true"
+      @select-region="(code) => { selectedRegionCode = code; }"
+      @advance-season="handleAdvanceSeason"
+    />
 
     <!-- MODAL CÀI ĐẶT 3 KIỂU ĐIỀU KHIỂN (CHUỘT / TRÁI / PHẢI) & GÁN TỪNG NÚT -->
     <ArenaControlModal

@@ -17,6 +17,8 @@ export const useMultiplayerStore = defineStore('multiplayer', {
     governors: [],
     activeRoom: null,
     onlineUserIds: [],
+    season: null,
+    empires: [],
   }),
   getters: {
     inviteCount: (state) => state.invites.length,
@@ -64,6 +66,15 @@ export const useMultiplayerStore = defineStore('multiplayer', {
           this.invites = [inv, ...this.invites.filter((i) => i.id !== inv.id)];
           this.toastInvite = inv;
           playArenaSfx('drum', false);
+          return;
+        }
+        if (type === 'MP_SEASON_UPDATE' && payload?.season) {
+          this.season = payload.season;
+          this.empires = payload.empires || this.empires;
+          return;
+        }
+        if (type === 'MP_ROOMS_CHANGED') {
+          this.fetchRooms().catch(() => {});
           return;
         }
         if (type === 'MP_ROOM_UPDATE' && payload?.room) {
@@ -150,8 +161,29 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       return this.governors;
     },
 
-    async createRoom({ gameType, maxSlots = 2, title = '' }) {
-      const { data } = await api.post('/multiplayer/rooms', { gameType, maxSlots, title });
+    async fetchSeason() {
+      const { data } = await api.get('/multiplayer/season');
+      this.season = data.season || null;
+      this.empires = data.empires || [];
+      return data;
+    },
+
+    async reportSeasonBattle(payload) {
+      const { data } = await api.post('/multiplayer/season/battle', payload);
+      this.season = data.season || this.season;
+      this.empires = data.empires || this.empires;
+      return data;
+    },
+
+    async advanceSeason() {
+      const { data } = await api.post('/multiplayer/season/next');
+      this.season = data.season || this.season;
+      this.empires = data.empires || this.empires;
+      return data;
+    },
+
+    async createRoom({ gameType, maxSlots = 2, title = '', teamMode = 'FFA', regionCode = null }) {
+      const { data } = await api.post('/multiplayer/rooms', { gameType, maxSlots, title, teamMode, regionCode });
       this.activeRoom = data.room;
       return data.room;
     },

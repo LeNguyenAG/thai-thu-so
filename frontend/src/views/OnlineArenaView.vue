@@ -10,9 +10,11 @@ import {
   Globe,
   Grid3x3,
   LogOut,
+  Map as MapIcon,
   Plus,
   RefreshCw,
   Send,
+  Shield,
   Swords,
   UserPlus,
   Users,
@@ -23,6 +25,7 @@ import LoadingState from '../components/LoadingState.vue';
 import ConquestBattleCanvas from '../components/ConquestBattleCanvas.vue';
 import ArenaBattleCanvas from '../components/ArenaBattleCanvas.vue';
 import OnlineChessBattle from '../components/OnlineChessBattle.vue';
+import SeasonTerritoryMap from '../components/SeasonTerritoryMap.vue';
 import { useAuthStore } from '../stores/auth.store.js';
 import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import { buildGridFromPreset } from '../data/arenaEngine.js';
@@ -41,10 +44,13 @@ const notice = ref('');
 const bootstrap = ref(null);
 const createGameType = ref('CONQUEST');
 const createSlots = ref(4);
+const createTeamMode = ref('FFA');
+const createRegionCode = ref('');
 const createTitle = ref('');
 const joinCodeInput = ref('');
 const chatInput = ref('');
 const invitedIds = ref(new Set());
+const showSeasonMap = ref(true);
 
 const conquestControls = ref(loadControlProfiles('PVE_1P'));
 const arenaControls = ref(loadArenaControls('PVE_AI'));
@@ -52,31 +58,85 @@ const playingRoom = ref(null);
 const matchSummary = ref(null);
 let unsubStart = null;
 
+const TEAM_OPTIONS = [
+  { id: 'FFA', label: '⚔️ Tự Do (Độc lập)' },
+  { id: 'TEAM_1', label: '🔴 Đội 1 (Liên Minh Đỏ)' },
+  { id: 'TEAM_2', label: '🔵 Đội 2 (Liên Minh Xanh)' },
+  { id: 'TEAM_3', label: '🟢 Đội 3 (Liên Minh Lục)' },
+];
+
 const regionsList = computed(() => bootstrap.value?.regions || []);
 const regionsByCode = computed(() => Object.fromEntries(regionsList.value.map((r) => [r.code, r])));
 
-const myUserId = computed(() => Number(auth.user?.id || 0));
+const myUserId = computed(() => String(auth.user?.id || ''));
 const myRegionCode = computed(() => auth.primaryThanh?.chau || auth.primaryThanh?.vungKiemSoat || 'TU_LE');
 const myRegionName = computed(() => regionsByCode.value[myRegionCode.value]?.name || myRegionCode.value);
+const canAdvanceSeason = computed(() => ['ADMIN', 'KING'].includes(auth.user?.systemRole));
 
 const activeRoom = computed(() => mp.activeRoom);
-const isHost = computed(() => activeRoom.value && Number(activeRoom.value.hostUserId) === myUserId.value);
-const mySlot = computed(() => activeRoom.value?.slots?.find((s) => s.kind === 'HUMAN' && Number(s.userId) === myUserId.value) || null);
+const isHost = computed(() => Boolean(activeRoom.value && String(activeRoom.value.hostUserId) === myUserId.value));
+const mySlot = computed(() => activeRoom.value?.slots?.find((s) => s.kind === 'HUMAN' && String(s.userId) === myUserId.value) || null);
 const allHumansReady = computed(() => {
   const humans = (activeRoom.value?.slots || []).filter((s) => s.kind === 'HUMAN');
   return humans.length > 0 && humans.every((s) => s.ready);
 });
+const hasOpenSlot = computed(() => Boolean(activeRoom.value?.slots?.some((s) => s.kind === 'OPEN')));
+
+function resolveSeasonEmpireForRegion(regionCode) {
+  const terr = mp.season?.territories?.[regionCode];
+  const empireCode = terr?.dominantEmpireCode || terr?.shares?.[0]?.empireCode || regionCode;
+  const empireObj = (mp.empires || []).find((e) => e.empireCode === empireCode) || null;
+  const extraRegionShares = [];
+  if (mp.season?.territories) {
+    for (const [rCode, t] of Object.entries(mp.season.territories)) {
+      if (rCode === regionCode) continue;
+      const sh = t.shares?.find((s) => s.empireCode === empireCode);
+      if (sh && sh.share >= 30) extraRegionShares.push({ regionCode: rCode, share: sh.share });
+    }
+  }
+  return {
+    empireCode,
+    empireName: empireObj?.empireName || regionsByCode.value[empireCode]?.name || regionCode,
+    extraRegionShares,
+    weightedRegions: empireObj?.weightedRegions || 1,
+  };
+}
+
+function regionOptionLabel(r) {
+  const terr = mp.season?.territories?.[r.code];
+  if (!terr) return r.name;
+  if (terr.isSplit) {
+    const desc = terr.shares.slice(0, 2).map((s) => `${s.share}% ${s.empireShort || s.empireName}`).join('/');
+    return `${r.name} (🌗 ${desc})`;
+  }
+  const owner = terr.shares?.[0];
+  if (owner && owner.empireCode !== r.code) {
+    return `${r.name} (thuộc ${owner.empireName})`;
+  }
+  const emp = (mp.empires || []).find((e) => e.empireCode === r.code);
+  if (emp && emp.weightedRegions > 1) {
+    return `${r.name} · Đế chế ${emp.weightedRegions} vùng`;
+  }
+  return r.name;
+}
 
 const onlineConquestConfig = computed(() => {
   if (!playingRoom.value || playingRoom.value.gameType !== 'CONQUEST' || !bootstrap.value) return null;
   const factions = playingRoom.value.slots.map((slot) => {
     const dbReg = regionsByCode.value[slot.regionCode];
+    const emp = resolveSeasonEmpireForRegion(slot.regionCode);
+    const labelBase = emp.empireCode !== slot.regionCode
+      ? `${emp.empireName} (${dbReg?.short || slot.regionName})`
+      : (dbReg?.name || slot.regionName || slot.regionCode);
     return {
       id: slot.factionId,
+      teamId: slot.teamId || 'FFA',
       regionCode: slot.regionCode,
-      regionName: dbReg?.name || slot.regionName || slot.regionCode,
-      baseName: dbReg?.name || slot.regionName || slot.regionCode,
-      name: slot.kind === 'HUMAN' ? `${dbReg?.short || slot.regionName} (${slot.displayName})` : `${dbReg?.short || slot.regionName} (AI)`,
+      empireCode: emp.empireCode,
+      extraRegionShares: emp.extraRegionShares,
+      regionName: labelBase,
+      baseName: labelBase,
+      name: slot.kind === 'HUMAN' ? `${labelBase} (${slot.displayName})` : `${labelBase} (AI)`,
       color: slot.color,
       isAi: slot.kind === 'AI',
       militaryScore: 0,
@@ -98,12 +158,14 @@ const onlineArenaConfig = computed(() => {
   const rightSlot = playingRoom.value.slots[1];
   const regL = deepClone(regionsByCode.value[leftSlot.regionCode] || regionsList.value[0]);
   const regR = deepClone(regionsByCode.value[rightSlot.regionCode] || regionsList.value[1]);
-  const buildSide = (reg, preset) => ({
-    region: reg,
+  const empL = resolveSeasonEmpireForRegion(leftSlot.regionCode);
+  const empR = resolveSeasonEmpireForRegion(rightSlot.regionCode);
+  const buildSide = (reg, emp, preset) => ({
+    region: { ...reg, name: emp.empireCode !== reg.code ? `${emp.empireName} (${reg.short})` : reg.name },
     buffs: {},
     grid: buildGridFromPreset({
       presetKey: preset,
-      normalCount: 18,
+      normalCount: Math.min(22, 18 + Math.min(4, Math.floor(emp.weightedRegions - 1))),
       eliteCount: Math.min(3, reg.eliteSoldiers || 3),
       fortCount: 3,
       generalRoles: (reg.generals || []).slice(0, 2).map((g) => g.role),
@@ -113,16 +175,17 @@ const onlineArenaConfig = computed(() => {
   });
   return {
     mode: rightSlot.kind === 'AI' ? 'PVE_AI' : 'PVP_2P',
-    matchupLabel: `Online #${playingRoom.value.id} · ${leftSlot.displayName} vs ${rightSlot.displayName}`,
+    matchupLabel: `Online #${playingRoom.value.id} · ${empL.empireName} (${leftSlot.displayName}) vs ${empR.empireName} (${rightSlot.displayName})`,
     roundNumber: 1,
-    left: buildSide(regL, 'PHUONG_TRAN'),
-    right: buildSide(regR, 'NGU_LAN'),
+    left: buildSide(regL, empL, 'PHUONG_TRAN'),
+    right: buildSide(regR, empR, 'NGU_LAN'),
   };
 });
 
 async function refreshLobby() {
+  error.value = '';
   try {
-    await Promise.all([mp.fetchRooms(), mp.fetchGovernors(), mp.fetchInvites()]);
+    await Promise.all([mp.fetchRooms(), mp.fetchGovernors(), mp.fetchInvites(), mp.fetchSeason()]);
     if (route.params.roomId && (!mp.activeRoom || mp.activeRoom.id !== String(route.params.roomId).toUpperCase())) {
       try {
         await mp.fetchRoom(route.params.roomId);
@@ -142,6 +205,7 @@ async function initPage() {
     mp.connect();
     const { data } = await api.get('/arena/bootstrap');
     bootstrap.value = data;
+    createRegionCode.value = myRegionCode.value;
     await refreshLobby();
   } catch (err) {
     error.value = apiError(err, 'Không thể khởi tạo Sảnh Đấu Online.');
@@ -154,8 +218,14 @@ async function handleCreateRoom() {
   error.value = '';
   try {
     const slots = createGameType.value === 'CONQUEST' ? createSlots.value : 2;
-    const room = await mp.createRoom({ gameType: createGameType.value, maxSlots: slots, title: createTitle.value });
-    notice.value = `Đã tạo phòng #${room.id}! Hãy mời Thái Thú khác ở danh sách bên phải hoặc thêm Bot AI.`;
+    const room = await mp.createRoom({
+      gameType: createGameType.value,
+      maxSlots: slots,
+      teamMode: createGameType.value === 'CONQUEST' ? createTeamMode.value : 'FFA',
+      regionCode: createRegionCode.value || myRegionCode.value,
+      title: createTitle.value,
+    });
+    notice.value = `Đã tạo phòng #${room.id}! Mời Thái Thú khác ở bên phải hoặc bấm "Điền Bot AI" rồi Khai Chiến!`;
     router.replace(`/dau-online/${room.id}`);
   } catch (err) {
     error.value = apiError(err, 'Không thể tạo phòng.');
@@ -167,7 +237,7 @@ async function handleJoinRoom(roomId) {
   try {
     const room = await mp.joinRoom(String(roomId).trim().toUpperCase());
     router.replace(`/dau-online/${room.id}`);
-    notice.value = `Đã vào phòng #${room.id} với tư cách vùng ${myRegionName.value}! Hãy bấm Sẵn Sàng.`;
+    notice.value = `Đã vào phòng #${room.id}! Bạn có thể đổi vùng/đội của mình rồi bấm nút Sẵn Sàng bên dưới.`;
   } catch (err) {
     error.value = apiError(err, 'Không thể vào phòng.');
   }
@@ -175,6 +245,7 @@ async function handleJoinRoom(roomId) {
 
 async function handleInvite(gov) {
   if (!activeRoom.value) return;
+  error.value = '';
   try {
     await mp.inviteGovernor(activeRoom.value.id, gov.userId);
     invitedIds.value = new Set([...invitedIds.value, gov.userId]);
@@ -186,6 +257,7 @@ async function handleInvite(gov) {
 
 async function handleChangeSlotCount(n) {
   if (!activeRoom.value || !isHost.value) return;
+  error.value = '';
   try {
     await mp.updateSlots(activeRoom.value.id, { slotCount: n });
   } catch (err) {
@@ -193,8 +265,30 @@ async function handleChangeSlotCount(n) {
   }
 }
 
-async function handleSlotUpdate(slotIdx, patch) {
+async function handleChangeTeamMode(mode) {
   if (!activeRoom.value || !isHost.value) return;
+  error.value = '';
+  try {
+    await mp.updateSlots(activeRoom.value.id, { teamMode: mode });
+  } catch (err) {
+    error.value = apiError(err, 'Không thể đổi chế độ Liên Minh.');
+  }
+}
+
+async function handleFillAi() {
+  if (!activeRoom.value || !isHost.value) return;
+  error.value = '';
+  try {
+    await mp.updateSlots(activeRoom.value.id, { fillAi: true });
+    notice.value = '🤖 Đã lấp Bot AI vào toàn bộ các ô vùng còn trống!';
+  } catch (err) {
+    error.value = apiError(err, 'Không thể thêm Bot AI.');
+  }
+}
+
+async function handleSlotUpdate(slotIdx, patch) {
+  if (!activeRoom.value) return;
+  error.value = '';
   try {
     await mp.updateSlots(activeRoom.value.id, { slotUpdates: [{ slotIdx, ...patch }] });
   } catch (err) {
@@ -202,8 +296,19 @@ async function handleSlotUpdate(slotIdx, patch) {
   }
 }
 
+function handleMapSelectRegion(regionCode) {
+  if (!activeRoom.value) {
+    createRegionCode.value = regionCode;
+    return;
+  }
+  if (mySlot.value && activeRoom.value.status === 'WAITING') {
+    handleSlotUpdate(mySlot.value.slotIdx, { regionCode });
+  }
+}
+
 async function handleToggleReady() {
   if (!activeRoom.value) return;
+  error.value = '';
   try {
     await mp.toggleReady(activeRoom.value.id);
   } catch (err) {
@@ -232,16 +337,74 @@ async function handleLeaveRoom() {
   await mp.fetchRooms();
 }
 
+async function handleAdvanceSeason() {
+  const nextNum = (mp.season?.seasonNumber || 1) + 1;
+  if (!window.confirm(`Chốt sổ Mùa ${mp.season?.seasonNumber || 1} vào Bảng Vàng và khởi tranh Mùa ${nextNum} từ đầu cho toàn bộ 22 vùng?`)) return;
+  error.value = '';
+  try {
+    await mp.advanceSeason();
+    notice.value = `🏆 Đã chính thức mở MÙA ${nextNum}! Toàn bộ 22 vùng đã trở về vạch xuất phát mới.`;
+  } catch (err) {
+    error.value = apiError(err, 'Không thể mở mùa giải mới.');
+  }
+}
+
 function sendChat() {
   if (!activeRoom.value || !chatInput.value.trim()) return;
   mp.sendPacket('MP_CHAT', { roomId: activeRoom.value.id, text: chatInput.value.trim() });
   chatInput.value = '';
 }
 
-function onOnlineMatchEnd(result) {
+async function onOnlineMatchEnd(result) {
+  const finishedRoom = playingRoom.value;
   matchSummary.value = result;
   playingRoom.value = null;
-  notice.value = `👑 Trận đấu Online đã kết thúc! ${result?.winnerName || ''} chiến thắng!`;
+
+  // Chủ phòng gửi kết quả vào Bản Đồ Mùa Giải chung trên Server (tự đồng bộ tới mọi máy qua WebSocket!)
+  if (finishedRoom && isHost.value) {
+    try {
+      if (finishedRoom.gameType === 'CONQUEST' && Array.isArray(result?.factions)) {
+        await mp.reportSeasonBattle({
+          gameType: 'CONQUEST',
+          mode: 'ONLINE',
+          outcome: result.outcome || 'FULL_CONQUEST',
+          winnerEmpireCode: result.winnerEmpireCode || result.winnerRegionCode || null,
+          regionCityBreakdown: result.regionCityBreakdown || undefined,
+          participants: result.factions.map((f) => ({
+            regionCode: f.regionCode,
+            empireCode: f.empireCode || resolveSeasonEmpireForRegion(f.regionCode).empireCode,
+            displayName: f.name,
+            teamId: f.teamId || 'FFA',
+            isAi: Boolean(f.isAi),
+            won: Boolean(f.won),
+            surrendered: Boolean(f.surrendered),
+            citiesHeld: Number(f.citiesHeld || f.territories || 0),
+          })),
+        });
+      } else if (finishedRoom.gameType === 'ARENA' || finishedRoom.gameType === 'CHESS') {
+        const s0 = finishedRoom.slots[0];
+        const s1 = finishedRoom.slots[1];
+        const emp0 = resolveSeasonEmpireForRegion(s0.regionCode);
+        const emp1 = resolveSeasonEmpireForRegion(s1.regionCode);
+        const winSide = result?.winnerSide || result?.winner || null;
+        const isDraw = !winSide || winSide === 'DRAW';
+        const s0Won = winSide === 'left' || winSide === 'SOUTH' || winSide === s0.sideKey;
+        const isSurrender = Boolean(result?.surrendered || result?.reason === 'SURRENDER');
+        await mp.reportSeasonBattle({
+          gameType: finishedRoom.gameType,
+          mode: 'ONLINE',
+          outcome: isDraw ? 'DRAW' : isSurrender ? 'SURRENDER' : 'FULL_CONQUEST',
+          winnerEmpireCode: isDraw ? null : (s0Won ? emp0.empireCode : emp1.empireCode),
+          participants: [
+            { regionCode: s0.regionCode, empireCode: emp0.empireCode, displayName: s0.displayName, isAi: s0.kind === 'AI', won: !isDraw && s0Won, surrendered: isSurrender && !s0Won },
+            { regionCode: s1.regionCode, empireCode: emp1.empireCode, displayName: s1.displayName, isAi: s1.kind === 'AI', won: !isDraw && !s0Won, surrendered: isSurrender && s0Won },
+          ],
+        });
+      }
+    } catch { /* ignore */ }
+  }
+
+  notice.value = `👑 Trận đấu Online đã kết thúc! ${result?.winnerName || ''} — Bản đồ Mùa ${mp.season?.seasonNumber || 1} đã tự động cập nhật màu lãnh thổ!`;
 }
 
 function updateConquestControls(next) {
@@ -320,17 +483,35 @@ onBeforeUnmount(() => {
             <Wifi :size="13" />
             {{ mp.connected ? `Đã kết nối WebSocket trực tuyến${mp.pingMs ? ` · Ping ${mp.pingMs}ms` : ''}` : 'Đang kết nối máy chủ trực tuyến...' }}
           </span>
-          <h1>🌐 Đấu Online Liên Máy · Mời Thái Thú Các Vùng</h1>
+          <h1>🌐 Đấu Online Liên Máy · Bản Đồ Mùa Giải {{ mp.season?.seasonNumber || 1 }}</h1>
           <p>
-            Bạn đang đăng nhập: <b>{{ auth.user?.displayName }}</b> ({{ auth.primaryThanh?.ten || 'Trung Ương' }} · vùng <b>{{ myRegionName }}</b>).
-            Tạo phòng cho <b>Sa Bàn Rút Gỗ</b>, <b>Chiến Thế Lực (tối đa 6 vùng, ghép người + Bot AI!)</b> hoặc <b>Tam Quốc Địa Kỳ</b>, gửi lời mời thẳng vào <b>🔔 Thông báo Thái Thú</b> của máy khác, bấm <b>Sẵn Sàng</b> và khai chiến tức thì!
+            Đăng nhập: <b>{{ auth.user?.displayName }}</b> ({{ auth.primaryThanh?.ten || 'Trung Ương' }} · vùng <b>{{ myRegionName }}</b>).
+            Tạo phòng cho cả 3 mini-game, ghép <b>Người + Bot AI</b>, lập <b>Tổ đội Đồng minh</b>, bấm trực tiếp lên <b>Bản đồ 22 vùng</b> để xem thế trận và chinh phục Thống Nhất Thiên Hạ!
           </p>
         </div>
-        <button class="button button-secondary" @click="refreshLobby"><RefreshCw :size="15" /> Làm mới</button>
+        <div class="hero-btns">
+          <button class="button button-secondary" @click="showSeasonMap = !showSeasonMap">
+            <MapIcon :size="15" /> {{ showSeasonMap ? 'Thu gọn Bản đồ' : 'Mở Bản đồ Mùa' }}
+          </button>
+          <button class="button button-secondary" @click="refreshLobby"><RefreshCw :size="15" /> Làm mới</button>
+        </div>
       </header>
 
       <div v-if="error" class="alert alert-danger">{{ error }}</div>
       <div v-if="notice" class="alert alert-success">{{ notice }}</div>
+
+      <!-- BẢN ĐỒ CHIẾN TRƯỜNG MÙA GIẢI TRỰC QUAN (SƠN MÀU & CHIA NỬA MÀU 2 PHE) -->
+      <SeasonTerritoryMap
+        v-if="showSeasonMap && mp.season"
+        :season="mp.season"
+        :empires="mp.empires"
+        :regions-by-code="regionsByCode"
+        :active-slots="activeRoom ? activeRoom.slots : []"
+        :selected-region-code="mySlot?.regionCode || createRegionCode || myRegionCode"
+        :can-advance-season="canAdvanceSeason"
+        @select-region="handleMapSelectRegion"
+        @advance-season="handleAdvanceSeason"
+      />
 
       <!-- PHÒNG CHỜ ĐANG THAM GIA -->
       <section v-if="activeRoom" class="room-grid">
@@ -341,19 +522,31 @@ onBeforeUnmount(() => {
               <h2>{{ activeRoom.title }}</h2>
             </div>
             <div class="room-head-actions">
+              <button v-if="isHost && hasOpenSlot" class="button button-secondary" @click="handleFillAi">
+                <Bot :size="15" /> Điền Bot AI ô trống
+              </button>
               <button class="button button-secondary" @click="handleLeaveRoom"><LogOut :size="15" /> Rời phòng</button>
             </div>
           </header>
 
-          <!-- CHỌN SỐ VÙNG (2–6 VÙNG) CHO GAME 2 CHIẾN THẾ LỰC -->
-          <div v-if="activeRoom.gameType === 'CONQUEST' && isHost" class="slot-count-bar">
-            <span>Số vùng tham chiến (tối đa 6 vùng — người + Bot AI):</span>
-            <button
-              v-for="n in [2, 3, 4, 5, 6]"
-              :key="n"
-              :class="{ active: activeRoom.slots.length === n }"
-              @click="handleChangeSlotCount(n)"
-            >{{ n }} Vùng</button>
+          <!-- CHỌN SỐ VÙNG (2–6) & CHẾ ĐỘ ĐỒNG MINH / TỔ ĐỘI -->
+          <div v-if="activeRoom.gameType === 'CONQUEST' && isHost" class="room-config-rows">
+            <div class="slot-count-bar">
+              <span>Số vùng (tối đa 6):</span>
+              <button
+                v-for="n in [2, 3, 4, 5, 6]"
+                :key="n"
+                :class="{ active: activeRoom.slots.length === n }"
+                @click="handleChangeSlotCount(n)"
+              >{{ n }} Vùng</button>
+            </div>
+
+            <div class="slot-count-bar">
+              <span><Shield :size="13" /> Chế độ Tổ đội:</span>
+              <button :class="{ active: activeRoom.teamMode === 'FFA' }" @click="handleChangeTeamMode('FFA')">⚔️ Tự Do (FFA)</button>
+              <button :class="{ active: activeRoom.teamMode === 'ALLIANCE_2' }" @click="handleChangeTeamMode('ALLIANCE_2')">🤝 2 Liên Minh</button>
+              <button :class="{ active: activeRoom.teamMode === 'ALLIANCE_3' }" @click="handleChangeTeamMode('ALLIANCE_3')">🛡️ 3 Liên Minh</button>
+            </div>
           </div>
 
           <!-- DANH SÁCH CÁC VÙNG / NGƯỜI CHƠI / BOT AI & TRẠNG THÁI SẴN SÀNG -->
@@ -364,28 +557,47 @@ onBeforeUnmount(() => {
                 <div>
                   <b>
                     {{ slot.factionId }} · {{ slot.displayName }}
-                    <em v-if="Number(slot.userId) === activeRoom.hostUserId" class="host-tag">👑 Chủ phòng</em>
+                    <em v-if="String(slot.userId) === String(activeRoom.hostUserId)" class="host-tag">👑 Chủ phòng</em>
                     <em v-else-if="slot.kind === 'AI'" class="ai-tag">🤖 Bot AI</em>
+                    <em v-if="String(slot.userId) === myUserId" class="me-tag">Bạn</em>
                   </b>
-                  <small>{{ slot.cityName ? `${slot.cityName} · ` : '' }}Vùng: <b>{{ slot.regionName }}</b> {{ slot.online ? '· 🟢 Online' : '' }}</small>
+                  <small>
+                    {{ slot.cityName ? `${slot.cityName} · ` : '' }}
+                    Đế chế: <b>{{ resolveSeasonEmpireForRegion(slot.regionCode).empireName }}</b>
+                    (Vùng {{ slot.regionName }})
+                    {{ slot.online ? '· 🟢 Online' : '' }}
+                  </small>
                 </div>
               </div>
 
               <div class="slot-right">
+                <!-- Chọn vùng đất (Chủ phòng đổi được mọi ô, khách đổi được ô của chính mình!) -->
                 <select
-                  v-if="isHost"
+                  v-if="isHost || String(slot.userId) === myUserId"
                   :value="slot.regionCode"
                   @change="handleSlotUpdate(slot.slotIdx, { regionCode: $event.target.value })"
                 >
-                  <option v-for="r in regionsList" :key="r.code" :value="r.code">{{ r.name }}</option>
+                  <option v-for="r in regionsList" :key="r.code" :value="r.code">{{ regionOptionLabel(r) }}</option>
                 </select>
+
+                <!-- Chọn Tổ đội / Liên minh cho Chiến Thế Lực -->
+                <select
+                  v-if="activeRoom.gameType === 'CONQUEST' && (isHost || String(slot.userId) === myUserId)"
+                  :value="slot.teamId || 'FFA'"
+                  @change="handleSlotUpdate(slot.slotIdx, { teamId: $event.target.value })"
+                >
+                  <option v-for="t in TEAM_OPTIONS" :key="t.id" :value="t.id">{{ t.label }}</option>
+                </select>
+                <span v-else-if="activeRoom.gameType === 'CONQUEST' && slot.teamId && slot.teamId !== 'FFA'" class="team-pill">
+                  {{ slot.teamMeta?.short || slot.teamId }}
+                </span>
 
                 <button
                   v-if="isHost && slot.slotIdx > 0 && slot.kind !== 'HUMAN'"
                   class="tiny-btn"
                   @click="handleSlotUpdate(slot.slotIdx, { kind: slot.kind === 'AI' ? 'OPEN' : 'AI' })"
                 >
-                  {{ slot.kind === 'AI' ? '🔓 Mở cho người vào' : '🤖 Lấp bằng Bot AI' }}
+                  {{ slot.kind === 'AI' ? '🔓 Mở cho người vào' : '🤖 Lấp Bot AI' }}
                 </button>
 
                 <span class="ready-pill" :class="{ ok: slot.ready }">
@@ -397,13 +609,15 @@ onBeforeUnmount(() => {
 
           <!-- THANH SẴN SÀNG & KHAI CHIẾN -->
           <div class="room-cta-bar">
-            <button v-if="mySlot" class="button" :class="mySlot.ready ? 'button-secondary' : 'button-primary'" @click="handleToggleReady">
-              <CheckCircle2 :size="17" /> {{ mySlot.ready ? 'Hủy Sẵn Sàng' : 'Bấm Sẵn Sàng!' }}
+            <button v-if="mySlot" class="button ready-btn" :class="mySlot.ready ? 'button-secondary' : 'button-primary'" @click="handleToggleReady">
+              <CheckCircle2 :size="17" /> {{ mySlot.ready ? 'Hủy Sẵn Sàng' : '✅ BẤM SẴN SÀNG NGAY!' }}
             </button>
             <button v-if="isHost" class="button button-primary start-go" :disabled="!allHumansReady" @click="handleStartMatch">
               <Swords :size="18" /> {{ allHumansReady ? 'KHAI CHIẾN ONLINE NGAY!' : 'Đợi tất cả người chơi bấm Sẵn Sàng...' }}
             </button>
-            <span v-else class="wait-host-note">Đang chờ Chủ phòng ({{ activeRoom.hostName }}) bấm Khai Chiến khi mọi người đã Sẵn Sàng...</span>
+            <span v-else class="wait-host-note">
+              {{ mySlot?.ready ? `Bạn đã Sẵn Sàng! Đang chờ Chủ phòng (${activeRoom.hostName}) bấm Khai Chiến...` : 'Hãy chọn vùng / đội của bạn rồi bấm nút Sẵn Sàng màu vàng bên trái!' }}
+            </span>
           </div>
 
           <!-- CHAT PHÒNG CHỜ -->
@@ -412,7 +626,7 @@ onBeforeUnmount(() => {
               <p v-for="c in activeRoom.chat" :key="c.id"><b>{{ c.sender }}:</b> {{ c.text }}</p>
             </div>
             <form class="chat-form" @submit.prevent="sendChat">
-              <input v-model="chatInput" placeholder="Nhắn nhanh trong phòng chờ (ví dụ: Anh em chọn vùng xong bấm Sẵn Sàng nhé!)..." />
+              <input v-model="chatInput" placeholder="Nhắn nhanh trong phòng chờ (ví dụ: Anh em chia đội 2v2 rồi bấm Sẵn Sàng nhé!)..." />
               <button type="submit" class="button button-secondary"><Send :size="14" /> Gửi</button>
             </form>
           </div>
@@ -428,7 +642,7 @@ onBeforeUnmount(() => {
             <article v-for="g in mp.governors" :key="g.userId" class="gov-item">
               <div>
                 <b><span class="dot" :class="{ on: g.online }" /> {{ g.displayName }}</b>
-                <small>{{ g.cityName }} · <b>{{ g.regionName }}</b></small>
+                <small>{{ g.cityName }} · <b>{{ g.regionName }}</b> {{ g.online ? '· 🟢 Đang online' : '' }}</small>
               </div>
               <button
                 class="tiny-btn gold"
@@ -453,7 +667,7 @@ onBeforeUnmount(() => {
 
           <div class="game-pick-row">
             <button :class="{ active: createGameType === 'CONQUEST' }" @click="createGameType = 'CONQUEST'">
-              <Flag :size="17" /><b>Chiến Thế Lực</b><small>2–6 vùng · Người + AI</small>
+              <Flag :size="17" /><b>Chiến Thế Lực</b><small>2–6 vùng · Tổ đội + AI</small>
             </button>
             <button :class="{ active: createGameType === 'ARENA' }" @click="createGameType = 'ARENA'">
               <Gamepad2 :size="17" /><b>Sa Bàn Rút Gỗ</b><small>2P Chuột/Phím 6×7</small>
@@ -463,18 +677,33 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
-          <div v-if="createGameType === 'CONQUEST'" class="slot-count-bar">
-            <span>Số vùng ban đầu:</span>
-            <button v-for="n in [2, 3, 4, 5, 6]" :key="n" :class="{ active: createSlots === n }" @click="createSlots = n">{{ n }} Vùng</button>
+          <div v-if="createGameType === 'CONQUEST'" class="room-config-rows">
+            <div class="slot-count-bar">
+              <span>Số vùng ban đầu:</span>
+              <button v-for="n in [2, 3, 4, 5, 6]" :key="n" :class="{ active: createSlots === n }" @click="createSlots = n">{{ n }} Vùng</button>
+            </div>
+            <div class="slot-count-bar">
+              <span>Chế độ:</span>
+              <button :class="{ active: createTeamMode === 'FFA' }" @click="createTeamMode = 'FFA'">⚔️ Tự Do</button>
+              <button :class="{ active: createTeamMode === 'ALLIANCE_2' }" @click="createTeamMode = 'ALLIANCE_2'">🤝 2 Liên Minh</button>
+              <button :class="{ active: createTeamMode === 'ALLIANCE_3' }" @click="createTeamMode = 'ALLIANCE_3'">🛡️ 3 Liên Minh</button>
+            </div>
           </div>
 
           <label class="field">
+            <span>Vùng / Đế chế bạn đại diện (bấm trực tiếp trên Bản đồ phía trên cũng được!)</span>
+            <select v-model="createRegionCode">
+              <option v-for="r in regionsList" :key="r.code" :value="r.code">{{ regionOptionLabel(r) }}</option>
+            </select>
+          </label>
+
+          <label class="field">
             <span>Tên phòng (tùy chọn)</span>
-            <input v-model="createTitle" :placeholder="`Ví dụ: ${myRegionName} khiêu chiến thiên hạ!`" />
+            <input v-model="createTitle" :placeholder="`Ví dụ: ${regionsByCode[createRegionCode]?.name || myRegionName} tranh bá Mùa ${mp.season?.seasonNumber || 1}!`" />
           </label>
 
           <button class="button button-primary button-full" @click="handleCreateRoom">
-            <Crown :size="17" /> Lập Phòng &amp; Mời Thái Thú (Vùng {{ myRegionName }})
+            <Crown :size="17" /> Lập Phòng &amp; Mời Thái Thú (Vùng {{ regionsByCode[createRegionCode]?.name || myRegionName }})
           </button>
 
           <form class="join-code-row" @submit.prevent="joinCodeInput && handleJoinRoom(joinCodeInput)">
@@ -510,22 +739,26 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .online-page{display:grid;gap:14px}
-.online-hero{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px 22px;border-top:3px solid #59c48a;background:radial-gradient(circle at 88% 12%,#3a9c6e2b,transparent 38%),linear-gradient(145deg,#131e18,#100e0b)}
-.online-hero h1{margin:4px 0 8px;color:#f6e3b8;font:800 clamp(21px,2.6vw,31px) Georgia,serif}
-.online-hero p{margin:0;max-width:820px;color:#c9d1c2;line-height:1.5;font-size:.88rem}
+.online-hero{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 22px;border-top:3px solid #59c48a;background:radial-gradient(circle at 88% 12%,#3a9c6e2b,transparent 38%),linear-gradient(145deg,#131e18,#100e0b)}
+.online-hero h1{margin:4px 0 6px;color:#f6e3b8;font:800 clamp(20px,2.4vw,29px) 'Segoe UI',system-ui,sans-serif;letter-spacing:-.01em}
+.online-hero p{margin:0;max-width:820px;color:#c9d1c2;line-height:1.5;font-size:.86rem}
 .online-hero .eyebrow{display:inline-flex;align-items:center;gap:6px;color:#8ef5b8}
+.hero-btns{display:flex;gap:8px;flex-wrap:wrap}
 
 .lobby-grid{display:grid;grid-template-columns:1.1fr 1fr;gap:14px;align-items:start}
 .create-card,.rooms-card,.room-main,.invite-panel{padding:18px;display:grid;gap:13px}
 .create-card>header,.rooms-card>header,.room-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-.create-card h2,.rooms-card h2,.room-head h2{margin:2px 0 0;color:#f5e1b6;font:700 1.2rem Georgia,serif;display:inline-flex;align-items:center;gap:7px}
+.room-head-actions{display:flex;gap:8px;flex-wrap:wrap}
+.create-card h2,.rooms-card h2,.room-head h2{margin:2px 0 0;color:#f5e1b6;font:700 1.15rem 'Segoe UI',system-ui,sans-serif;display:inline-flex;align-items:center;gap:7px}
 
 .game-pick-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .game-pick-row button{display:grid;justify-items:center;gap:3px;padding:11px 6px;border-radius:10px;border:1px solid #594b34;background:#191510;color:#ded0b4;cursor:pointer}
 .game-pick-row button.active{border-color:#ebbf57;background:#362710;color:#fff2bd}
 .game-pick-row button small{color:#a89b84;font-size:.69rem}
 
+.room-config-rows{display:grid;gap:8px;padding:10px 12px;border-radius:10px;background:#15120d;border:1px solid #443928}
 .slot-count-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:.78rem;color:#e5d7ba}
+.slot-count-bar span{display:inline-flex;align-items:center;gap:4px}
 .slot-count-bar button{padding:5px 10px;border-radius:7px;border:1px solid #594b34;background:#1c1711;color:#dfd0b4;font-weight:700;cursor:pointer}
 .slot-count-bar button.active{border-color:#f0c457;background:#3a2b10;color:#fff2bd}
 
@@ -537,27 +770,30 @@ onBeforeUnmount(() => {
 .open-room-item b{display:block;color:#f6e3b8;font-size:.86rem}
 .open-room-item small{color:#bfb094;font-size:.74rem}
 
-.room-grid{display:grid;grid-template-columns:1.45fr .9fr;gap:14px;align-items:start}
+.room-grid{display:grid;grid-template-columns:1.55fr .85fr;gap:14px;align-items:start}
 .slots-list{display:grid;gap:8px}
 .slot-card{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:#17130e;border:1px solid color-mix(in srgb,var(--sc) 55%,#4a3e2c);border-left:4px solid var(--sc)}
 .slot-left{display:flex;align-items:center;gap:9px}
 .slot-dot{width:10px;height:10px;border-radius:50%;background:var(--sc)}
 .slot-left b{display:block;color:#f6e4bc;font-size:.84rem}
 .slot-left small{color:#bfb093;font-size:.74rem}
-.host-tag,.ai-tag{font-style:normal;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:.66rem}
+.host-tag,.ai-tag,.me-tag{font-style:normal;margin-left:5px;padding:1px 6px;border-radius:999px;font-size:.66rem}
 .host-tag{background:#3a2b0e;color:#ffe48a;border:1px solid #d4aa48}
 .ai-tag{background:#182b3b;color:#9cd4ff;border:1px solid #4a89b8}
+.me-tag{background:#183a24;color:#8cf7b6;border:1px solid #4cc77d}
 .slot-right{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.slot-right select{padding:5px 8px;border-radius:7px;background:#241d15;color:#f6e4bc;border:1px solid #63543a;font-size:.76rem}
+.slot-right select{padding:5px 8px;border-radius:7px;background:#241d15;color:#f6e4bc;border:1px solid #63543a;font-size:.75rem;max-width:210px}
+.team-pill{padding:3px 8px;border-radius:999px;background:#2a2216;border:1px solid #7a6644;color:#f2dca4;font-size:.71rem;font-weight:700}
 .tiny-btn{padding:5px 9px;border-radius:7px;border:1px solid #63533a;background:#241d15;color:#ecd9b3;font-size:.73rem;font-weight:700;cursor:pointer}
 .tiny-btn.gold{border-color:#d4ab48;background:#38280e;color:#ffeba6}
 .tiny-btn:disabled{opacity:.5;cursor:default}
 .ready-pill{padding:4px 9px;border-radius:999px;background:#2a2216;border:1px solid #66563b;color:#d6c6a8;font-size:.72rem;font-weight:700}
 .ready-pill.ok{background:#143020;border-color:#53c47f;color:#9df5bd}
 
-.room-cta-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:6px;border-top:1px solid #3f3526}
+.room-cta-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid #3f3526}
+.ready-btn{padding:11px 16px;font-weight:800}
 .start-go{padding:11px 18px}
-.wait-host-note{color:#c9b898;font-size:.8rem}
+.wait-host-note{color:#c9b898;font-size:.82rem}
 
 .chat-box{display:grid;gap:7px;padding:10px;border-radius:10px;background:#13100c;border:1px solid #443928}
 .chat-messages{display:grid;gap:4px;max-height:150px;overflow:auto;font-size:.76rem;color:#e0d2b4}
@@ -566,6 +802,7 @@ onBeforeUnmount(() => {
 .chat-form{display:flex;gap:7px}
 .chat-form input{flex:1}
 
+.invite-panel>header{display:grid;gap:2px}
 .invite-panel>header h3{margin:0;display:inline-flex;align-items:center;gap:6px;color:#f4dfa9;font-size:1rem}
 .invite-panel>header small{color:#a89a82;font-size:.74rem}
 .gov-list{display:grid;gap:7px;max-height:480px;overflow:auto}

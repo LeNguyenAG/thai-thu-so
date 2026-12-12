@@ -4,10 +4,13 @@ import {
   getInvites,
   getRoomDetail,
   getRooms,
+  getSeason,
   postCreateRoom,
   postDeclineInvite,
   postJoinRoom,
   postLeaveRoom,
+  postNextSeason,
+  postSeasonBattle,
   postSendInvite,
   postStartRoom,
   postToggleReady,
@@ -18,6 +21,10 @@ import { asyncHandler } from '../utils/http.js';
 
 const router = Router();
 router.use(requireAuth);
+
+router.get('/season', asyncHandler(getSeason));
+router.post('/season/battle', asyncHandler(postSeasonBattle));
+router.post('/season/next', asyncHandler(postNextSeason));
 
 router.get('/governors', asyncHandler(getGovernors));
 router.get('/rooms', asyncHandler(getRooms));

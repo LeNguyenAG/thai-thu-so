@@ -45,6 +45,7 @@ import {
   CONQUEST_TACTICAL_ITEMS,
   GENERAL_GARRISON_BUFFS,
   REGION_LEGACY_MILESTONES,
+  areAlliedFactions,
   buildCityTheaterGraph,
   calculateMilitaryScoreGain,
   chooseAiConquestMove,
@@ -349,10 +350,33 @@ function spawnFloat(x, y, text, color = '#ffe59c') {
   state.floats.push({ x, y, text, color, life: 1.65, maxLife: 1.65 });
 }
 
+function isAllyOwner(ownerIdA, ownerIdB) {
+  if (!ownerIdA || !ownerIdB) return false;
+  if (ownerIdA === ownerIdB) return true;
+  if (!state?.factionById) return false;
+  return areAlliedFactions(state.factionById[ownerIdA], state.factionById[ownerIdB]);
+}
+
+function buildRegionCityBreakdown() {
+  const breakdown = {};
+  if (!state) return breakdown;
+  for (const node of state.nodes) {
+    const reg = node.originRegionCode || node.regionCode;
+    if (!reg || reg === 'NEUTRAL' || node.tier === 'DOANH_TRAI_TAM') continue;
+    if (!node.ownerId || node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID) continue;
+    const ownerFaction = state.factionById[node.ownerId];
+    const empCode = ownerFaction?.empireCode || ownerFaction?.regionCode;
+    if (!empCode) continue;
+    if (!breakdown[reg]) breakdown[reg] = {};
+    breakdown[reg][empCode] = (breakdown[reg][empCode] || 0) + 1;
+  }
+  return breakdown;
+}
+
 function activeEnemyBarricadeOn(edgeKey, moverOwnerId) {
   for (let i = 0; i < state.barricades.length; i += 1) {
     const b = state.barricades[i];
-    if (b.edgeKey === edgeKey && b.ownerId !== moverOwnerId) return b;
+    if (b.edgeKey === edgeKey && !isAllyOwner(b.ownerId, moverOwnerId)) return b;
   }
   return null;
 }
@@ -510,7 +534,7 @@ function useTacticalItem(factionId, preferredIndex = 0) {
     const radius = CONQUEST_TACTICAL_ITEMS.HOA_CONG.radius;
     for (let i = state.convoys.length - 1; i >= 0; i -= 1) {
       const c = state.convoys[i];
-      if (c.ownerId === factionId) continue;
+      if (isAllyOwner(c.ownerId, factionId)) continue;
       if (Math.hypot(c.x - focusNode.x, c.y - focusNode.y) <= radius) {
         const dmg = Math.max(2, Math.ceil(c.troops * CONQUEST_TACTICAL_ITEMS.HOA_CONG.damagePct));
         c.troops -= dmg;
@@ -978,6 +1002,95 @@ function surrenderFaction(factionId) {
   checkVictory();
 }
 
+function buildConquestMatchResult({ winningSideKey = null, outcome = 'FULL_CONQUEST' } = {}) {
+  const regionCityBreakdown = buildRegionCityBreakdown();
+  const isDraw = outcome === 'DRAW';
+  const summaryFactions = state.factions.map((f) => {
+    const ownedNodes = state.nodes.filter((n) => n.ownerId === f.id);
+    const boardTroops = ownedNodes.reduce((s, n) => s + Math.floor(n.troops), 0);
+    const bigCitiesHeld = ownedNodes.filter((n) => n.tier === 'DO_THANH').length;
+    const nextReserve = Math.min(CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER, Math.floor(f.reserveGained + boardTroops * 0.2));
+    const sideKey = f.teamId && f.teamId !== 'FFA' ? f.teamId : f.id;
+    const won = !isDraw && Boolean(winningSideKey && sideKey === winningSideKey);
+    const militaryScoreGain = calculateMilitaryScoreGain({
+      won,
+      citiesCaptured: f.citiesCaptured,
+      enemyTroopsDefeated: f.enemyTroopsDefeated,
+      bigCitiesHeld,
+      banditsCleared: f.banditsCleared,
+    });
+    return {
+      id: f.id,
+      teamId: f.teamId || 'FFA',
+      regionCode: f.regionCode,
+      empireCode: f.empireCode || f.regionCode,
+      regionName: f.regionName || f.baseName,
+      name: f.name,
+      color: f.color,
+      isAi: f.isAi,
+      won,
+      surrendered: f.surrendered,
+      territories: ownedNodes.length,
+      citiesHeld: ownedNodes.length,
+      citiesCaptured: f.citiesCaptured,
+      banditsCleared: f.banditsCleared,
+      enemyTroopsDefeated: f.enemyTroopsDefeated,
+      bigCitiesHeld,
+      boardTroops,
+      nextReserve,
+      militaryScoreGain,
+      prevScore: Number(f.militaryScore || 0),
+      nextScore: Number(f.militaryScore || 0) + militaryScoreGain,
+      huntedBuffs: f.huntedBuffs.length,
+      generals: f.generals,
+    };
+  });
+
+  const winners = summaryFactions.filter((f) => f.won).sort((a, b) => b.territories - a.territories);
+  const topWinner = winners[0] || summaryFactions[0];
+  const winnerName = isDraw
+    ? 'Hòa · Đình chiến chia đất'
+    : (winners.length > 1 ? `Liên Minh ${winners.map((w) => w.regionName).join(' + ')}` : topWinner.name);
+
+  return {
+    outcome,
+    winnerId: isDraw ? null : topWinner.id,
+    winnerTeamId: !isDraw && winners.length > 1 ? topWinner.teamId : null,
+    winnerRegionCode: isDraw ? null : topWinner.regionCode,
+    winnerEmpireCode: isDraw ? null : topWinner.empireCode,
+    winnerName,
+    elapsed: Math.floor(state.elapsed),
+    totalCities: state.nodes.length,
+    regionCityBreakdown,
+    factions: summaryFactions,
+    battleLog: state.feed.slice(0, 20),
+  };
+}
+
+function declareCeasefireDraw() {
+  if (matchEnded.value || !state) return;
+  if (isOnlineGuest.value) {
+    mp.sendPacket('MP_CONQUEST_CMD', { roomId: props.onlineCtx.roomId, cmd: 'CEASEFIRE', factionId: props.onlineCtx.myFactionId });
+    return;
+  }
+  if (!window.confirm('Tuyên bố ĐÌNH CHIẾN / HÒA theo hiện trạng thành trì đang nắm giữ? Các vùng tranh chấp trên Bản đồ Mùa Giải sẽ được sơn chia 2 màu theo tỷ lệ thành từng phe đã chiếm!')) return;
+
+  matchEnded.value = true;
+  const breakdown = buildRegionCityBreakdown();
+  const hasSplitRegion = Object.values(breakdown).some((counts) => Object.keys(counts).length > 1);
+  const outcome = hasSplitRegion ? 'PARTIAL_CONQUEST' : 'DRAW';
+  bannerText.value = '🤝 ĐÌNH CHIẾN CHIA ĐẤT THEO HIỆN TRẠNG!';
+  playArenaSfx('drum', muted.value);
+
+  const matchResult = buildConquestMatchResult({ winningSideKey: null, outcome });
+  if (isOnline.value && props.onlineCtx?.isHost) {
+    mp.sendPacket('MP_MATCH_END', { roomId: props.onlineCtx.roomId, result: matchResult });
+  }
+  setTimeout(() => {
+    emit('match-end', matchResult);
+  }, 1500);
+}
+
 function checkVictory() {
   if (matchEnded.value) return;
   const aliveFactions = state.factions.filter((f) => {
@@ -988,58 +1101,18 @@ function checkVictory() {
     return !f.eliminated;
   });
 
-  if (aliveFactions.length <= 1) {
+  const aliveSideKeys = new Set(aliveFactions.map((f) => (f.teamId && f.teamId !== 'FFA' ? f.teamId : f.id)));
+
+  if (aliveSideKeys.size <= 1) {
     matchEnded.value = true;
-    const winner = aliveFactions[0] || state.factions[0];
-    bannerText.value = `👑 ${winner.name.toUpperCase()} BÌNH ĐỊNH TOÀN CHIẾN TRƯỜNG!`;
+    const winningSideKey = Array.from(aliveSideKeys)[0] || (state.factions[0].teamId !== 'FFA' ? state.factions[0].teamId : state.factions[0].id);
+    const anySurrendered = state.factions.some((f) => f.surrendered);
+    const outcome = anySurrendered ? 'SURRENDER' : 'FULL_CONQUEST';
+    const matchResult = buildConquestMatchResult({ winningSideKey, outcome });
+
+    bannerText.value = `👑 ${matchResult.winnerName.toUpperCase()} BÌNH ĐỊNH TOÀN CHIẾN TRƯỜNG!`;
     playArenaSfx('drum', muted.value);
 
-    const summaryFactions = state.factions.map((f) => {
-      const ownedNodes = state.nodes.filter((n) => n.ownerId === f.id);
-      const boardTroops = ownedNodes.reduce((s, n) => s + Math.floor(n.troops), 0);
-      const bigCitiesHeld = ownedNodes.filter((n) => n.tier === 'DO_THANH').length;
-      const nextReserve = Math.min(CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER, Math.floor(f.reserveGained + boardTroops * 0.2));
-      const won = f.id === winner.id;
-      const militaryScoreGain = calculateMilitaryScoreGain({
-        won,
-        citiesCaptured: f.citiesCaptured,
-        enemyTroopsDefeated: f.enemyTroopsDefeated,
-        bigCitiesHeld,
-        banditsCleared: f.banditsCleared,
-      });
-      return {
-        id: f.id,
-        regionCode: f.regionCode,
-        regionName: f.regionName || f.baseName,
-        name: f.name,
-        color: f.color,
-        isAi: f.isAi,
-        won,
-        surrendered: f.surrendered,
-        territories: ownedNodes.length,
-        citiesCaptured: f.citiesCaptured,
-        banditsCleared: f.banditsCleared,
-        enemyTroopsDefeated: f.enemyTroopsDefeated,
-        bigCitiesHeld,
-        boardTroops,
-        nextReserve,
-        militaryScoreGain,
-        prevScore: Number(f.militaryScore || 0),
-        nextScore: Number(f.militaryScore || 0) + militaryScoreGain,
-        huntedBuffs: f.huntedBuffs.length,
-        generals: f.generals,
-      };
-    });
-
-    const matchResult = {
-      winnerId: winner.id,
-      winnerRegionCode: winner.regionCode,
-      winnerName: winner.name,
-      elapsed: Math.floor(state.elapsed),
-      totalCities: state.nodes.length,
-      factions: summaryFactions,
-      battleLog: state.feed.slice(0, 20),
-    };
     if (isOnline.value && props.onlineCtx?.isHost) {
       mp.sendPacket('MP_MATCH_END', { roomId: props.onlineCtx.roomId, result: matchResult });
     }
@@ -1250,7 +1323,7 @@ function updateSimulation(dt) {
         let bestDist = turret.range;
         for (let k = 0; k < state.convoys.length; k += 1) {
           const cv = state.convoys[k];
-          if (cv.ownerId === node.ownerId || cv.troops <= 0) continue;
+          if (isAllyOwner(cv.ownerId, node.ownerId) || cv.troops <= 0) continue;
           const d = Math.hypot(cv.x - node.x, cv.y - node.y);
           if (d <= bestDist) {
             bestDist = d;
@@ -1368,8 +1441,8 @@ function updateSimulation(dt) {
     if (faction.aiTimer <= 0) {
       const tier = evaluateAiExperience(faction.aiExp || 0);
       faction.aiTimer = Math.max(1.15, 2.35 - tier.level * 0.22) + Math.random() * 0.65;
-      const enemyBlocked = new Set(state.barricades.filter((b) => b.ownerId !== faction.id).map((b) => b.edgeKey));
-      const move = chooseAiConquestMove(faction, state.nodes, state.adjacency, state.convoys, enemyBlocked);
+      const enemyBlocked = new Set(state.barricades.filter((b) => !isAllyOwner(b.ownerId, faction.id)).map((b) => b.edgeKey));
+      const move = chooseAiConquestMove(faction, state.nodes, state.adjacency, state.convoys, enemyBlocked, state.factionById);
       if (move) dispatchMarch(faction.id, move.fromCode, move.toCode, move.ratio);
 
       if (faction.items.length > 0 && Math.random() < 0.35) {
@@ -1432,7 +1505,7 @@ function updateSimulation(dt) {
     if (!c.isBandit) {
       for (let k = 0; k < state.nodes.length; k += 1) {
         const node = state.nodes[k];
-        if ((node.tier === 'DICH_TRAM' || node.tier === 'DOANH_TRAI_TAM') && node.ownerId === c.ownerId && node.code !== c.fromCode && node.code !== c.toCode && !c.healedAtRelays.has(node.code)) {
+        if ((node.tier === 'DICH_TRAM' || node.tier === 'DOANH_TRAI_TAM') && isAllyOwner(node.ownerId, c.ownerId) && node.code !== c.fromCode && node.code !== c.toCode && !c.healedAtRelays.has(node.code)) {
           if (Math.hypot(c.x - node.x, c.y - node.y) < 62) {
             c.healedAtRelays.add(node.code);
             const pct = CITY_TIER_RULES[node.tier]?.transitHealPct || 0.1;
@@ -1455,7 +1528,7 @@ function updateSimulation(dt) {
       }
     }
 
-    if (target.ownerId !== c.ownerId && dist < targetR + 95 && dist > targetR + 14) {
+    if (!isAllyOwner(target.ownerId, c.ownerId) && dist < targetR + 95 && dist > targetR + 14) {
       c.volleyTimer -= dt;
       if (c.volleyTimer <= 0) {
         c.volleyTimer = 0.48;
@@ -1483,7 +1556,7 @@ function updateSimulation(dt) {
 
       if (res.action === 'REINFORCE') {
         spawnRing(target.x, target.y, '#7be8a5', targetR + 20);
-        spawnFloat(target.x, target.y - targetR - 8, `+${c.troops} viện quân`, '#9cf2b6');
+        spawnFloat(target.x, target.y - targetR - 8, res.alliedReinforce ? `+${c.troops} viện binh đồng minh 🤝` : `+${c.troops} viện quân`, '#9cf2b6');
         playArenaSfx('revive', muted.value);
       } else if (res.captured) {
         target.siegeShake = 1.0;
@@ -1576,7 +1649,7 @@ function updateSimulation(dt) {
     if (!a) continue;
     for (let j = i - 1; j >= 0; j -= 1) {
       const b = state.convoys[j];
-      if (!b || a.ownerId === b.ownerId) continue;
+      if (!b || isAllyOwner(a.ownerId, b.ownerId)) continue;
       if (Math.hypot(a.x - b.x, a.y - b.y) < 36) {
         const mx = (a.x + b.x) / 2;
         const my = (a.y + b.y) / 2;
@@ -1621,7 +1694,7 @@ function updateSimulation(dt) {
           let totalHit = 0;
           for (let k = state.convoys.length - 1; k >= 0; k -= 1) {
             const cv = state.convoys[k];
-            if (cv.ownerId === p.ownerId) continue;
+            if (isAllyOwner(cv.ownerId, p.ownerId)) continue;
             if (Math.hypot(cv.x - p.tx, cv.y - p.ty) <= (p.splashRadius || 76)) {
               const deal = Math.min(cv.troops, p.damage);
               cv.troops -= deal;
@@ -1634,8 +1707,8 @@ function updateSimulation(dt) {
             spawnFloat(p.tx, p.ty - 18, `💣 -${totalHit}`, '#ffae62');
           }
         } else {
-          const hitConvoy = state.convoys.find((cv) => cv.id === p.targetId && cv.ownerId !== p.ownerId)
-            || state.convoys.find((cv) => cv.ownerId !== p.ownerId && Math.hypot(cv.x - p.tx, cv.y - p.ty) <= 56);
+          const hitConvoy = state.convoys.find((cv) => cv.id === p.targetId && !isAllyOwner(cv.ownerId, p.ownerId))
+            || state.convoys.find((cv) => !isAllyOwner(cv.ownerId, p.ownerId) && Math.hypot(cv.x - p.tx, cv.y - p.ty) <= 56);
           if (hitConvoy) {
             const deal = Math.min(hitConvoy.troops, p.damage);
             hitConvoy.troops -= deal;
@@ -1701,8 +1774,10 @@ function syncHud() {
       const legacy = evaluateRegionLegacyBuffs(f.militaryScore || 0);
       return {
         id: f.id,
+        teamId: f.teamId || 'FFA',
+        teamLabel: f.teamId === 'TEAM_1' ? 'Đội 1' : f.teamId === 'TEAM_2' ? 'Đội 2' : f.teamId === 'TEAM_3' ? 'Đội 3' : '',
         shortName: f.regionName || f.baseName,
-        tag: f.isAi ? 'AI' : (f.id === 'F1' ? 'P1' : 'P2'),
+        tag: f.isAi ? 'AI' : f.id,
         color: f.color,
         isAi: f.isAi,
         territories: owned.length,
@@ -2487,6 +2562,7 @@ onMounted(() => {
         else if (payload.cmd === 'useItem') useTacticalItem(fid, 0);
         else if (payload.cmd === 'buildRoad') buildCustomRoad(fid);
         else if (payload.cmd === 'buildCamp') buildTempCamp(fid);
+        else if (payload.cmd === 'CEASEFIRE') declareCeasefireDraw();
         broadcastOnlineSnapshot();
       } else if (!props.onlineCtx.isHost && type === 'MP_CONQUEST_STATE') {
         applyOnlineSnapshot(payload.snapshot);
@@ -2543,7 +2619,7 @@ onBeforeUnmount(() => {
       <div class="factions-strip">
         <div v-for="f in hud.factions" :key="f.id" class="f-pill" :class="{ dead: f.eliminated }" :style="{ '--fc': f.color }">
           <i />
-          <b class="f-name">{{ f.shortName }} <small>({{ f.tag }})</small></b>
+          <b class="f-name">{{ f.shortName }} <small>({{ f.teamLabel ? `${f.teamLabel}·` : '' }}{{ f.tag }})</small></b>
           <span class="f-num">{{ f.territories }}🏰</span>
           <span class="f-num"><Swords :size="11" />{{ f.totalTroops }}</span>
           <span class="f-regen">+{{ f.totalRegen }}/s</span>
@@ -2594,6 +2670,7 @@ onBeforeUnmount(() => {
         <button class="ctrl-btn" tabindex="-1" title="Luật chơi & Phím đang dùng" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Toàn màn hình trình duyệt" @click="toggleFullscreen"><component :is="isBrowserFullscreen ? Minimize2 : Maximize2" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
+        <button class="ctrl-btn" tabindex="-1" title="Đình chiến / Hòa — chia đất 2 màu theo thành đang nắm" @click="declareCeasefireDraw">🤝 Hòa</button>
         <button class="ctrl-btn danger" tabindex="-1" @click="$emit('exit')">Thoát</button>
       </div>
     </header>

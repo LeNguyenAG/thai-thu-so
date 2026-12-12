@@ -13,6 +13,11 @@ import {
   togglePlayerReady,
   updateRoomSlots,
 } from '../services/multiplayer.service.js';
+import {
+  advanceToNextSeason,
+  getSeasonSnapshot,
+  recordSeasonBattle,
+} from '../services/season.service.js';
 import { AppError } from '../utils/http.js';
 
 export async function getGovernors(req, res) {
@@ -28,9 +33,53 @@ export async function getInvites(req, res) {
   res.json({ invites: listInvitesForUser(req.user.id) });
 }
 
+export async function getSeason(req, res) {
+  const snapshot = await getSeasonSnapshot();
+  res.json(snapshot);
+}
+
+const seasonBattleSchema = z.object({
+  gameType: z.enum(['ARENA', 'CONQUEST', 'CHESS']).default('CONQUEST'),
+  mode: z.enum(['ONLINE', 'LOCAL']).default('LOCAL'),
+  outcome: z.enum(['FULL_CONQUEST', 'PARTIAL_CONQUEST', 'SURRENDER', 'DRAW']).default('FULL_CONQUEST'),
+  winnerEmpireCode: z.string().nullable().optional(),
+  summary: z.string().max(400).optional(),
+  regionCityBreakdown: z.record(z.string(), z.record(z.string(), z.coerce.number().min(0))).optional(),
+  participants: z.array(z.object({
+    regionCode: z.string().min(2).max(40),
+    empireCode: z.string().min(2).max(40).optional(),
+    displayName: z.string().max(120).optional(),
+    teamId: z.string().max(24).optional(),
+    isAi: z.boolean().optional(),
+    won: z.boolean().optional(),
+    surrendered: z.boolean().optional(),
+    citiesHeld: z.coerce.number().min(0).optional(),
+  })).min(2).max(6),
+});
+
+export async function postSeasonBattle(req, res) {
+  const parsed = seasonBattleSchema.safeParse(req.body || {});
+  if (!parsed.success) throw new AppError(400, 'Dữ liệu kết quả trận chiến Mùa Giải không hợp lệ.');
+  const snapshot = await recordSeasonBattle(parsed.data);
+  res.status(201).json(snapshot);
+}
+
+export async function postNextSeason(req, res) {
+  const current = await getSeasonSnapshot();
+  const isUnified = current.season?.status === 'UNIFIED';
+  const isAdminOrKing = ['ADMIN', 'KING'].includes(req.user?.systemRole);
+  if (!isUnified && !isAdminOrKing) {
+    throw new AppError(403, 'Chỉ khi đã Thống Nhất Thiên Hạ (hoặc Admin / Vua) mới có thể mở Mùa mới sớm!');
+  }
+  const snapshot = await advanceToNextSeason(req.user);
+  res.json(snapshot);
+}
+
 const createSchema = z.object({
   gameType: z.enum(['ARENA', 'CONQUEST', 'CHESS']).default('CONQUEST'),
   maxSlots: z.coerce.number().int().min(2).max(6).default(2),
+  teamMode: z.enum(['FFA', 'ALLIANCE_2', 'ALLIANCE_3']).default('FFA'),
+  regionCode: z.string().min(2).max(40).nullable().optional(),
   title: z.string().trim().max(120).optional(),
 });
 
@@ -54,27 +103,32 @@ export async function postJoinRoom(req, res) {
 
 const slotsSchema = z.object({
   slotCount: z.coerce.number().int().min(2).max(6).nullable().optional(),
+  teamMode: z.enum(['FFA', 'ALLIANCE_2', 'ALLIANCE_3']).nullable().optional(),
+  fillAi: z.boolean().optional(),
   slotUpdates: z.array(z.object({
     slotIdx: z.coerce.number().int().min(0).max(5),
     kind: z.enum(['AI', 'OPEN']).optional(),
     regionCode: z.string().min(2).max(40).optional(),
+    teamId: z.enum(['FFA', 'TEAM_1', 'TEAM_2', 'TEAM_3']).optional(),
   })).optional(),
 });
 
 export async function postUpdateSlots(req, res) {
   const parsed = slotsSchema.safeParse(req.body || {});
-  if (!parsed.success) throw new AppError(400, 'Cấu hình vùng/Bot AI không hợp lệ.');
+  if (!parsed.success) throw new AppError(400, 'Cấu hình vùng / Tổ đội / Bot AI không hợp lệ.');
   const room = updateRoomSlots({
     roomId: req.params.roomId,
     user: req.user,
     slotCount: parsed.data.slotCount ?? null,
+    teamMode: parsed.data.teamMode ?? null,
+    fillAi: Boolean(parsed.data.fillAi),
     slotUpdates: parsed.data.slotUpdates || [],
   });
   res.json({ room });
 }
 
 const inviteSchema = z.object({
-  toUserId: z.coerce.number().int().positive(),
+  toUserId: z.union([z.string().min(1), z.number().int().positive()]).transform((v) => String(v)),
   note: z.string().trim().max(200).optional(),
 });
 

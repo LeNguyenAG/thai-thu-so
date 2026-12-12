@@ -21,6 +21,9 @@ import api from '../api/axios.js';
 import LoadingState from '../components/LoadingState.vue';
 import ConquestBattleCanvas from '../components/ConquestBattleCanvas.vue';
 import ConquestControlModal from '../components/ConquestControlModal.vue';
+import SeasonTerritoryMap from '../components/SeasonTerritoryMap.vue';
+import { useAuthStore } from '../stores/auth.store.js';
+import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import {
   CONTROL_PRESETS,
   applyPresetToProfile,
@@ -52,10 +55,41 @@ const bootstrap = ref(null);
 
 const factionCount = ref(2); // 2 đến 6 vùng giao chiến trên bản đồ thành trì thật!
 const selectedCodes = ref(['TU_LE', 'KINH_CHAU', 'DUONG_CHAU', 'KY_CHAU', 'ICH_CHAU', 'LUONG_CHAU']);
+const slotTeams = ref(['FFA', 'FFA', 'FFA', 'FFA', 'FFA', 'FFA']);
 const activeSlot = ref(0);
 const controlMode = ref('PVE_1P'); // PVP_2P | PVE_1P | AI_VS_AI
 const controlProfiles = ref(loadControlProfiles('PVE_1P'));
 const stage = ref('LOBBY'); // LOBBY | BATTLE | RESULT
+const auth = useAuthStore();
+const mp = useMultiplayerStore();
+const canAdvanceSeason = computed(() => ['ADMIN', 'KING'].includes(auth.user?.systemRole));
+
+function resolveSeasonEmpire(regionCode) {
+  const terr = mp.season?.territories?.[regionCode];
+  const empireCode = terr?.dominantEmpireCode || terr?.shares?.[0]?.empireCode || regionCode;
+  const extraRegionShares = [];
+  if (mp.season?.territories) {
+    for (const [rCode, t] of Object.entries(mp.season.territories)) {
+      if (rCode === regionCode) continue;
+      const sh = t.shares?.find((s) => s.empireCode === empireCode);
+      if (sh && sh.share >= 30) extraRegionShares.push({ regionCode: rCode, share: sh.share });
+    }
+  }
+  return {
+    empireCode,
+    empireName: regionsByCode.value[empireCode]?.name || regionCode,
+    extraRegionShares,
+  };
+}
+
+async function handleAdvanceSeason() {
+  const nextNum = (mp.season?.seasonNumber || 1) + 1;
+  if (!window.confirm(`Chốt sổ Mùa ${mp.season?.seasonNumber || 1} vào Bảng Vàng và mở Mùa ${nextNum} cho toàn bộ 22 vùng?`)) return;
+  try {
+    await mp.advanceSeason();
+    notice.value = `🏆 Đã khởi tranh MÙA ${nextNum}! Toàn bộ bản đồ 22 vùng đã đặt lại mới.`;
+  } catch { /* ignore */ }
+}
 
 function updateControlProfiles(next) {
   controlProfiles.value = next;
@@ -115,23 +149,30 @@ const selectedParticipants = computed(() => activeRegionCodes.value.map((code, i
 
 const battleConfig = computed(() => {
   if (!bootstrap.value || selectedParticipants.value.length < 2) return null;
-  const factions = selectedParticipants.value.map((p, idx) => ({
-    id: p.id,
-    regionCode: p.regionCode,
-    regionName: p.regionName,
-    baseName: p.regionName,
-    name: controlMode.value === 'PVP_2P'
-      ? (idx === 0 ? `${p.regionName} (P1)` : idx === 1 ? `${p.regionName} (P2)` : `${p.regionName} (AI)`)
-      : controlMode.value === 'PVE_1P'
-        ? (idx === 0 ? `${p.regionName} (P1)` : `${p.regionName} (AI)`)
-        : `${p.regionName} (AI)`,
-    color: p.color,
-    isAi: p.isAi,
-    militaryScore: Number(p.record?.militaryScore || 0),
-    carryoverReserve: Number(p.record?.carryoverReserve || 0),
-    aiExp: Number(p.record?.aiExp || 0),
-    generals: deepClone(p.record?.generals || []),
-  }));
+  const factions = selectedParticipants.value.map((p, idx) => {
+    const emp = resolveSeasonEmpire(p.regionCode);
+    const labelBase = emp.empireCode !== p.regionCode ? `${emp.empireName} (${p.short})` : p.regionName;
+    return {
+      id: p.id,
+      teamId: slotTeams.value[idx] || 'FFA',
+      regionCode: p.regionCode,
+      empireCode: emp.empireCode,
+      extraRegionShares: emp.extraRegionShares,
+      regionName: labelBase,
+      baseName: labelBase,
+      name: controlMode.value === 'PVP_2P'
+        ? (idx === 0 ? `${labelBase} (P1)` : idx === 1 ? `${labelBase} (P2)` : `${labelBase} (AI)`)
+        : controlMode.value === 'PVE_1P'
+          ? (idx === 0 ? `${labelBase} (P1)` : `${labelBase} (AI)`)
+          : `${labelBase} (AI)`,
+      color: p.color,
+      isAi: p.isAi,
+      militaryScore: Number(p.record?.militaryScore || 0),
+      carryoverReserve: Number(p.record?.carryoverReserve || 0),
+      aiExp: Number(p.record?.aiExp || 0),
+      generals: deepClone(p.record?.generals || []),
+    };
+  });
   return {
     controlMode: controlMode.value,
     regions: bootstrap.value.regions,
@@ -340,6 +381,24 @@ function onMatchEnd(result) {
     unlocked: newlyUnlocked,
   });
   saveState();
+  // Đồng bộ kết quả trận chiến vào Bản Đồ Mùa Giải chung (hỗ trợ chiếm trọn vùng & chia nửa màu khi hòa/đầu hàng!)
+  mp.reportSeasonBattle({
+    gameType: 'CONQUEST',
+    mode: 'LOCAL',
+    outcome: result.outcome || 'FULL_CONQUEST',
+    winnerEmpireCode: result.winnerEmpireCode || result.winnerRegionCode || null,
+    regionCityBreakdown: result.regionCityBreakdown || undefined,
+    participants: result.factions.map((f) => ({
+      regionCode: f.regionCode,
+      empireCode: f.empireCode || resolveSeasonEmpire(f.regionCode).empireCode,
+      displayName: f.name,
+      teamId: f.teamId || 'FFA',
+      isAi: Boolean(f.isAi),
+      won: Boolean(f.won),
+      surrendered: Boolean(f.surrendered),
+      citiesHeld: Number(f.citiesHeld || f.territories || 0),
+    })),
+  }).catch(() => {});
   stage.value = 'RESULT';
 }
 
@@ -358,7 +417,11 @@ async function recordToChronicle() {
   }
 }
 
-onMounted(() => loadBootstrap(false));
+onMounted(() => {
+  loadBootstrap(false);
+  mp.connect();
+  mp.fetchSeason().catch(() => {});
+});
 </script>
 
 <template>
@@ -386,6 +449,20 @@ onMounted(() => loadBootstrap(false));
     </header>
 
     <div v-if="notice" class="alert alert-success">{{ notice }}</div>
+
+    <!-- BẢN ĐỒ CHIẾN TRƯỜNG MÙA GIẢI DÙNG CHUNG (SƠN MÀU & CHIA NỬA MÀU 2 PHE) -->
+    <SeasonTerritoryMap
+      v-if="stage === 'LOBBY' && mp.season"
+      :season="mp.season"
+      :empires="mp.empires"
+      :regions-by-code="regionsByCode"
+      :active-slots="selectedParticipants.map((p, idx) => ({ factionId: p.id, regionCode: p.regionCode, displayName: p.regionName, teamId: slotTeams[idx] || 'FFA', color: p.color, kind: p.isAi ? 'AI' : 'HUMAN' }))"
+      :selected-region-code="activeRegionCodes[activeSlot] || activeRegionCodes[0]"
+      :can-advance-season="canAdvanceSeason"
+      :compact="true"
+      @select-region="onMapRegionClick"
+      @advance-season="handleAdvanceSeason"
+    />
 
     <!-- MODAL CÀI ĐẶT 3 KIỂU ĐIỀU KHIỂN & TÙY CHỈNH NÚT -->
     <ConquestControlModal
@@ -599,6 +676,12 @@ onMounted(() => loadBootstrap(false));
               <i />
               <b>{{ p.regionName }}</b>
               <em class="ctrl-tag">{{ p.roleTag }}</em>
+              <select v-model="slotTeams[p.slotIdx]" class="team-select" title="Chọn Tổ đội / Đồng minh (cùng Đội sẽ viện binh cho nhau & thắng chung!)">
+                <option value="FFA">⚔️ Tự Do</option>
+                <option value="TEAM_1">🔴 Đội 1</option>
+                <option value="TEAM_2">🔵 Đội 2</option>
+                <option value="TEAM_3">🟢 Đội 3</option>
+              </select>
             </span>
             <small>Thắng {{ p.record?.wins || 0 }} · Điểm QĐ: <b class="gold-num">★{{ p.legacy.score }}</b> · Dự bị: <b>+{{ p.record?.carryoverReserve || 0 }}</b></small>
           </header>

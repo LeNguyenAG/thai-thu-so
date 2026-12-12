@@ -191,6 +191,14 @@ export const GENERAL_GARRISON_BUFFS = Object.freeze({
   HAU_UNG: { regenPerSec: 0.55, neighborRegenPct: 0.08, attackBonus: 0, defenseBonus: 0.12, speedBonus: 0.1, woundedShare: 0.3, summary: '+0.55 lính/s & sơ tán 40% quân nếu thất thủ' },
 });
 
+export function areAlliedFactions(factionA, factionB) {
+  if (!factionA || !factionB) return false;
+  if (factionA.id === factionB.id) return true;
+  const tA = factionA.teamId && factionA.teamId !== 'FFA' ? factionA.teamId : null;
+  const tB = factionB.teamId && factionB.teamId !== 'FFA' ? factionB.teamId : null;
+  return Boolean(tA && tB && tA === tB);
+}
+
 export function classifyCityTier(city, indexInRegion = 0) {
   if (city?.isCapital || indexInRegion === 0 || Number(city?.capDoThanh || 1) >= 6 || Number(city?.danSo || 0) >= 18000) return CITY_TIER_RULES.DO_THANH;
   if (indexInRegion <= 2 || Number(city?.capDoThanh || 1) >= 3 || Number(city?.danSo || 0) >= 9500) return CITY_TIER_RULES.TRONG_TRAN;
@@ -291,7 +299,9 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
 
   selectedFactions.forEach((faction, fIdx) => {
     const reg = regionsByCode[faction.regionCode];
-    let rawCities = Array.isArray(reg?.cities) && reg.cities.length ? [...reg.cities] : [];
+    let rawCities = Array.isArray(reg?.cities) && reg.cities.length
+      ? reg.cities.map((c) => ({ ...c, originRegionCode: faction.regionCode, originRegionShort: reg?.short || faction.regionCode }))
+      : [];
     const targetCityCount = factionCount >= 5 ? 3 : factionCount >= 4 ? 4 : 5;
     rawCities = rawCities.slice(0, targetCityCount);
     while (rawCities.length < Math.min(4, targetCityCount)) {
@@ -301,6 +311,8 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
         code: `${faction.regionCode}_OUTPOST_${n}`,
         ten: n === 0 ? (reg?.capitalName || reg?.name || faction.name) : `${reg?.short || faction.name} · ${fallbackSuffixes[(n - 1) % fallbackSuffixes.length]}`,
         chau: faction.regionCode,
+        originRegionCode: faction.regionCode,
+        originRegionShort: reg?.short || faction.regionCode,
         toaDoX: 40 + (n * 11) % 30,
         toaDoY: 40 + (n * 17) % 30,
         capDoThanh: n === 0 ? 6 : n <= 2 ? 3 : 1,
@@ -311,9 +323,44 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
       });
     }
 
+    // MỞ RỘNG ĐẾ CHẾ MÙA GIẢI: Nếu phe này đã chiếm thêm vùng khác trong Mùa (VD: Khương chiếm Ký Châu),
+    // tự động gộp các thành thực tế của vùng đã chiếm vào bản đồ xuất quân của Đế chế này!
+    const extraShares = Array.isArray(faction.extraRegionShares) ? faction.extraRegionShares : [];
+    const maxTotalEmpireCities = factionCount >= 5 ? 5 : factionCount >= 4 ? 6 : 8;
+    for (const extra of extraShares) {
+      if (rawCities.length >= maxTotalEmpireCities) break;
+      const exReg = regionsByCode[extra.regionCode];
+      if (!exReg || extra.regionCode === faction.regionCode) continue;
+      const shareCount = extra.share >= 80 ? 2 : 1;
+      const exCities = (Array.isArray(exReg.cities) && exReg.cities.length ? exReg.cities : [{
+        id: `${extra.regionCode}_CAP`,
+        code: `${extra.regionCode}_CAP`,
+        ten: exReg.capitalName || exReg.name,
+        toaDoX: 50,
+        toaDoY: 50,
+        capDoThanh: 5,
+        danSo: 15000,
+        loaiDiaHinh: 'DONG_BANG',
+        isCapital: false,
+      }]).slice(0, shareCount);
+
+      for (const ec of exCities) {
+        if (rawCities.length >= maxTotalEmpireCities) break;
+        const uniqueCode = `${faction.id}_${ec.code || `CITY_${ec.id}`}`;
+        rawCities.push({
+          ...ec,
+          code: uniqueCode,
+          ten: `${ec.ten} (${exReg.short || exReg.name})`,
+          originRegionCode: extra.regionCode,
+          originRegionShort: exReg.short || exReg.name,
+          isCapital: false,
+        });
+      }
+    }
+
     const [sx, sy] = sectorCenters[fIdx] || [W / 2, H / 2];
-    const spreadX = factionCount === 2 ? W * 0.095 : W * 0.09;
-    const spreadY = factionCount === 2 ? H * 0.35 : H * 0.16;
+    const spreadX = factionCount === 2 ? W * 0.115 : W * 0.1;
+    const spreadY = factionCount === 2 ? H * 0.37 : H * 0.18;
 
     const xs = rawCities.map((c) => Number(c.toaDoX ?? 50));
     const ys = rawCities.map((c) => Number(c.toaDoY ?? 50));
@@ -330,10 +377,11 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
       const carryoverPerCapital = idx === 0 ? Math.min(CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER, Number(faction.carryoverReserve || 0)) : 0;
 
       nodes.push({
-        code: city.code || `CITY_${city.id}`,
+        code: city.code || `${faction.id}_CITY_${city.id}`,
         name: city.ten,
         short: city.ten,
-        regionCode: faction.regionCode,
+        regionCode: city.originRegionCode || faction.regionCode,
+        originRegionCode: city.originRegionCode || faction.regionCode,
         regionName: reg?.name || faction.name,
         tier: tierInfo.tier,
         trait: traitFromTerrain(city.loaiDiaHinh, tierInfo.tier),
@@ -570,12 +618,15 @@ export function computeNodeCap(node) {
 
 export function resolveConquestArrival({ targetNode, convoy, attackerFaction, defenderFaction, allNodes = [] }) {
   const incoming = Math.max(1, Number(convoy.troops || 0));
+  const isAlliedReinforce = targetNode.ownerId === convoy.ownerId
+    || (attackerFaction && defenderFaction && areAlliedFactions(attackerFaction, defenderFaction));
 
-  if (targetNode.ownerId === convoy.ownerId) {
+  if (isAlliedReinforce) {
     const nextTroops = targetNode.troops + incoming;
     const logisticsReserve = ['KHO_LUONG', 'DICH_TRAM'].includes(targetNode.tier) ? Math.min(8, Math.floor(incoming * 0.1)) : 0;
     return {
       action: 'REINFORCE',
+      alliedReinforce: targetNode.ownerId !== convoy.ownerId,
       captured: false,
       nextOwnerId: targetNode.ownerId,
       nextTroops,
@@ -648,16 +699,21 @@ export function resolveConquestArrival({ targetNode, convoy, attackerFaction, de
   };
 }
 
-export function chooseAiConquestMove(faction, allNodes, adjacency, activeConvoys = [], blockedEdges = new Set()) {
+export function chooseAiConquestMove(faction, allNodes, adjacency, activeConvoys = [], blockedEdges = new Set(), factionById = null) {
   const aiTier = evaluateAiExperience(faction.aiExp || 0);
   const owned = allNodes.filter((n) => n.ownerId === faction.id && n.troops >= 18);
   if (!owned.length) return null;
 
   const byCode = new Map(allNodes.map((n) => [n.code, n]));
   const edgeKey = (a, b) => [a, b].sort().join('::');
+  const isAllyOwner = (ownerId) => {
+    if (!ownerId) return false;
+    if (ownerId === faction.id) return true;
+    return Boolean(factionById && areAlliedFactions(faction, factionById[ownerId]));
+  };
 
   for (const threat of activeConvoys) {
-    if (threat.ownerId === faction.id) continue;
+    if (isAllyOwner(threat.ownerId)) continue;
     const dst = byCode.get(threat.toCode);
     const src = byCode.get(threat.fromCode);
     if (dst && src && dst.ownerId === faction.id && !blockedEdges.has(edgeKey(dst.code, src.code)) && dst.troops >= threat.troops * 1.15 && Math.random() < 0.42 + aiTier.level * 0.1) {
@@ -670,16 +726,17 @@ export function chooseAiConquestMove(faction, allNodes, adjacency, activeConvoys
 
   for (const src of owned) {
     const neighbors = Array.from(adjacency.get(src.code) || []).map((c) => byCode.get(c)).filter(Boolean);
-    const hasEnemyNeighbor = neighbors.some((n) => n.ownerId !== faction.id);
+    const hasEnemyNeighbor = neighbors.some((n) => !isAllyOwner(n.ownerId));
 
     for (const dst of neighbors) {
       if (blockedEdges.has(edgeKey(src.code, dst.code))) continue;
 
-      if (dst.ownerId === faction.id) {
+      if (isAllyOwner(dst.ownerId)) {
         if (!hasEnemyNeighbor && src.troops >= 32) {
-          const dstFront = Array.from(adjacency.get(dst.code) || []).some((c) => byCode.get(c)?.ownerId !== faction.id);
+          const dstFront = Array.from(adjacency.get(dst.code) || []).some((c) => !isAllyOwner(byCode.get(c)?.ownerId));
           if (dstFront) {
-            const score = 22 + (src.troops - dst.troops) * 0.4 + aiTier.level * 4;
+            const allyBonus = dst.ownerId !== faction.id && dst.troops < 28 ? 14 : 0;
+            const score = 22 + allyBonus + (src.troops - dst.troops) * 0.4 + aiTier.level * 4;
             if (score > bestScore) { bestScore = score; bestMove = { fromCode: src.code, toCode: dst.code, ratio: 0.6 }; }
           }
         }

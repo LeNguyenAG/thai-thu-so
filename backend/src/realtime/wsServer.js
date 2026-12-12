@@ -52,7 +52,9 @@ export function sendWsEvent(clientOrSocket, type, payload = {}) {
 }
 
 export function sendToUser(userId, type, payload = {}) {
-  const set = userSockets.get(Number(userId));
+  const uid = String(userId || '').trim();
+  if (!uid) return 0;
+  const set = userSockets.get(uid);
   if (!set || !set.size) return 0;
   const buf = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type, payload, ts: Date.now() }), 'utf8'));
   let sent = 0;
@@ -69,10 +71,11 @@ export function sendToUser(userId, type, payload = {}) {
 
 export function sendToUsers(userIds, type, payload = {}, excludeUserId = null) {
   const buf = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type, payload, ts: Date.now() }), 'utf8'));
+  const excludeUid = excludeUserId !== null && excludeUserId !== undefined ? String(excludeUserId) : '';
   const seen = new Set();
   for (const rawId of userIds) {
-    const uid = Number(rawId);
-    if (!uid || uid === Number(excludeUserId) || seen.has(uid)) continue;
+    const uid = String(rawId || '').trim();
+    if (!uid || (excludeUid && uid === excludeUid) || seen.has(uid)) continue;
     seen.add(uid);
     const set = userSockets.get(uid);
     if (!set) continue;
@@ -80,6 +83,15 @@ export function sendToUsers(userIds, type, payload = {}, excludeUserId = null) {
       if (!client.socket.destroyed && client.socket.writable) {
         try { client.socket.write(buf); } catch { /* ignore */ }
       }
+    }
+  }
+}
+
+export function broadcastAllOnline(type, payload = {}) {
+  const buf = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type, payload, ts: Date.now() }), 'utf8'));
+  for (const client of allClients) {
+    if (!client.socket.destroyed && client.socket.writable) {
+      try { client.socket.write(buf); } catch { /* ignore */ }
     }
   }
 }
@@ -177,7 +189,7 @@ async function authenticateUpgrade(req) {
     if (!user || !user.isActive) return null;
     const primaryThanh = user.assignments?.[0]?.thanh || null;
     return {
-      userId: user.id,
+      userId: String(user.id),
       displayName: user.displayName,
       systemRole: user.systemRole,
       cityId: primaryThanh?.id || null,
@@ -223,8 +235,9 @@ export function attachWebSocketServer(httpServer) {
     };
 
     allClients.add(client);
-    if (!userSockets.has(userInfo.userId)) userSockets.set(userInfo.userId, new Set());
-    userSockets.get(userInfo.userId).add(client);
+    const uidKey = String(userInfo.userId);
+    if (!userSockets.has(uidKey)) userSockets.set(uidKey, new Set());
+    userSockets.get(uidKey).add(client);
 
     sendWsEvent(client, 'WS_READY', {
       user: userInfo,
@@ -239,10 +252,10 @@ export function attachWebSocketServer(httpServer) {
     const cleanup = () => {
       if (!allClients.has(client)) return;
       allClients.delete(client);
-      const set = userSockets.get(userInfo.userId);
+      const set = userSockets.get(uidKey);
       if (set) {
         set.delete(client);
-        if (set.size === 0) userSockets.delete(userInfo.userId);
+        if (set.size === 0) userSockets.delete(uidKey);
       }
       if (disconnectHandler) disconnectHandler(client);
     };

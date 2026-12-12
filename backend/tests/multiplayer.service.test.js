@@ -34,7 +34,7 @@ test('Thái Thú Thành Đô (Ích Châu) lập phòng 6 vùng, mời Thái Thú
   assert.equal(room.maxSlots, 6);
   assert.equal(room.slots.length, 6);
   assert.equal(room.slots[0].regionCode, 'ICH_CHAU');
-  assert.equal(room.slots[0].userId, 101);
+  assert.equal(room.slots[0].userId, '101');
   assert.equal(room.slots[0].ready, true);
 
   // Gửi lời mời đến Thái Thú Khương -> hiện ngay trong danh sách thông báo lời mời của Khương!
@@ -44,7 +44,7 @@ test('Thái Thú Thành Đô (Ích Châu) lập phòng 6 vùng, mời Thái Thú
 
   // Thái Thú Khương nhận lời & vào phòng -> tự động nhận đúng vùng KHUONG!
   const afterJoin = joinMultiplayerRoom({ roomId: room.id, user: userKhuong });
-  const khuongSlot = afterJoin.slots.find((s) => s.userId === 202);
+  const khuongSlot = afterJoin.slots.find((s) => s.userId === '202');
   assert.ok(khuongSlot);
   assert.equal(khuongSlot.regionCode, 'KHUONG');
   assert.equal(khuongSlot.ready, false);
@@ -64,7 +64,7 @@ test('Thái Thú Thành Đô (Ích Châu) lập phòng 6 vùng, mời Thái Thú
   // Rời phòng chuyển chủ phòng an toàn
   const left = leaveMultiplayerRoom({ roomId: room.id, user: userThanhDo });
   assert.equal(left.ok, true);
-  assert.equal(left.room.hostUserId, 202);
+  assert.equal(left.room.hostUserId, '202');
 });
 
 test('Chủ phòng chỉnh số vùng (2–6) và từ chối lời mời xóa khỏi danh sách thông báo', () => {
