@@ -348,18 +348,18 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
     }
     const genTag = c.general ? `${GENERAL_GARRISON_BUFFS[c.general.role]?.auraTag?.slice(0, 2) || '⚔️'}` : '';
     const badgeTxt = `⛵${genTag}${c.troops}`;
-    const bw = Math.max(84, badgeTxt.length * 22 + 28);
-    const badgeY = cy - 76;
-    ctx.fillStyle = 'rgba(8, 18, 28, 0.96)';
+    const bw = Math.max(100, badgeTxt.length * 26 + 34);
+    const badgeY = cy - 86;
+    ctx.fillStyle = 'rgba(8, 18, 28, 0.97)';
     ctx.strokeStyle = c.hitFlash > 0 ? '#ff6a42' : '#7ae8ff';
-    ctx.lineWidth = 3.2;
-    ctx.fillRect(cx - bw / 2, badgeY, bw, 42);
-    ctx.strokeRect(cx - bw / 2, badgeY, bw, 42);
-    ctx.font = '900 31px system-ui, sans-serif';
+    ctx.lineWidth = 3.8;
+    ctx.fillRect(cx - bw / 2, badgeY, bw, 50);
+    ctx.strokeRect(cx - bw / 2, badgeY, bw, 50);
+    ctx.font = '900 38px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#e8fbff';
-    ctx.fillText(badgeTxt, cx, badgeY + 21);
+    ctx.fillText(badgeTxt, cx, badgeY + 25);
     return;
   }
 
@@ -475,19 +475,19 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
   // Bảng số quân to rõ (+ tên tướng nếu có tướng dẫn quân!)
   const genTag = c.general ? `${GENERAL_GARRISON_BUFFS[c.general.role]?.auraTag?.slice(0, 2) || '⚔️'}` : '';
   const badgeTxt = c.isBandit ? `🏴${c.troops}` : `${genTag}${c.troops}`;
-  const bw = Math.max(78, badgeTxt.length * 22 + 30);
-  const badgeY = cy - (c.general ? 90 : 78);
+  const bw = Math.max(94, badgeTxt.length * 26 + 36);
+  const badgeY = cy - (c.general ? 102 : 90);
   ctx.fillStyle = 'rgba(10, 8, 6, 0.97)';
   ctx.strokeStyle = c.hitFlash > 0 ? '#ff6a42' : c.general ? '#ffd86b' : c.color;
-  ctx.lineWidth = c.general ? 3.6 : 3.0;
-  ctx.fillRect(cx - bw / 2, badgeY, bw, 42);
-  ctx.strokeRect(cx - bw / 2, badgeY, bw, 42);
+  ctx.lineWidth = c.general ? 4.2 : 3.6;
+  ctx.fillRect(cx - bw / 2, badgeY, bw, 50);
+  ctx.strokeRect(cx - bw / 2, badgeY, bw, 50);
 
-  ctx.font = '900 32px system-ui, sans-serif';
+  ctx.font = '900 38px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(badgeTxt, cx, badgeY + 21);
+  ctx.fillText(badgeTxt, cx, badgeY + 25);
 }
 
 /**
@@ -926,29 +926,29 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
   }
 
   // === THANH MÁU TƯỜNG THÀNH (CHỈ HIỆN KHI ĐÃ TRINH SÁT / KHÔNG BỊ SƯƠNG MÙ CHE!) ===
-  const barW = Math.max(98, r * 1.62);
-  const barH = 13;
+  const barW = Math.max(114, r * 1.65);
+  const barH = 15;
   const barX = x - barW / 2;
-  const barY = y - r * 0.9 - 20;
+  const barY = y - r * 0.92 - 24;
   if (!fogHidden) {
     ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
     ctx.strokeStyle = isWallBroken ? '#ff5736' : '#c9a65a';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.6;
     ctx.fillRect(barX - 2, barY - 2, barW + 4, barH + 4);
     ctx.strokeRect(barX - 2, barY - 2, barW + 4, barH + 4);
     if (wallRatio > 0) {
       ctx.fillStyle = wallRatio > 0.55 ? '#5ce69a' : wallRatio > 0.25 ? '#f5c242' : '#ff5a36';
       ctx.fillRect(barX, barY, barW * wallRatio, barH);
     }
-    ctx.font = '900 19px system-ui, sans-serif';
+    ctx.font = '900 22px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = 5;
     ctx.strokeStyle = 'rgba(0,0,0,0.96)';
     const wallTxt = isWallBroken ? '💥 VỠ TƯỜNG' : `🧱 ${Math.ceil(wallHp)}/${wallMax}`;
-    ctx.strokeText(wallTxt, x, barY - 12);
+    ctx.strokeText(wallTxt, x, barY - 14);
     ctx.fillStyle = isWallBroken ? '#ff8f75' : '#e8f7e4';
-    ctx.fillText(wallTxt, x, barY - 12);
+    ctx.fillText(wallTxt, x, barY - 14);
   } else {
     ctx.fillStyle = 'rgba(18, 22, 28, 0.42)';
     ctx.beginPath(); ctx.arc(x, y, r * 1.02, 0, Math.PI * 2); ctx.fill();
@@ -959,60 +959,60 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
     ctx.save();
     const pulse = 0.65 + Math.abs(Math.sin(elapsed * 7)) * 0.35;
     ctx.strokeStyle = `rgba(255, 168, 54, ${pulse})`;
-    ctx.lineWidth = 4.5;
-    ctx.setLineDash([8, 6]);
-    ctx.beginPath(); ctx.arc(x, y, r + 18, 0, Math.PI * 2); ctx.stroke();
+    ctx.lineWidth = 5;
+    ctx.setLineDash([10, 7]);
+    ctx.beginPath(); ctx.arc(x, y, r + 20, 0, Math.PI * 2); ctx.stroke();
     ctx.setLineDash([]);
-    ctx.font = '900 21px system-ui, sans-serif';
+    ctx.font = '900 25px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 4.8;
+    ctx.lineWidth = 5.5;
     ctx.strokeStyle = '#000e';
-    ctx.strokeText(intelBadge, x, barY - 34);
+    ctx.strokeText(intelBadge, x, barY - 40);
     ctx.fillStyle = '#ffbe4f';
-    ctx.fillText(intelBadge, x, barY - 34);
+    ctx.fillText(intelBadge, x, barY - 40);
     ctx.restore();
   }
 
-  // === SỐ QUÂN TRONG THÀNH & TỐC HỒI QUÂN (TO SẮC NÉT · HIỆN '?' NẾU BỊ SƯƠNG MÙ CHE!) ===
+  // === SỐ QUÂN TRONG THÀNH & TỐC HỒI QUÂN (CỰC TO SẮC NÉT TRÊN 5400×3040!) ===
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = node.tier === 'DO_THANH' ? '900 58px system-ui, sans-serif' : '900 48px system-ui, sans-serif';
-  ctx.lineWidth = 8;
+  ctx.font = node.tier === 'DO_THANH' ? '900 68px system-ui, sans-serif' : '900 56px system-ui, sans-serif';
+  ctx.lineWidth = 9.5;
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.96)';
   const troopDisplay = fogHidden ? '?' : String(Math.floor(node.troops));
-  ctx.strokeText(troopDisplay, x, y - 6);
+  ctx.strokeText(troopDisplay, x, y - 8);
   ctx.fillStyle = fogHidden ? '#d2dce6' : '#ffffff';
-  ctx.fillText(troopDisplay, x, y - 6);
+  ctx.fillText(troopDisplay, x, y - 8);
 
   const regen = node.cachedRegen || 0;
-  ctx.font = '800 25px system-ui, sans-serif';
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.94)';
+  ctx.font = '800 29px system-ui, sans-serif';
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.95)';
   const subLabel = fogHidden
     ? '🌫️ Chưa rõ'
     : node.tier === 'DOANH_TRAI_TAM' && typeof node.tempTimer === 'number'
       ? `+${regen}/s · ${Math.ceil(node.tempTimer)}s`
       : (isBandit ? `🏴+${regen}/s` : faction ? `+${regen}/s` : 'Trung lập');
-  ctx.strokeText(subLabel, x, y + 30);
+  ctx.strokeText(subLabel, x, y + 34);
   ctx.fillStyle = fogHidden ? '#b6c2cf' : isBandit ? '#ffd285' : '#ffefad';
-  ctx.fillText(subLabel, x, y + 30);
+  ctx.fillText(subLabel, x, y + 34);
 
   // Nhãn tên thành thật từ DB cực to, sắc nét, dễ đọc trên cả điện thoại & PC!
-  const tw = node.labelWidth || 180;
-  const tagY = y + r * 0.8 + 32;
+  const tw = node.labelWidth || 210;
+  const tagY = y + r * 0.82 + 38;
   ctx.fillStyle = 'rgba(10, 8, 6, 0.96)';
   ctx.strokeStyle = isBandit ? '#d98c2b' : faction ? `${faction.color}ff` : '#7d6f56';
-  ctx.lineWidth = 3.2;
-  ctx.fillRect(x - tw / 2 - 18, tagY - 23, tw + 36, 46);
-  ctx.strokeRect(x - tw / 2 - 18, tagY - 23, tw + 36, 46);
-  ctx.font = node.tier === 'DO_THANH' ? '900 34px system-ui, sans-serif' : '800 30px system-ui, sans-serif';
+  ctx.lineWidth = 3.8;
+  ctx.fillRect(x - tw / 2 - 22, tagY - 27, tw + 44, 54);
+  ctx.strokeRect(x - tw / 2 - 22, tagY - 27, tw + 44, 54);
+  ctx.font = node.tier === 'DO_THANH' ? '900 40px system-ui, sans-serif' : '800 35px system-ui, sans-serif';
   ctx.fillStyle = '#fff7de';
   ctx.fillText(node.labelText, x, tagY);
 
   if (node.wounded > 0) {
-    ctx.font = '800 23px system-ui, sans-serif';
+    ctx.font = '800 27px system-ui, sans-serif';
     ctx.fillStyle = '#8ef5b3';
-    ctx.fillText(`🏥+${node.wounded}`, x + r + 48, y + 6);
+    ctx.fillText(`🏥+${node.wounded}`, x + r + 56, y + 8);
   }
 
   // Nòng Đại Bác bằng gang đen viền đồng thau HOẶC Tháp Cung Doanh Trại xoay theo địch + vòng tầm bắn!
@@ -1131,12 +1131,12 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
 
       // Nhãn địa danh vùng đất cố định (chìm thanh lịch ngay vùng các thành giao chiến)
       if (tp.labelX >= 80 && tp.labelX <= W - 80 && tp.labelY >= 80 && tp.labelY <= H - 80) {
-        ctx.globalAlpha = tp.isSubordinate ? 0.62 : 0.48;
-        ctx.font = tp.isSubordinate ? '900 38px system-ui, sans-serif' : '900 46px system-ui, sans-serif';
+        ctx.globalAlpha = tp.isSubordinate ? 0.68 : 0.54;
+        ctx.font = tp.isSubordinate ? '900 48px system-ui, sans-serif' : '900 58px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.lineWidth = 7;
-        ctx.strokeStyle = 'rgba(10, 8, 5, 0.88)';
+        ctx.lineWidth = 9;
+        ctx.strokeStyle = 'rgba(10, 8, 5, 0.9)';
         ctx.strokeText(tp.bannerText || tp.regionName.toUpperCase(), tp.labelX, tp.labelY);
         ctx.fillStyle = tp.isSubordinate ? '#ffe999' : '#f5e4b8';
         ctx.fillText(tp.bannerText || tp.regionName.toUpperCase(), tp.labelX, tp.labelY);
@@ -1248,13 +1248,13 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     const visiblePts = river.points.filter((p) => p.x >= 160 && p.x <= W - 160 && p.y >= 120 && p.y <= H - 120);
     const labelPt = visiblePts[Math.floor(visiblePts.length / 2)] || river.points[Math.floor(river.points.length / 2)];
     if (river.name && labelPt && labelPt.x >= 60 && labelPt.x <= W - 60 && labelPt.y >= 60 && labelPt.y <= H - 60) {
-      ctx.font = '900 26px system-ui, sans-serif';
+      ctx.font = '900 32px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.lineWidth = 5.5;
+      ctx.lineWidth = 6.5;
       ctx.strokeStyle = 'rgba(6, 16, 26, 0.94)';
-      ctx.strokeText(`🌊 ${river.name}`, labelPt.x, labelPt.y - 8);
+      ctx.strokeText(`🌊 ${river.name}`, labelPt.x, labelPt.y - 10);
       ctx.fillStyle = '#c4f0ff';
-      ctx.fillText(`🌊 ${river.name}`, labelPt.x, labelPt.y - 8);
+      ctx.fillText(`🌊 ${river.name}`, labelPt.x, labelPt.y - 10);
     }
     ctx.restore();
   }
@@ -1311,13 +1311,13 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
       ctx.closePath();
       ctx.fill();
     }
-    ctx.font = '900 24px system-ui, sans-serif';
+    ctx.font = '900 30px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 6;
     ctx.strokeStyle = '#000d';
-    ctx.strokeText(`⛰️ ${m.name}`, 0, m.r * 0.5);
+    ctx.strokeText(`⛰️ ${m.name}`, 0, m.r * 0.52);
     ctx.fillStyle = '#f2e8ce';
-    ctx.fillText(`⛰️ ${m.name}`, 0, m.r * 0.5);
+    ctx.fillText(`⛰️ ${m.name}`, 0, m.r * 0.52);
     ctx.restore();
   }
 }

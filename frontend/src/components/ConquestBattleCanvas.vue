@@ -124,12 +124,12 @@ const zoomLevel = ref(1); // 1.0 -> 2.5 (hỗ trợ cả nút Zoom lẫn chụm 
 let camPanX = 0; // Lệch tâm camera theo tọa độ world (px)
 let camPanY = 0;
 
-// Đại chiến trường rộng 4200×2360 (quãng đường hành quân xa & chiến thuật hơn), buffer nét căng khi zoom 1×–3.2× vẫn 60fps!
-const W = 4200;
-const H = 2360;
-let pixelScale = 0.5;
-let bufW = 2100;
-let bufH = 1180;
+// Đại chiến trường rộng lớn 5400×3040 (các thành cách xa rộng rãi 680–1120px+ cho hành quân chiến thuật!), buffer nét căng khi zoom 100%–400% vẫn 60fps!
+const W = 5400;
+const H = 3040;
+let pixelScale = 0.42;
+let bufW = 2268;
+let bufH = 1277;
 let cachedCtx = null;
 
 const heldKeys = new Map(); // code => pressTs (tránh kẹt phím do bộ gõ UniKey/Telex)
@@ -224,10 +224,10 @@ function measureAndCacheNodeLabel(node) {
   const tierInfo = CITY_TIER_RULES[node.tier] || CITY_TIER_RULES.HUYEN_THANH;
   node.labelText = `${tierInfo.icon} ${node.short}`;
   if (cachedCtx) {
-    cachedCtx.font = node.tier === 'DO_THANH' ? '900 34px system-ui, sans-serif' : '800 30px system-ui, sans-serif';
+    cachedCtx.font = node.tier === 'DO_THANH' ? '900 40px system-ui, sans-serif' : '800 35px system-ui, sans-serif';
     node.labelWidth = cachedCtx.measureText(node.labelText).width;
   } else {
-    node.labelWidth = node.labelText.length * 19;
+    node.labelWidth = node.labelText.length * 22;
   }
 }
 
@@ -253,10 +253,10 @@ function refreshStationedIcons() {
 function initGame() {
   const mobile = isMobileDevice.value;
   const dprCap = mobile ? 1.25 : 1.5;
-  const maxW = mobile ? 1480 : 2200;
-  const minW = mobile ? 1020 : 1400;
+  const maxW = mobile ? 1540 : 2340;
+  const minW = mobile ? 1040 : 1480;
   const targetW = Math.min(maxW, Math.max(minW, Math.round((window.innerWidth || 1440) * Math.min(window.devicePixelRatio || 1, dprCap))));
-  pixelScale = Math.min(mobile ? 0.38 : 0.54, Math.max(0.28, Math.round((targetW / W) * 50) / 50));
+  pixelScale = Math.min(mobile ? 0.32 : 0.44, Math.max(0.22, Math.round((targetW / W) * 100) / 100));
   bufW = Math.round(W * pixelScale);
   bufH = Math.round(H * pixelScale);
 
@@ -3649,7 +3649,7 @@ function drawBarricade(ctx, b) {
 }
 
 function clampCamera() {
-  const z = Math.max(1, Math.min(3.2, zoomLevel.value));
+  const z = Math.max(1, Math.min(4.0, zoomLevel.value));
   zoomLevel.value = Number(z.toFixed(2));
   if (z <= 1.001) {
     camPanX = 0;
@@ -3664,7 +3664,7 @@ function clampCamera() {
 
 function zoomBy(delta, anchorClientX = null, anchorClientY = null) {
   const prevZ = Math.max(1, zoomLevel.value);
-  const nextZ = Math.max(1, Math.min(3.2, Number((prevZ + delta).toFixed(2))));
+  const nextZ = Math.max(1, Math.min(4.0, Number((prevZ + delta).toFixed(2))));
   if (Math.abs(nextZ - prevZ) < 0.001) return;
 
   if (anchorClientX !== null && anchorClientY !== null && canvasRef.value) {
@@ -4295,7 +4295,7 @@ function onPointerMove(e) {
     const pts = [...activePointers.values()];
     const curDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     if (pinchStartDist > 10) {
-      const targetZ = Math.max(1, Math.min(3.2, pinchStartZoom * (curDist / pinchStartDist)));
+      const targetZ = Math.max(1, Math.min(4.0, pinchStartZoom * (curDist / pinchStartDist)));
       const midX = (pts[0].x + pts[1].x) * 0.5;
       const midY = (pts[0].y + pts[1].y) * 0.5;
       zoomBy(targetZ - zoomLevel.value, midX, midY);
@@ -4863,7 +4863,7 @@ onBeforeUnmount(() => {
         <div class="zoom-group" title="Phóng to / Thu nhỏ bản đồ (hoặc lăn chuột / chụm 2 ngón / bấm + - 0)">
           <button class="ctrl-btn z-step" tabindex="-1" :disabled="zoomLevel <= 1.01" @click="zoomBy(-0.25)">−</button>
           <button class="ctrl-btn zoom-btn" tabindex="-1" @click="zoomLevel > 1.01 ? resetZoom() : zoomBy(0.5)">🔍{{ Math.round(zoomLevel * 100) }}%</button>
-          <button class="ctrl-btn z-step" tabindex="-1" :disabled="zoomLevel >= 3.19" @click="zoomBy(0.25)">+</button>
+          <button class="ctrl-btn z-step" tabindex="-1" :disabled="zoomLevel >= 3.99" @click="zoomBy(0.3)">+</button>
         </div>
         <button class="ctrl-btn gold" tabindex="-1" title="Toàn màn hình 100% (ẩn hết bảng chèn)" @click="toggleFullscreen"><component :is="(isBrowserFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
@@ -4913,7 +4913,7 @@ onBeforeUnmount(() => {
           </button>
           <button class="fs-chip" tabindex="-1" title="Thu nhỏ bản đồ" :disabled="zoomLevel <= 1.01" @click="zoomBy(-0.3)">−</button>
           <button class="fs-chip" tabindex="-1" title="Phóng to / Reset 100%" @click="zoomLevel > 1.01 ? resetZoom() : zoomBy(0.5)">🔍{{ Math.round(zoomLevel * 100) }}%</button>
-          <button class="fs-chip" tabindex="-1" title="Phóng to bản đồ" :disabled="zoomLevel >= 3.19" @click="zoomBy(0.3)">+</button>
+          <button class="fs-chip" tabindex="-1" title="Phóng to bản đồ" :disabled="zoomLevel >= 3.99" @click="zoomBy(0.35)">+</button>
           <button v-if="!isObserver" class="fs-chip" :class="{ gold: showTouchDock }" tabindex="-1" title="Ẩn/Hiện thanh lệnh nhanh" @click="showTouchDock = !showTouchDock">🎛️</button>
           <button v-if="!isOnline" class="fs-chip" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
           <button class="fs-chip" tabindex="-1" title="Chiến báo" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>

@@ -472,30 +472,26 @@ export function renderLivingBiomeBackground({
     ctx.stroke();
   };
 
-  if (isDesert) {
-    // Ốc đảo xanh mát giữa sa mạc!
-    const oases = [[width * 0.5, height * 0.22], [width * 0.5, height * 0.78]];
-    for (const [ox, oy] of oases) {
-      ctx.fillStyle = 'rgba(72, 126, 58, 0.35)';
-      ctx.beginPath(); ctx.ellipse(ox, oy, 135, 68, 0.1, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = pal.waterShallow;
-      ctx.beginPath(); ctx.ellipse(ox, oy, 72, 34, 0.1, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = pal.waterDeep;
-      ctx.beginPath(); ctx.ellipse(ox, oy, 42, 18, 0.1, 0, Math.PI * 2); ctx.fill();
-    }
-  } else {
-    const wMult = isWater ? 1.5 : 1.0;
-    const riverPaths = mode === 'ARENA'
-      ? [[[width * 0.5, -20], [width * 0.48, height * 0.35], [width * 0.52, height * 0.68], [width * 0.5, height + 20]]]
-      : [
-        [[width * 0.45, -20], [width * 0.48, height * 0.28], [width * 0.53, height * 0.52], [width * 0.49, height * 0.78], [width * 0.54, height + 20]],
-        [[width * 0.26, -20], [width * 0.29, height * 0.36], [width * 0.24, height * 0.69], [width * 0.30, height + 20]],
-      ];
-    for (const pts of riverPaths) {
-      strokeWater(pts, 66 * wMult, pal.waterShore);
-      strokeWater(pts, 46 * wMult, pal.waterShallow);
-      strokeWater(pts, 26 * wMult, pal.waterDeep);
-      strokeWater(pts, 5, 'rgba(200, 238, 248, 0.26)');
+  if (mode === 'ARENA') {
+    if (isDesert) {
+      const oases = [[width * 0.5, height * 0.22], [width * 0.5, height * 0.78]];
+      for (const [ox, oy] of oases) {
+        ctx.fillStyle = 'rgba(72, 126, 58, 0.35)';
+        ctx.beginPath(); ctx.ellipse(ox, oy, 135, 68, 0.1, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = pal.waterShallow;
+        ctx.beginPath(); ctx.ellipse(ox, oy, 72, 34, 0.1, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = pal.waterDeep;
+        ctx.beginPath(); ctx.ellipse(ox, oy, 42, 18, 0.1, 0, Math.PI * 2); ctx.fill();
+      }
+    } else {
+      const wMult = isWater ? 1.5 : 1.0;
+      const riverPaths = [[[width * 0.5, -20], [width * 0.48, height * 0.35], [width * 0.52, height * 0.68], [width * 0.5, height + 20]]];
+      for (const pts of riverPaths) {
+        strokeWater(pts, 66 * wMult, pal.waterShore);
+        strokeWater(pts, 46 * wMult, pal.waterShallow);
+        strokeWater(pts, 26 * wMult, pal.waterDeep);
+        strokeWater(pts, 5, 'rgba(200, 238, 248, 0.26)');
+      }
     }
   }
 
@@ -517,23 +513,22 @@ export function renderLivingBiomeBackground({
     return true;
   };
 
-  // 4. Dãy núi non hùng vĩ (Ba Thục & Bắc Cương nhiều núi hơn!)
-  const peakFactor = isMountain ? 1.7 : isDesert ? 0.85 : 1.0;
-  const ridgeZones = [
-    [width * 0.08, height * 0.07], [width * 0.27, height * 0.06], [width * 0.5, height * 0.055],
-    [width * 0.73, height * 0.06], [width * 0.92, height * 0.07],
-    [width * 0.1, height * 0.95], [width * 0.34, height * 0.96], [width * 0.66, height * 0.96], [width * 0.9, height * 0.95],
-  ];
-  if (mode === 'CONQUEST' && (isMountain || biome.code === 'TRUNG_NGUYEN')) {
-    ridgeZones.push([width * 0.49, height * 0.41], [width * 0.51, height * 0.61]);
-  }
-  for (const [zx, zy] of ridgeZones) {
-    const cnt = Math.round((mode === 'ARENA' ? 2 : 4) * peakFactor);
-    for (let k = 0; k < cnt; k += 1) {
-      const mx = zx + (rng() - 0.5) * 260;
-      const my = zy + (rng() - 0.5) * 90;
-      if (isClear(mx, my, 125, 56)) {
-        drawPeak(ctx, mx, my, (95 + rng() * 82) * (isMountain ? 1.15 : 1), (52 + rng() * 58) * (isMountain ? 1.2 : 1), pal, isSnow, rng);
+  // 4. Dãy núi trang trí viền (chỉ vẽ viền nhẹ cho Arena; trong Conquest dùng Dãy Núi Thật từ bản đồ chính!)
+  if (mode === 'ARENA') {
+    const peakFactor = isMountain ? 1.7 : isDesert ? 0.85 : 1.0;
+    const ridgeZones = [
+      [width * 0.08, height * 0.07], [width * 0.27, height * 0.06], [width * 0.5, height * 0.055],
+      [width * 0.73, height * 0.06], [width * 0.92, height * 0.07],
+      [width * 0.1, height * 0.95], [width * 0.34, height * 0.96], [width * 0.66, height * 0.96], [width * 0.9, height * 0.95],
+    ];
+    for (const [zx, zy] of ridgeZones) {
+      const cnt = Math.round(2 * peakFactor);
+      for (let k = 0; k < cnt; k += 1) {
+        const mx = zx + (rng() - 0.5) * 260;
+        const my = zy + (rng() - 0.5) * 90;
+        if (isClear(mx, my, 125, 56)) {
+          drawPeak(ctx, mx, my, (95 + rng() * 82) * (isMountain ? 1.15 : 1), (52 + rng() * 58) * (isMountain ? 1.2 : 1), pal, isSnow, rng);
+        }
       }
     }
   }
@@ -595,24 +590,25 @@ export function renderLivingBiomeBackground({
   treePoints.sort((a, b) => a.y - b.y);
   for (const tp of treePoints) drawTree(ctx, tp.x, tp.y, tp.scale, tp.kind, isSnow);
 
-  // 8. Mạng lưới Quan Đạo lát đất đá cho Chiến Thế Lực
+  // 8. Mạng lưới Quan Đạo lát đất đá to rõ cho Chiến Thế Lực 5400×3040
   if (mode === 'CONQUEST') {
+    const roadScale = Math.max(1, width / 3600);
     ctx.lineCap = 'round';
     for (const [a, b] of edges) {
       const na = nodeByCode[a];
       const nb = nodeByCode[b];
       if (!na || !nb) continue;
       ctx.strokeStyle = pal.roadBorder;
-      ctx.lineWidth = 17;
+      ctx.lineWidth = 20 * roadScale;
       ctx.beginPath(); ctx.moveTo(na.x, na.y); ctx.lineTo(nb.x, nb.y); ctx.stroke();
 
       ctx.strokeStyle = pal.roadFill;
-      ctx.lineWidth = 11;
+      ctx.lineWidth = 13 * roadScale;
       ctx.beginPath(); ctx.moveTo(na.x, na.y); ctx.lineTo(nb.x, nb.y); ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(240, 220, 174, 0.42)';
-      ctx.lineWidth = 2.4;
-      ctx.setLineDash([12, 11]);
+      ctx.strokeStyle = 'rgba(240, 220, 174, 0.46)';
+      ctx.lineWidth = 3 * roadScale;
+      ctx.setLineDash([16 * roadScale, 14 * roadScale]);
       ctx.beginPath(); ctx.moveTo(na.x, na.y); ctx.lineTo(nb.x, nb.y); ctx.stroke();
     }
     ctx.setLineDash([]);

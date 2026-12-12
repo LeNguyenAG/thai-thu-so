@@ -9,10 +9,10 @@ import {
 } from './threeKingdomsMap.js';
 
 export const CONQUEST_CONSTANTS = Object.freeze({
-  BASE_REGEN_PER_SEC: 0.82,
+  BASE_REGEN_PER_SEC: 0.78,
   UNLIMITED_TROOPS: true, // Giới hạn lính tối đa = VÔ HẠN!
   BANDIT_MAX_TROOPS: 60,
-  BASE_MARCH_SPEED: 26, // Hành quân chậm rãi chiến thuật (~24-50s/tuyến trên đại bản đồ 4200×2360) để kịp chặn đánh, mai phục & bọc hậu!
+  BASE_MARCH_SPEED: 24, // Hành quân chậm rãi chiến thuật (~30-60s/tuyến trên đại bản đồ 5400×3040) để kịp chặn đánh, mai phục & bọc hậu!
   WOUNDED_RECOVERY_SHARE: 0.25,
   PHO2_WOUNDED_SHARE: 0.38,
   SURPLUS_TRANSFER_RATE: 0.5,
@@ -20,7 +20,7 @@ export const CONQUEST_CONSTANTS = Object.freeze({
   RANSOM_COST: 5,
   SEND_RATIOS: [0.25, 0.5, 0.75, 1.0],
   BANDIT_FACTION_ID: 'BANDIT',
-  ROADBLOCK_DURATION_SEC: 28,
+  ROADBLOCK_DURATION_SEC: 30,
   ROADBLOCK_HP: 42,
 });
 
@@ -31,16 +31,16 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🏛️',
     defaultTroops: 75,
     cap: Infinity,
-    regenPerSec: 1.35,
-    wallMaxHp: 135,
+    regenPerSec: 1.3,
+    wallMaxHp: 140,
     wallRegenPerSec: 1.3,
-    radius: 76,
+    radius: 86,
     defenseBonus: 0.32,
     globalRegenPct: 0.15,
     globalAttackBonus: 0.1,
     globalDefenseBonus: 0.1,
-    turret: { kind: 'CANNON', name: 'Đại Bác Thành Lớn', range: 410, interval: 1.7, baseDmg: 4, splashRadius: 92, minTroops: 10 },
-    summary: '75 quân nền · +32% thủ · Trang bị 💣 Đại Bác bắn dọc đường (tầm 410px, nổ lan 92px) · +15% hồi & +10% công/thủ toàn phe!',
+    turret: { kind: 'CANNON', name: 'Đại Bác Thành Lớn', range: 490, interval: 1.75, baseDmg: 4, splashRadius: 105, minTroops: 10 },
+    summary: '75 quân nền · +32% thủ · Trang bị 💣 Đại Bác bắn dọc đường (tầm 490px, nổ lan 105px) · +15% hồi & +10% công/thủ toàn phe!',
   },
   TRONG_TRAN: {
     tier: 'TRONG_TRAN',
@@ -48,14 +48,14 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🏯',
     defaultTroops: 52,
     cap: Infinity,
-    regenPerSec: 1.0,
-    wallMaxHp: 92,
+    regenPerSec: 0.96,
+    wallMaxHp: 95,
     wallRegenPerSec: 0.95,
-    radius: 62,
+    radius: 72,
     defenseBonus: 0.26,
     globalDefenseBonus: 0.08,
-    turret: { kind: 'CROSSBOW', name: 'Nỏ Liên Châu', range: 300, interval: 1.35, baseDmg: 2, splashRadius: 0, minTroops: 8 },
-    summary: '52 quân nền · +26% thủ tại chỗ · 🏹 Nỏ Liên Châu bắn chặn địch tầm 300px · +8% thủ toàn phe.',
+    turret: { kind: 'CROSSBOW', name: 'Nỏ Liên Châu', range: 360, interval: 1.4, baseDmg: 2, splashRadius: 0, minTroops: 8 },
+    summary: '52 quân nền · +26% thủ tại chỗ · 🏹 Nỏ Liên Châu bắn chặn địch tầm 360px · +8% thủ toàn phe.',
   },
   HUYEN_THANH: {
     tier: 'HUYEN_THANH',
@@ -63,13 +63,13 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🏘️',
     defaultTroops: 34,
     cap: Infinity,
-    regenPerSec: 0.78,
-    wallMaxHp: 64,
+    regenPerSec: 0.74,
+    wallMaxHp: 66,
     wallRegenPerSec: 0.75,
-    radius: 54,
+    radius: 62,
     defenseBonus: 0.14,
-    turret: { kind: 'ARCHER', name: 'Cung Thủ Thành Trì', range: 245, interval: 1.55, baseDmg: 1, splashRadius: 0, minTroops: 6 },
-    summary: '34 quân nền · +14% thủ · 🏹 Cung thủ giữ tường bắn tỉa địch tiếp cận tầm 245px.',
+    turret: { kind: 'ARCHER', name: 'Cung Thủ Thành Trì', range: 295, interval: 1.6, baseDmg: 1, splashRadius: 0, minTroops: 6 },
+    summary: '34 quân nền · +14% thủ · 🏹 Cung thủ giữ tường bắn tỉa địch tiếp cận tầm 295px.',
   },
   TRAI_SON_TAC: {
     tier: 'TRAI_SON_TAC',
@@ -77,11 +77,11 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🏴',
     defaultTroops: 22,
     cap: Infinity,
-    regenPerSec: 0.58,
-    banditRegenPerSec: 0.28,
-    wallMaxHp: 44,
+    regenPerSec: 0.55,
+    banditRegenPerSec: 0.26,
+    wallMaxHp: 46,
     wallRegenPerSec: 0.4,
-    radius: 52,
+    radius: 60,
     farmBonusTroops: 18,
     farmMilitaryScore: 35,
     summary: 'Sơn tặc AI tự phát (lúc đánh lúc không)! Dẹp trại thưởng +18 quân chiêu hàng, +35 điểm QĐ & rơi Vật phẩm chiến thuật!',
@@ -92,10 +92,10 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🌾',
     defaultTroops: 18,
     cap: Infinity,
-    regenPerSec: 0.68,
-    wallMaxHp: 44,
+    regenPerSec: 0.65,
+    wallMaxHp: 46,
     wallRegenPerSec: 0.6,
-    radius: 52,
+    radius: 60,
     globalRegenPct: 0.25,
     globalAttackBonus: 0.1,
     captureBonusTroops: 15,
@@ -108,10 +108,10 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '⛺',
     defaultTroops: 14,
     cap: Infinity,
-    regenPerSec: 0.56,
-    wallMaxHp: 40,
+    regenPerSec: 0.54,
+    wallMaxHp: 42,
     wallRegenPerSec: 0.6,
-    radius: 50,
+    radius: 58,
     marchSpeedPct: 0.18,
     transitHealPct: 0.15,
     summary: '+18% tốc độ hành quân toàn phe · Đoàn quân đồng minh đi qua được tiếp tế thêm +15% lính!',
@@ -122,14 +122,14 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🏰',
     defaultTroops: 44,
     cap: Infinity,
-    regenPerSec: 0.86,
-    wallMaxHp: 118,
+    regenPerSec: 0.82,
+    wallMaxHp: 122,
     wallRegenPerSec: 1.15,
-    radius: 62,
+    radius: 72,
     defenseBonus: 0.38,
     globalDefenseBonus: 0.14,
-    turret: { kind: 'CANNON', name: 'Pháo Thạch Quan Ải', range: 375, interval: 1.85, baseDmg: 3, splashRadius: 76, minTroops: 8 },
-    summary: 'Chốt chặn siêu trâu (+38% thủ tại chỗ, +14% thủ toàn phe) · 💣 Pháo Thạch oanh tạc đường tiến quân tầm 375px!',
+    turret: { kind: 'CANNON', name: 'Pháo Thạch Quan Ải', range: 445, interval: 1.9, baseDmg: 3, splashRadius: 88, minTroops: 8 },
+    summary: 'Chốt chặn siêu trâu (+38% thủ tại chỗ, +14% thủ toàn phe) · 💣 Pháo Thạch oanh tạc đường tiến quân tầm 445px!',
   },
   DOANH_TRAI_TAM: {
     tier: 'DOANH_TRAI_TAM',
@@ -137,14 +137,14 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🏕️',
     defaultTroops: 18,
     cap: Infinity,
-    regenPerSec: 0.62,
-    wallMaxHp: 50,
+    regenPerSec: 0.6,
+    wallMaxHp: 52,
     wallRegenPerSec: 0.7,
-    radius: 52,
+    radius: 60,
     defenseBonus: 0.22,
     transitHealPct: 0.1,
-    turret: { kind: 'ARCHER', name: 'Cung Thủ Doanh Trại', range: 230, interval: 1.45, baseDmg: 2, splashRadius: 0, minTroops: 5 },
-    summary: 'Căn cứ dã chiến tự xây (95s): +22% thủ, 🏹 Cung thủ bắn địch tầm gần (230px — thấp hơn Pháo), +0.62/s, tiếp tế +10%; hết hạn tự rút quân an toàn!',
+    turret: { kind: 'ARCHER', name: 'Cung Thủ Doanh Trại', range: 275, interval: 1.5, baseDmg: 2, splashRadius: 0, minTroops: 5 },
+    summary: 'Căn cứ dã chiến tự xây (95s): +22% thủ, 🏹 Cung thủ bắn địch tầm gần (275px — thấp hơn Pháo), +0.6/s, tiếp tế +10%; hết hạn tự rút quân an toàn!',
   },
   BEN_THUY_QUAN: {
     tier: 'BEN_THUY_QUAN',
@@ -152,13 +152,13 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '⚓',
     defaultTroops: 20,
     cap: Infinity,
-    regenPerSec: 0.68,
-    wallMaxHp: 55,
+    regenPerSec: 0.65,
+    wallMaxHp: 56,
     wallRegenPerSec: 0.7,
-    radius: 52,
+    radius: 60,
     defenseBonus: 0.16,
     boatSpeedBonus: 0.35,
-    turret: { kind: 'ARCHER', name: 'Thủy Cung Thủ', range: 245, interval: 1.5, baseDmg: 2, splashRadius: 0, minTroops: 6 },
+    turret: { kind: 'ARCHER', name: 'Thủy Cung Thủ', range: 295, interval: 1.55, baseDmg: 2, splashRadius: 0, minTroops: 6 },
     summary: 'Chiếm được tăng +35% tốc Chiến Thuyền vượt sông/biển & miễn phạt Lũ Dâng cho toàn phe!',
   },
   LO_REN: {
@@ -167,10 +167,10 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '⚒️',
     defaultTroops: 22,
     cap: Infinity,
-    regenPerSec: 0.64,
-    wallMaxHp: 55,
+    regenPerSec: 0.62,
+    wallMaxHp: 56,
     wallRegenPerSec: 0.7,
-    radius: 52,
+    radius: 60,
     defenseBonus: 0.15,
     globalAttackBonus: 0.16,
     summary: 'Rèn giáp sắt & đao sắc: tăng +16% sức công cho toàn bộ quân & tướng phe chiếm giữ!',
@@ -181,13 +181,13 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🗼',
     defaultTroops: 16,
     cap: Infinity,
-    regenPerSec: 0.56,
-    wallMaxHp: 48,
+    regenPerSec: 0.54,
+    wallMaxHp: 50,
     wallRegenPerSec: 0.6,
-    radius: 50,
+    radius: 58,
     defenseBonus: 0.18,
-    scoutRangeBonus: 190,
-    summary: 'Đốt khói báo hiệu: mở rộng tầm trinh sát xuyên Sương Mù +190px & tăng tốc phát hiện địch!',
+    scoutRangeBonus: 230,
+    summary: 'Đốt khói báo hiệu: mở rộng tầm trinh sát xuyên Sương Mù +230px & tăng tốc phát hiện địch!',
   },
   Y_XA: {
     tier: 'Y_XA',
@@ -195,10 +195,10 @@ export const CITY_TIER_RULES = Object.freeze({
     icon: '🏥',
     defaultTroops: 16,
     cap: Infinity,
-    regenPerSec: 0.68,
-    wallMaxHp: 44,
+    regenPerSec: 0.65,
+    wallMaxHp: 46,
     wallRegenPerSec: 0.6,
-    radius: 50,
+    radius: 58,
     defenseBonus: 0.12,
     woundedRecoveryBonus: 0.18,
     generalHealMult: 2.0,
@@ -551,7 +551,7 @@ export function rollTacticalItemReward(rng = Math.random) {
  * - Tên thành giữ NGUYÊN tên trong Database (city.ten), không bịa tên ghép khi đã có dữ liệu DB.
  * - Khi 1 thế lực chiếm thêm vùng đất khác trong Mùa giải (extraRegionShares), toàn bộ vùng đất trực thuộc & các thành thật của nó tự động xuất hiện cùng địa hình cố định!
  */
-export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200, H = 2360) {
+export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400, H = 3040) {
   const nodes = [];
   const factionCount = Math.max(1, selectedFactions.length);
   const primaryRegionCodes = new Set(selectedFactions.map((f) => f.regionCode));
@@ -664,9 +664,8 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
     return { faction, fIdx, rawCities, regionEntries };
   });
 
-  // 2. CẮT MAP THÔNG MINH THEO NGỮ CẢNH:
-  // Tính khung chiếu BÁM SÁT TỌA ĐỘ CÁC THÀNH THẬT ĐANG GIAO CHIẾN (bỏ qua phần viền đất thừa hoang vắng!),
-  // giữ nguyên ĐỒNG TỶ LỆ (uniform scale) & hướng Đông-Tây-Nam-Bắc cố định từ bản đồ chính!
+  // 2. CẮT MAP THÔNG MINH + GIÃN KHOẢNG CÁCH THÀNH CỰC RỘNG BẢO TOÀN 100% PHƯƠNG HƯỚNG ĐỊA LÝ THẬT!
+  // Bước 2a: Chiếu sơ bộ tất cả thành thật từ tọa độ DB lên đại bản đồ 5400×3040
   const allRegionEntries = factionPlans.flatMap((fp) => fp.regionEntries);
   const allCityPts = [];
   for (const fp of factionPlans) {
@@ -677,7 +676,6 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
       allCityPts.push([gx, 100 - gy]);
     }
   }
-  // Nếu quá ít điểm thành (hiếm), bổ sung nhãn tâm vùng để khung không quá hẹp
   if (allCityPts.length < 2) {
     for (const re of allRegionEntries) {
       const poly = MAP_PROVINCE_BY_CODE[re.regionCode];
@@ -685,89 +683,35 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
     }
   }
 
-  let minGX = allCityPts.length ? Math.min(...allCityPts.map((p) => p[0])) : 20;
-  let maxGX = allCityPts.length ? Math.max(...allCityPts.map((p) => p[0])) : 80;
-  let minSY = allCityPts.length ? Math.min(...allCityPts.map((p) => p[1])) : 20;
-  let maxSY = allCityPts.length ? Math.max(...allCityPts.map((p) => p[1])) : 80;
+  const rawMinGX = allCityPts.length ? Math.min(...allCityPts.map((p) => p[0])) : 20;
+  const rawMaxGX = allCityPts.length ? Math.max(...allCityPts.map((p) => p[0])) : 80;
+  const rawMinSY = allCityPts.length ? Math.min(...allCityPts.map((p) => p[1])) : 20;
+  const rawMaxSY = allCityPts.length ? Math.max(...allCityPts.map((p) => p[1])) : 80;
+  const rawSpanX = Math.max(8, rawMaxGX - rawMinGX);
+  const rawSpanY = Math.max(6, rawMaxSY - rawMinSY);
 
-  // Đệm viền thông minh ~18-22% đúng vừa thấy vùng đất, sông núi & thành đánh nhau (không dư thừa vùng trống vô ích!)
-  const rawSpanX = Math.max(10, maxGX - minGX);
-  const rawSpanY = Math.max(8, maxSY - minSY);
-  const padX = Math.max(4.5, Math.min(11, rawSpanX * 0.2));
-  const padY = Math.max(3.6, Math.min(9.5, rawSpanY * 0.2));
-  minGX -= padX;
-  maxGX += padX;
-  minSY -= padY;
-  maxSY += padY;
-  const spanX = Math.max(18, maxGX - minGX);
-  const spanY = Math.max(13, maxSY - minSY);
+  // Mở rộng thành ra toàn khung 5400×3040 (chiếm ~86% diện tích, không còn bị gom cục nhỏ ở 1 góc!)
+  const marginX = Math.round(W * 0.068);
+  const marginY = Math.round(H * 0.092);
+  const usableW = Math.max(1000, W - marginX * 2);
+  const usableH = Math.max(700, H - marginY * 2);
 
-  const marginX = Math.round(W * 0.055);
-  const marginY = Math.round(H * 0.075);
-  const usableW = Math.max(600, W - marginX * 2);
-  const usableH = Math.max(400, H - marginY * 2);
-  const scale = Math.min(usableW / spanX, usableH / spanY);
-  const offsetX = marginX + (usableW - spanX * scale) * 0.5;
-  const offsetY = marginY + (usableH - spanY * scale) * 0.5;
+  // Khung chiếu tuyến tính giữ nguyên phương hướng Đông-Tây-Nam-Bắc (nới tỷ lệ tối đa 1.45x để tận dụng trọn 16:9 mà không méo hình!)
+  const baseScaleX = usableW / rawSpanX;
+  const baseScaleY = usableH / rawSpanY;
+  const minScale = Math.min(baseScaleX, baseScaleY);
+  const scaleX = Math.min(baseScaleX, minScale * 1.45);
+  const scaleY = Math.min(baseScaleY, minScale * 1.45);
+  const initOffX = marginX + (usableW - rawSpanX * scaleX) * 0.5;
+  const initOffY = marginY + (usableH - rawSpanY * scaleY) * 0.5;
 
-  const projectGeo = (gx, gy) => ({
-    x: offsetX + (Number(gx) - minGX) * scale,
-    y: offsetY + (100 - Number(gy) - minSY) * scale,
+  const projectInitial = (gx, gy) => ({
+    x: initOffX + (Number(gx) - rawMinGX) * scaleX,
+    y: initOffY + (100 - Number(gy) - rawMinSY) * scaleY,
   });
 
-  const geoProjection = {
-    minGX,
-    maxGX,
-    minSY,
-    maxSY,
-    scale,
-    offsetX,
-    offsetY,
-    project: projectGeo,
-  };
-
-  // Chiếu các đa giác lãnh thổ cố định từ bản đồ chính & đặt nhãn ngay TÂM CÁC THÀNH ĐANG HIỆN TRONG KHUNG (không bao giờ lọt ra ngoài màn hình!)
-  const territoryPolygons = allRegionEntries
-    .map((re) => {
-      const poly = MAP_PROVINCE_BY_CODE[re.regionCode];
-      if (!poly?.points?.length) return null;
-      const pts = poly.points.map(([px, py]) => projectGeo(px, py));
-      const regCities = factionPlans
-        .flatMap((fp) => fp.rawCities)
-        .filter((c) => (c.originRegionCode || '') === re.regionCode && Number.isFinite(Number(c.toaDoX)) && Number.isFinite(Number(c.toaDoY)));
-      let lx;
-      let ly;
-      if (regCities.length) {
-        const avgX = regCities.reduce((s, c) => s + Number(c.toaDoX), 0) / regCities.length;
-        const avgY = regCities.reduce((s, c) => s + Number(c.toaDoY), 0) / regCities.length;
-        const p = projectGeo(avgX, avgY);
-        lx = p.x;
-        ly = p.y - 115;
-      } else {
-        const lbl = projectGeo(poly.label[0], poly.label[1]);
-        lx = lbl.x;
-        ly = lbl.y;
-      }
-      return {
-        regionCode: re.regionCode,
-        regionName: re.regionName,
-        regionShort: re.regionShort,
-        ownerFactionId: re.ownerFactionId,
-        ownerName: re.ownerName,
-        ownerColor: re.ownerColor,
-        isSubordinate: re.isSubordinate,
-        share: re.share,
-        points: pts,
-        labelX: Math.round(Math.max(240, Math.min(W - 240, lx))),
-        labelY: Math.round(Math.max(120, Math.min(H - 120, ly))),
-        bannerText: re.isSubordinate
-          ? `${re.regionName.toUpperCase()} · TRỰC THUỘC ${re.ownerName.toUpperCase()}`
-          : re.regionName.toUpperCase(),
-      };
-    })
-    .filter(Boolean);
-
-  // 3. Đặt toàn bộ Thành thật từ Database đúng vào tọa độ địa lý cố định của chúng!
+  // 3. Đặt toàn bộ Thành thật từ Database & GIÃN CÁCH RỘNG THÔNG THOÁNG (680px nội vùng · 1080px tiền tuyến!)
+  // Đẩy NGHIÊM NGẶT theo đúng vector địa lý gốc (b.geoX - a.geoX, -(b.geoY - a.geoY)) => KHÔNG BAO GIỜ đảo hướng Đông-Tây-Nam-Bắc!
   const usedNodeCodes = new Set();
   for (const { faction, rawCities } of factionPlans) {
     rawCities.forEach((city, idx) => {
@@ -776,7 +720,7 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
       const fallbackGeo = regPoly?.label || [50, 50];
       const gx = Number.isFinite(Number(city.toaDoX)) ? Number(city.toaDoX) : fallbackGeo[0] + ((idx % 3) - 1) * 2.5;
       const gy = Number.isFinite(Number(city.toaDoY)) ? Number(city.toaDoY) : fallbackGeo[1] + (Math.floor(idx / 3) - 0.5) * 2.5;
-      const pos = projectGeo(gx, gy);
+      const pos = projectInitial(gx, gy);
       const carryoverPerCapital = idx === 0 ? Math.min(CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER, Number(faction.carryoverReserve || 0)) : 0;
 
       let code = city.code || `${faction.id}_CITY_${city.id || idx}`;
@@ -797,13 +741,13 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
         tier: tierInfo.tier,
         trait: traitFromTerrain(city.loaiDiaHinh, tierInfo.tier),
         terrain: city.loaiDiaHinh || 'DONG_BANG',
-        x: Math.max(195, Math.min(W - 195, pos.x)),
-        y: Math.max(185, Math.min(H - 165, pos.y)),
+        x: pos.x,
+        y: pos.y,
         ownerId: faction.id,
         troops: tierInfo.defaultTroops + carryoverPerCapital,
         troopFrac: 0,
-        wallHp: tierInfo.wallMaxHp || 55,
-        wallMaxHp: tierInfo.wallMaxHp || 55,
+        wallHp: tierInfo.wallMaxHp || 66,
+        wallMaxHp: tierInfo.wallMaxHp || 66,
         wallRegenDelay: 0,
         wounded: 0,
         woundedFrac: 0,
@@ -817,6 +761,135 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
     });
   }
 
+  // Giãn khoảng cách CỰC RỘNG giữa các thành thật (giống độ thoáng của map cũ nhưng giữ nguyên vị trí tương đối Đông-Tây-Nam-Bắc!)
+  const minSameCityDist = factionCount >= 5 ? 500 : factionCount >= 4 ? 580 : 680;
+  const minOppCityDist = factionCount >= 5 ? 740 : factionCount >= 4 ? 880 : 1120;
+  const padBoundX = Math.round(W * 0.06);
+  const padBoundY = Math.round(H * 0.088);
+
+  for (let iter = 0; iter < 85; iter += 1) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const reqDist = a.ownerId === b.ownerId ? minSameCityDist : minOppCityDist;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d = Math.hypot(dx, dy);
+        if (d < reqDist) {
+          // Ưu tiên đẩy theo vector địa lý gốc giữa 2 thành để bảo toàn thứ tự Đông-Tây-Nam-Bắc 100%!
+          const gdx = (b.geoX ?? 0) - (a.geoX ?? 0);
+          const gdy = -((b.geoY ?? 0) - (a.geoY ?? 0));
+          const gd = Math.hypot(gdx, gdy);
+          let uxPush;
+          let uyPush;
+          if (gd > 0.25) {
+            const bx = d > 1 ? dx / d : gdx / gd;
+            const by = d > 1 ? dy / d : gdy / gd;
+            const mixX = (gdx / gd) * 0.72 + bx * 0.28;
+            const mixY = (gdy / gd) * 0.72 + by * 0.28;
+            const ml = Math.max(0.001, Math.hypot(mixX, mixY));
+            uxPush = mixX / ml;
+            uyPush = mixY / ml;
+          } else {
+            const ang = ((i * 7 + j * 13) % 12) * (Math.PI / 6);
+            uxPush = d > 1 ? dx / d : Math.cos(ang);
+            uyPush = d > 1 ? dy / d : Math.sin(ang);
+          }
+          const push = (reqDist - d) * 0.42;
+          a.x = Math.max(padBoundX, Math.min(W - padBoundX, a.x - uxPush * push * 0.5));
+          a.y = Math.max(padBoundY, Math.min(H - padBoundY, a.y - uyPush * push * 0.5));
+          b.x = Math.max(padBoundX, Math.min(W - padBoundX, b.x + uxPush * push * 0.5));
+          b.y = Math.max(padBoundY, Math.min(H - padBoundY, b.y + uyPush * push * 0.5));
+        }
+      }
+    }
+  }
+
+  // Trải đầy toàn bộ khung 5400×3040 sau khi giãn xong (nếu các thành chỉ mới chiếm phần giữa thì phóng ra vừa đẹp!)
+  if (nodes.length >= 2) {
+    const curMinX = Math.min(...nodes.map((n) => n.x));
+    const curMaxX = Math.max(...nodes.map((n) => n.x));
+    const curMinY = Math.min(...nodes.map((n) => n.y));
+    const curMaxY = Math.max(...nodes.map((n) => n.y));
+    const curSpanX = Math.max(1, curMaxX - curMinX);
+    const curSpanY = Math.max(1, curMaxY - curMinY);
+    const targetW = W - padBoundX * 2;
+    const targetH = H - padBoundY * 2;
+    const fitScaleX = Math.min(1.65, targetW / curSpanX);
+    const fitScaleY = Math.min(1.65, targetH / curSpanY);
+    const finalOffX = padBoundX + (targetW - curSpanX * fitScaleX) * 0.5;
+    const finalOffY = padBoundY + (targetH - curSpanY * fitScaleY) * 0.5;
+    for (const n of nodes) {
+      n.x = Math.round(finalOffX + (n.x - curMinX) * fitScaleX);
+      n.y = Math.round(finalOffY + (n.y - curMinY) * fitScaleY);
+    }
+  }
+
+  // Khớp hệ chiếu địa lý (geoProjection) theo đúng khung tọa độ thực tế của các thành sau khi giãn rộng
+  // => Đa giác vùng đất, Sông Hoàng Hà / Trường Giang, Dãy Núi & Hồ Lớn bám KHÍT 100% vào đúng vùng của chúng!
+  const finalMinX = nodes.length ? Math.min(...nodes.map((n) => n.x)) : padBoundX;
+  const finalMaxX = nodes.length ? Math.max(...nodes.map((n) => n.x)) : W - padBoundX;
+  const finalMinY = nodes.length ? Math.min(...nodes.map((n) => n.y)) : padBoundY;
+  const finalMaxY = nodes.length ? Math.max(...nodes.map((n) => n.y)) : H - padBoundY;
+  const fitSX = Math.max(30, (finalMaxX - finalMinX) / Math.max(6, rawMaxGX - rawMinGX));
+  const fitSY = Math.max(30, (finalMaxY - finalMinY) / Math.max(6, rawMaxSY - rawMinSY));
+  const effScale = (fitSX + fitSY) * 0.5;
+
+  const projectGeo = (gx, gy) => ({
+    x: finalMinX + (Number(gx) - rawMinGX) * fitSX,
+    y: finalMinY + (100 - Number(gy) - rawMinSY) * fitSY,
+  });
+
+  const geoProjection = {
+    minGX: rawMinGX,
+    maxGX: rawMaxGX,
+    minSY: rawMinSY,
+    maxSY: rawMaxSY,
+    scale: effScale,
+    scaleX: fitSX,
+    scaleY: fitSY,
+    offsetX: finalMinX,
+    offsetY: finalMinY,
+    project: projectGeo,
+  };
+
+  // Chiếu đa giác lãnh thổ cố định từ bản đồ chính & đặt nhãn ngay tâm cụm thành thật của từng vùng!
+  const territoryPolygons = allRegionEntries
+    .map((re) => {
+      const poly = MAP_PROVINCE_BY_CODE[re.regionCode];
+      if (!poly?.points?.length) return null;
+      const pts = poly.points.map(([px, py]) => projectGeo(px, py));
+      const regNodes = nodes.filter((n) => n.originRegionCode === re.regionCode);
+      let lx;
+      let ly;
+      if (regNodes.length) {
+        lx = regNodes.reduce((s, n) => s + n.x, 0) / regNodes.length;
+        ly = Math.min(...regNodes.map((n) => n.y)) - 135;
+      } else {
+        const lbl = projectGeo(poly.label[0], poly.label[1]);
+        lx = lbl.x;
+        ly = lbl.y;
+      }
+      return {
+        regionCode: re.regionCode,
+        regionName: re.regionName,
+        regionShort: re.regionShort,
+        ownerFactionId: re.ownerFactionId,
+        ownerName: re.ownerName,
+        ownerColor: re.ownerColor,
+        isSubordinate: re.isSubordinate,
+        share: re.share,
+        points: pts,
+        labelX: Math.round(Math.max(300, Math.min(W - 300, lx))),
+        labelY: Math.round(Math.max(130, Math.min(H - 130, ly))),
+        bannerText: re.isSubordinate
+          ? `${re.regionName.toUpperCase()} · TRỰC THUỘC ${re.ownerName.toUpperCase()}`
+          : re.regionName.toUpperCase(),
+      };
+    })
+    .filter(Boolean);
+
   // 4. Phân tích NGỮ CẢNH ĐỊA LÝ thực của khung đã cắt (sông, hồ, núi, biển, sa mạc, khí hậu Bắc/Nam)
   const participatingCodes = allRegionEntries.map((r) => r.regionCode);
   const maritimePreview = resolveMaritimeProfile(participatingCodes);
@@ -827,7 +900,7 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
   const visibleRiverNames = [];
   for (const r of MAP_RIVERS) {
     const pts = r.points.map(([rx, ry]) => projectGeo(rx, ry));
-    const inPts = pts.filter((p) => p.x >= 160 && p.x <= W - 160 && p.y >= 150 && p.y <= H - 150);
+    const inPts = pts.filter((p) => p.x >= 200 && p.x <= W - 200 && p.y >= 180 && p.y <= H - 180);
     if (inPts.length) {
       visibleRiverNames.push(r.name);
       visibleRiverPoints.push(...inPts);
@@ -836,7 +909,7 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
   const visibleLakeNames = [];
   for (const lk of MAP_LAKES) {
     const p = projectGeo(lk.x, lk.y);
-    if (p.x >= 120 && p.x <= W - 120 && p.y >= 120 && p.y <= H - 120) {
+    if (p.x >= 160 && p.x <= W - 160 && p.y >= 160 && p.y <= H - 160) {
       visibleLakeNames.push(lk.name);
       visibleRiverPoints.push(p);
     }
@@ -844,7 +917,7 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
   const visibleMountainNames = [];
   for (const mr of MAP_MOUNTAINS) {
     const p = projectGeo(mr.at[0], mr.at[1]);
-    if (p.x >= 120 && p.x <= W - 120 && p.y >= 120 && p.y <= H - 120) visibleMountainNames.push(mr.name);
+    if (p.x >= 160 && p.x <= W - 160 && p.y >= 160 && p.y <= H - 160) visibleMountainNames.push(mr.name);
   }
   const hasWater = visibleRiverPoints.length > 0 || hasRealSea;
   const desertSet = new Set(['TAY_VUC', 'LUONG_CHAU', 'KHUONG', 'HUNG_NO', 'TIEN_TI']);
@@ -852,14 +925,14 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
   const hasDesert = participatingCodes.some((c) => desertSet.has(c));
   const isColdNorth = participatingCodes.some((c) => coldNorthSet.has(c));
 
-  // 5. Đặt các Quan Ải Lịch Sử thật (Hàm Cốc Quan, Hổ Lao Quan, Kiếm Các, Di Lăng...) nếu nằm gọn trong khung đã cắt!
+  // 5. Đặt Quan Ải Lịch Sử & các điểm chiến lược CHỌN LỌC GIỮA TIỀN TUYẾN (tối đa 6-7 điểm thoáng sạch, cách xa thành >= 430px!)
   const neutralTemplates = [];
   const passNames = [];
   for (let i = 0; i < MAP_PASSES.length; i += 1) {
     const pass = MAP_PASSES[i];
     const pPos = projectGeo(pass.x, pass.y);
-    if (pPos.x < 260 || pPos.x > W - 260 || pPos.y < 220 || pPos.y > H - 210) continue;
-    const tooClose = nodes.some((n) => Math.hypot(n.x - pPos.x, n.y - pPos.y) < 190);
+    if (pPos.x < 320 || pPos.x > W - 320 || pPos.y < 260 || pPos.y > H - 250) continue;
+    const tooClose = nodes.some((n) => Math.hypot(n.x - pPos.x, n.y - pPos.y) < 340);
     if (tooClose) continue;
     passNames.push(pass.name);
     neutralTemplates.push({
@@ -874,7 +947,6 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
     });
   }
 
-  // 6. Đặt các điểm chiến lược CHỌN LỌC ĐÚNG NGỮ CẢNH (không rác map, chỉ đặt Bến Thủy Quân khi có sông/hồ/biển thật!)
   const factionCenters = selectedFactions.map((f) => {
     const fNodes = nodes.filter((n) => n.ownerId === f.id);
     const cx = fNodes.reduce((s, n) => s + n.x, 0) / Math.max(1, fNodes.length);
@@ -884,8 +956,8 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
   const midAllX = factionCenters.reduce((s, c) => s + c.x, 0) / Math.max(1, factionCenters.length);
   const midAllY = factionCenters.reduce((s, c) => s + c.y, 0) / Math.max(1, factionCenters.length);
 
-  const c0 = factionCenters[0] || { x: W * 0.28, y: H * 0.5 };
-  const c1 = factionCenters[1] || { x: W * 0.72, y: H * 0.5 };
+  const c0 = factionCenters[0] || { x: W * 0.25, y: H * 0.5 };
+  const c1 = factionCenters[1] || { x: W * 0.75, y: H * 0.5 };
   const ax = c1.x - c0.x;
   const ay = c1.y - c0.y;
   const aLen = Math.max(1, Math.hypot(ax, ay));
@@ -893,25 +965,22 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
   const uy = ay / aLen;
   const px = -uy;
   const py = ux;
-  const spread = Math.min(540, Math.max(320, aLen * 0.32));
+  const spread = Math.min(780, Math.max(520, aLen * 0.36));
   const clampPt = (x, y) => ({
-    x: Math.max(250, Math.min(W - 250, x)),
-    y: Math.max(220, Math.min(H - 200, y)),
+    x: Math.max(330, Math.min(W - 330, Math.round(x))),
+    y: Math.max(280, Math.min(H - 260, Math.round(y))),
   });
 
   const corridorPois = [
     { code: 'DEPOT_MID', name: 'Kho Lương Tiền Tuyến', short: 'Kho Lương', tier: 'KHO_LUONG', ...clampPt(midAllX, midAllY), ownerId: null },
-    { code: 'RELAY_FLANK_A', name: 'Dịch Trạm Bắc Đạo', short: 'Trạm Bắc Đạo', tier: 'DICH_TRAM', ...clampPt(midAllX - ux * (spread * 0.45) + px * (spread * 0.65), midAllY - uy * (spread * 0.45) + py * (spread * 0.65)), ownerId: null },
-    { code: 'RELAY_FLANK_B', name: 'Dịch Trạm Nam Đạo', short: 'Trạm Nam Đạo', tier: 'DICH_TRAM', ...clampPt(midAllX + ux * (spread * 0.45) - px * (spread * 0.65), midAllY + uy * (spread * 0.45) - py * (spread * 0.65)), ownerId: null },
-    { code: 'FORGE_MID', name: 'Lò Rèn Binh Khí', short: 'Lò Rèn', tier: 'LO_REN', ...clampPt(midAllX - px * spread, midAllY - py * spread), ownerId: null },
-    { code: 'BEACON_MID', name: 'Đài Phong Hỏa', short: 'Đài Phong Hỏa', tier: 'DAI_PHONG_HOA', ...clampPt(midAllX + px * spread, midAllY + py * spread), ownerId: null },
-    { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', ...clampPt(midAllX - ux * (spread * 0.35) + px * (spread * 1.05), midAllY - uy * (spread * 0.35) + py * (spread * 1.05)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-    { code: 'BANDIT_2', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', ...clampPt(midAllX + ux * (spread * 0.35) - px * (spread * 1.05), midAllY + uy * (spread * 0.35) - py * (spread * 1.05)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+    { code: 'RELAY_FLANK_A', name: 'Dịch Trạm Bắc Đạo', short: 'Trạm Bắc Đạo', tier: 'DICH_TRAM', ...clampPt(midAllX + px * spread, midAllY + py * spread), ownerId: null },
+    { code: 'RELAY_FLANK_B', name: 'Dịch Trạm Nam Đạo', short: 'Trạm Nam Đạo', tier: 'DICH_TRAM', ...clampPt(midAllX - px * spread, midAllY - py * spread), ownerId: null },
+    { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', ...clampPt(midAllX - ux * (spread * 0.35) + px * (spread * 1.45), midAllY - uy * (spread * 0.35) + py * (spread * 1.45)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+    { code: 'BANDIT_2', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', ...clampPt(midAllX + ux * (spread * 0.35) - px * (spread * 1.45), midAllY + uy * (spread * 0.35) - py * (spread * 1.45)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
   ];
 
-  // Chỉ dựng Bến Thủy Quân khi chiến trường THỰC SỰ có sông/hồ/biển (đặt ngay sát mặt nước!)
   if (hasWater) {
-    let dockPos = clampPt(midAllX, midAllY - spread * 0.55);
+    let dockPos = clampPt(midAllX + px * (spread * 0.55), midAllY + py * (spread * 0.55));
     let bestD = Infinity;
     for (const wp of visibleRiverPoints) {
       const d = Math.hypot(wp.x - midAllX, wp.y - midAllY);
@@ -919,8 +988,7 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
     }
     corridorPois.push({ code: 'DOCK_MID', name: 'Bến Thủy Quân Giang Tân', short: 'Bến Thủy Quân', tier: 'BEN_THUY_QUAN', ...dockPos, ownerId: null });
   } else {
-    // Chiến trường lục địa khô ráo -> thay bằng Y Xá Dã Chiến hậu cần!
-    corridorPois.push({ code: 'MEDIC_MID', name: 'Y Xá Hoa Đà', short: 'Y Xá Dã Chiến', tier: 'Y_XA', ...clampPt(midAllX + ux * (spread * 0.55), midAllY + uy * (spread * 0.55)), ownerId: null });
+    corridorPois.push({ code: 'MEDIC_MID', name: 'Y Xá Hoa Đà', short: 'Y Xá Dã Chiến', tier: 'Y_XA', ...clampPt(midAllX + ux * (spread * 0.45), midAllY + uy * (spread * 0.45)), ownerId: null });
   }
 
   for (const cp of corridorPois) neutralTemplates.push(cp);
@@ -942,8 +1010,8 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
       ownerId: nt.ownerId,
       troops: tierInfo.defaultTroops,
       troopFrac: 0,
-      wallHp: tierInfo.wallMaxHp || 40,
-      wallMaxHp: tierInfo.wallMaxHp || 40,
+      wallHp: tierInfo.wallMaxHp || 44,
+      wallMaxHp: tierInfo.wallMaxHp || 44,
       wallRegenDelay: 0,
       wounded: 0,
       woundedFrac: 0,
@@ -956,27 +1024,32 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 4200,
     });
   }
 
-  // 7. Giãn cách rộng rãi trên đại bản đồ 4200×2360 — giữ vị trí cố định cho Thành thật DB, đẩy mượt POI trung lập!
-  const minDist = factionCount >= 5 ? 255 : factionCount >= 4 ? 285 : 325;
-  for (let iter = 0; iter < 48; iter += 1) {
+  // 6. Đẩy riêng các điểm trung lập ra khoảng trống rộng rãi (>= 500px quanh thành thật, KHÔNG làm dịch thành thật!)
+  const minPoiDist = factionCount >= 5 ? 430 : 520;
+  for (let iter = 0; iter < 55; iter += 1) {
     for (let i = 0; i < nodes.length; i += 1) {
       for (let j = i + 1; j < nodes.length; j += 1) {
         const a = nodes[i];
         const b = nodes[j];
+        if (a.isDbCity && b.isDbCity) continue; // Thành thật đã giãn chuẩn ở Bước 3!
         let dx = b.x - a.x;
         let dy = b.y - a.y;
         let d = Math.hypot(dx, dy);
         if (d < 1) { dx = 1; dy = 0.5; d = 1.1; }
-        if (d < minDist) {
-          const push = (minDist - d) * 0.44;
+        if (d < minPoiDist) {
+          const push = (minPoiDist - d) * 0.48;
           const uxPush = dx / d;
           const uyPush = dy / d;
-          const wa = a.isDbCity && !b.isDbCity ? 0.12 : (!a.isDbCity && b.isDbCity ? 0.88 : 0.5);
+          const wa = a.isDbCity ? 0 : (b.isDbCity ? 1 : 0.5);
           const wb = 1 - wa;
-          a.x = Math.max(195, Math.min(W - 195, a.x - uxPush * push * wa));
-          a.y = Math.max(185, Math.min(H - 165, a.y - uyPush * push * wa));
-          b.x = Math.max(195, Math.min(W - 195, b.x + uxPush * push * wb));
-          b.y = Math.max(185, Math.min(H - 165, b.y + uyPush * push * wb));
+          if (wa > 0) {
+            a.x = Math.max(padBoundX, Math.min(W - padBoundX, a.x - uxPush * push * wa));
+            a.y = Math.max(padBoundY, Math.min(H - padBoundY, a.y - uyPush * push * wa));
+          }
+          if (wb > 0) {
+            b.x = Math.max(padBoundX, Math.min(W - padBoundX, b.x + uxPush * push * wb));
+            b.y = Math.max(padBoundY, Math.min(H - padBoundY, b.y + uyPush * push * wb));
+          }
         }
       }
     }
@@ -1814,13 +1887,21 @@ export function buildTacticalTerrainFeatures(
   // 5. Các Dãy Núi Hiểm Yếu CỐ ĐỊNH từ bản đồ chính (Thái Hành Sơn, Tần Lĩnh, Ba Thục quần sơn, Kỳ Sơn, Đại Ba Sơn, Nam Lĩnh!)
   const mountains = [];
   if (geoProjection?.project) {
+    const mPadGeo = 7.5;
     for (const mr of MAP_MOUNTAINS) {
-      const p = geoProjection.project(mr.at[0], mr.at[1]);
-      if (p.x < 80 || p.x > W - 80 || p.y < 80 || p.y > H - 80) continue;
-      const r = Math.max(88, Math.min(165, Math.round(92 * (mr.scale || 1))));
+      const mxGeo = Number(mr.at[0]);
+      const mySvg = 100 - Number(mr.at[1]);
+      if (
+        mxGeo < geoProjection.minGX - mPadGeo
+        || mxGeo > geoProjection.maxGX + mPadGeo
+        || mySvg < geoProjection.minSY - mPadGeo
+        || mySvg > geoProjection.maxSY + mPadGeo
+      ) continue;
+      const p = geoProjection.project(mxGeo, mr.at[1]);
+      const r = Math.max(104, Math.min(185, Math.round(115 * (mr.scale || 1))));
       mountains.push({
-        x: Math.round(p.x),
-        y: Math.round(p.y),
+        x: Math.round(Math.max(170, Math.min(W - 170, p.x))),
+        y: Math.round(Math.max(150, Math.min(H - 150, p.y))),
         r,
         name: mr.name,
       });

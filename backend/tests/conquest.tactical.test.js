@@ -242,8 +242,18 @@ test('Địa hình cố định đồng bộ bản đồ chính, tên thành ngu
   assert.equal(obsVis.visible, true);
   assert.equal(obsVis.reason, 'SPECTATOR');
 
-  // 4. Cắt map thông minh theo ngữ cảnh & tốc độ hành quân chậm chiến thuật:
-  assert.ok(CONQUEST_CONSTANTS.BASE_MARCH_SPEED <= 30, 'Hành quân phải chậm rãi chiến thuật (<= 30px/s)');
+  // 4. Cắt map thông minh, giãn khoảng cách rộng rãi giữa các thành & tốc độ hành quân chậm chiến thuật:
+  assert.ok(CONQUEST_CONSTANTS.BASE_MARCH_SPEED <= 26, 'Hành quân phải chậm rãi chiến thuật (<= 26px/s)');
+  const dbCitiesVsTuLe = vsTuLe.nodes.filter((n) => n.isDbCity);
+  for (let i = 0; i < dbCitiesVsTuLe.length; i += 1) {
+    for (let j = i + 1; j < dbCitiesVsTuLe.length; j += 1) {
+      const a = dbCitiesVsTuLe[i];
+      const b = dbCitiesVsTuLe[j];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const minExpected = a.ownerId === b.ownerId ? 520 : 850;
+      assert.ok(d >= minExpected, `Khoảng cách ${a.name} ↔ ${b.name} (${Math.round(d)}px) phải >= ${minExpected}px để thoáng & hành quân lâu!`);
+    }
+  }
   assert.ok(vsTuLe.theaterContext.hasWater === true, 'Ký Châu - Tư Lệ có Hoàng Hà -> hasWater=true');
   assert.ok(vsTuLe.nodes.some((n) => n.tier === 'BEN_THUY_QUAN'), 'Chiến trường có sông thật mới dựng Bến Thủy Quân');
 
