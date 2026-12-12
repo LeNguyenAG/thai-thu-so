@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "concurrently -k -n API,TICK,WEB -c blue,magenta,green \"npm run dev --prefix backend\" \"npm run world-tick --prefix backend\" \"npm run dev --prefix frontend\"",
     "build": "npm run build --prefix frontend",
-    "build:prod": "npm ci --prefix backend && npm run db:generate --prefix backend && npm ci --prefix frontend && npm run build --prefix frontend",
+    "build:prod": "npm cache clean --force && npm ci --prefix backend --include=dev --no-audit --no-fund --prefer-online && npm run db:generate --prefix backend && npm ci --prefix frontend --include=dev --no-audit --no-fund --prefer-online && npm run build --prefix frontend",
     "start:prod": "node backend/src/server.js",
     "test": "npm run test --prefix backend && node scripts/verify-project.mjs",
     "db:push": "npm run db:push --prefix backend",
