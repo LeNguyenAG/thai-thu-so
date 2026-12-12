@@ -76,6 +76,13 @@ function sanitizeRoom(room) {
     matchSeed: room.matchSeed,
     createdAt: room.createdAt,
     startedAt: room.startedAt,
+    spectatorCount: (room.spectators || []).length,
+    spectators: (room.spectators || []).map((sp) => ({
+      userId: sp.userId,
+      displayName: sp.displayName,
+      cityName: sp.cityName,
+    })),
+    hasSnapshot: Boolean(room.lastSnapshot),
     chat: room.chat.slice(-25),
     slots: room.slots.map((s) => ({
       ...s,
@@ -87,12 +94,18 @@ function sanitizeRoom(room) {
   };
 }
 
-function getRoomUserIds(room) {
+function getRoomPlayerIds(room) {
   return room.slots.filter((s) => s.kind === 'HUMAN' && s.userId).map((s) => uidStr(s.userId));
 }
 
+function getRoomAudienceIds(room) {
+  const players = getRoomPlayerIds(room);
+  const specs = (room.spectators || []).map((sp) => uidStr(sp.userId));
+  return Array.from(new Set([...players, ...specs])).filter(Boolean);
+}
+
 function broadcastRoomUpdate(room) {
-  sendToUsers(getRoomUserIds(room), 'MP_ROOM_UPDATE', { room: sanitizeRoom(room) });
+  sendToUsers(getRoomAudienceIds(room), 'MP_ROOM_UPDATE', { room: sanitizeRoom(room) });
 }
 
 function notifyLobbyChanged() {
@@ -116,6 +129,8 @@ export function createMultiplayerRoom({
   title = '',
   teamMode = 'FFA',
   regionCode = null,
+  opponentRegions = [],
+  fillAiOnCreate = false,
 }) {
   pruneStale();
   const meta = MP_GAME_TYPES[gameType];
@@ -139,25 +154,27 @@ export function createMultiplayerRoom({
       userId: identity.userId,
       displayName: identity.displayName,
       cityName: identity.cityName,
-      ready: true, // Chủ phòng mặc định sẵn sàng (có thể bấm hủy sẵn sàng nếu muốn)
+      ready: true,
     },
   ];
 
   for (let i = 1; i < clampedSlots; i += 1) {
-    const reg = pickUnusedRegion(used);
+    const preferred = Array.isArray(opponentRegions) ? opponentRegions[i - 1] : null;
+    const reg = pickUnusedRegion(used, preferred);
     used.add(reg);
+    const asAi = Boolean(fillAiOnCreate);
     slots.push({
       slotIdx: i,
       factionId: `F${i + 1}`,
       sideKey: gameType === 'ARENA' ? 'right' : gameType === 'CHESS' ? 'NORTH' : `F${i + 1}`,
       color: FACTION_COLORS[i % FACTION_COLORS.length],
-      kind: 'OPEN', // OPEN | AI | HUMAN
+      kind: asAi ? 'AI' : 'OPEN',
       teamId: defaultTeamForSlot(safeTeamMode, i),
       regionCode: reg,
       userId: null,
-      displayName: 'Đang chờ Thái Thú...',
-      cityName: '',
-      ready: false,
+      displayName: asAi ? `AI · ${REGION_NAME_BY_CODE[reg]}` : 'Đang chờ Thái Thú...',
+      cityName: asAi ? 'Bot AI vùng đất' : '',
+      ready: asAi,
     });
   }
 
@@ -165,12 +182,14 @@ export function createMultiplayerRoom({
     id: makeRoomCode(),
     gameType,
     teamMode: safeTeamMode,
-    title: title?.trim() || `${meta.icon} ${meta.name} · ${identity.cityName}`,
+    title: title?.trim() || `${meta.icon} ${meta.name} · ${REGION_NAME_BY_CODE[hostRegion]}`,
     hostUserId: identity.userId,
     hostName: identity.displayName,
     status: 'WAITING', // WAITING | PLAYING | FINISHED
     maxSlots: clampedSlots,
     slots,
+    spectators: [],
+    lastSnapshot: null,
     matchSeed: Math.floor(Math.random() * 999999) + 1,
     createdAt: Date.now(),
     updatedAt: Date.now(),
@@ -198,10 +217,29 @@ export function listOpenRooms() {
     .map(sanitizeRoom);
 }
 
+export function findActiveRoomForUser(userId) {
+  pruneStale();
+  const uid = uidStr(userId);
+  if (!uid) return null;
+  for (const room of rooms.values()) {
+    if (room.status === 'FINISHED') continue;
+    const seated = room.slots.some((s) => s.kind === 'HUMAN' && uidStr(s.userId) === uid);
+    if (seated) {
+      return { room: sanitizeRoom(room), spectator: false, lastSnapshot: room.lastSnapshot || null };
+    }
+  }
+  return null;
+}
+
 export function getRoomById(roomId) {
   const room = rooms.get(String(roomId || '').toUpperCase());
   if (!room) throw new AppError(404, 'Không tìm thấy phòng đấu này hoặc phòng đã đóng.');
   return sanitizeRoom(room);
+}
+
+export function getRoomSnapshot(roomId) {
+  const room = rooms.get(String(roomId || '').toUpperCase());
+  return room?.lastSnapshot || null;
 }
 
 export function joinMultiplayerRoom({ roomId, user, preferredSlotIdx = null }) {
@@ -209,13 +247,15 @@ export function joinMultiplayerRoom({ roomId, user, preferredSlotIdx = null }) {
   if (!room) throw new AppError(404, 'Phòng đấu không tồn tại hoặc đã kết thúc.');
 
   const identity = extractUserIdentity(user);
+  // Nếu đã ngồi sẵn trong phòng (kể cả khi đang PLAYING — trường hợp đăng nhập từ máy mới tiếp quản trận!)
   const existing = room.slots.find((s) => s.kind === 'HUMAN' && uidStr(s.userId) === identity.userId);
   if (existing) {
+    room.spectators = (room.spectators || []).filter((sp) => uidStr(sp.userId) !== identity.userId);
     broadcastRoomUpdate(room);
     return sanitizeRoom(room);
   }
 
-  if (room.status !== 'WAITING') throw new AppError(400, 'Trận đấu đã khai chiến, không thể vào thêm.');
+  if (room.status !== 'WAITING') throw new AppError(400, 'Trận đấu đã khai chiến — hãy bấm "👁️ Vào Xem Trận" để vào vai Khán giả!');
 
   let targetSlot = preferredSlotIdx !== null ? room.slots[Number(preferredSlotIdx)] : null;
   if (!targetSlot || targetSlot.kind === 'HUMAN') {
@@ -243,6 +283,7 @@ export function joinMultiplayerRoom({ roomId, user, preferredSlotIdx = null }) {
   targetSlot.cityName = identity.cityName;
   targetSlot.regionCode = assignedRegion;
   targetSlot.ready = false;
+  room.spectators = (room.spectators || []).filter((sp) => uidStr(sp.userId) !== identity.userId);
   room.updatedAt = Date.now();
   room.chat.push({
     id: crypto.randomUUID(),
@@ -260,6 +301,35 @@ export function joinMultiplayerRoom({ roomId, user, preferredSlotIdx = null }) {
   return sanitizeRoom(room);
 }
 
+export function spectateMultiplayerRoom({ roomId, user }) {
+  const room = rooms.get(String(roomId || '').toUpperCase());
+  if (!room) throw new AppError(404, 'Phòng đấu không tồn tại hoặc đã đóng.');
+
+  const identity = extractUserIdentity(user);
+  const existingPlayer = room.slots.find((s) => s.kind === 'HUMAN' && uidStr(s.userId) === identity.userId);
+  if (existingPlayer) {
+    return { room: sanitizeRoom(room), spectator: false, lastSnapshot: room.lastSnapshot || null };
+  }
+
+  room.spectators = room.spectators || [];
+  if (!room.spectators.some((sp) => uidStr(sp.userId) === identity.userId)) {
+    room.spectators.push({
+      userId: identity.userId,
+      displayName: identity.displayName,
+      cityName: identity.cityName,
+    });
+    room.chat.push({
+      id: crypto.randomUUID(),
+      sender: 'Hệ thống',
+      text: `👁️ ${identity.displayName} đã vào theo dõi trận đấu với tư cách Khán giả.`,
+      at: Date.now(),
+    });
+  }
+  room.updatedAt = Date.now();
+  broadcastRoomUpdate(room);
+  return { room: sanitizeRoom(room), spectator: true, lastSnapshot: room.lastSnapshot || null };
+}
+
 export function updateRoomSlots({ roomId, user, slotCount = null, teamMode = null, fillAi = false, slotUpdates = [] }) {
   const room = rooms.get(String(roomId || '').toUpperCase());
   if (!room) throw new AppError(404, 'Không tìm thấy phòng.');
@@ -270,7 +340,6 @@ export function updateRoomSlots({ roomId, user, slotCount = null, teamMode = nul
   const mySlot = room.slots.find((s) => s.kind === 'HUMAN' && uidStr(s.userId) === actorUid);
   if (!isHost && !mySlot) throw new AppError(403, 'Bạn chưa tham gia phòng này.');
 
-  // Người chơi khách vẫn được tự đổi vùng đất & Đội liên minh của CHÍNH MÌNH!
   if (!isHost) {
     if (slotCount !== null || teamMode !== null || fillAi) {
       throw new AppError(403, 'Chỉ Chủ phòng mới được chỉnh số vùng, chế độ Liên Minh hoặc Bot AI.');
@@ -479,7 +548,6 @@ export function startMultiplayerMatch({ roomId, user }) {
     }
   }
 
-  // Kiểm tra trong chế độ Liên Minh phải có ít nhất 2 phe/đội đối địch nhau!
   if (room.gameType === 'CONQUEST') {
     const distinctSides = new Set(room.slots.map((s) => (s.teamId && s.teamId !== 'FFA' ? s.teamId : s.factionId)));
     if (distinctSides.size < 2) {
@@ -489,6 +557,7 @@ export function startMultiplayerMatch({ roomId, user }) {
 
   room.status = 'PLAYING';
   room.startedAt = Date.now();
+  room.lastSnapshot = null;
   room.matchSeed = Math.floor(Math.random() * 999999) + 1;
   room.updatedAt = Date.now();
   room.chat.push({
@@ -499,7 +568,7 @@ export function startMultiplayerMatch({ roomId, user }) {
   });
 
   const payload = { room: sanitizeRoom(room) };
-  sendToUsers(getRoomUserIds(room), 'MP_MATCH_START', payload);
+  sendToUsers(getRoomAudienceIds(room), 'MP_MATCH_START', payload);
   notifyLobbyChanged();
   return payload.room;
 }
@@ -508,6 +577,15 @@ export function leaveMultiplayerRoom({ roomId, user }) {
   const room = rooms.get(String(roomId || '').toUpperCase());
   if (!room) return { ok: true };
   const uid = uidStr(user?.id ?? user?.userId);
+
+  // Nếu là Khán giả rời phòng -> gỡ khỏi danh sách spectator
+  const wasSpec = (room.spectators || []).some((sp) => uidStr(sp.userId) === uid);
+  if (wasSpec) {
+    room.spectators = room.spectators.filter((sp) => uidStr(sp.userId) !== uid);
+    broadcastRoomUpdate(room);
+    return { ok: true, room: sanitizeRoom(room) };
+  }
+
   const slot = room.slots.find((s) => s.kind === 'HUMAN' && uidStr(s.userId) === uid);
   if (!slot) return { ok: true };
 
@@ -519,7 +597,9 @@ export function leaveMultiplayerRoom({ roomId, user }) {
 
   const remainingHumans = room.slots.filter((s) => s.kind === 'HUMAN' && s.userId);
   if (remainingHumans.length === 0) {
+    const specs = (room.spectators || []).map((sp) => uidStr(sp.userId));
     rooms.delete(room.id);
+    if (specs.length) sendToUsers(specs, 'MP_ROOM_CLOSED', { roomId: room.id, reason: 'Phòng đã đóng vì không còn người chơi.' });
     notifyLobbyChanged();
     return { ok: true, closed: true };
   }
@@ -532,6 +612,31 @@ export function leaveMultiplayerRoom({ roomId, user }) {
   broadcastRoomUpdate(room);
   notifyLobbyChanged();
   return { ok: true, room: sanitizeRoom(room) };
+}
+
+export function deleteMultiplayerRoom({ roomId, user }) {
+  const code = String(roomId || '').toUpperCase();
+  const room = rooms.get(code);
+  if (!room) throw new AppError(404, 'Không tìm thấy phòng hoặc phòng đã bị xóa.');
+
+  const actorUid = uidStr(user?.id ?? user?.userId);
+  const isAdmin = user?.systemRole === 'ADMIN';
+  const isHost = uidStr(room.hostUserId) === actorUid;
+  if (!isAdmin && !isHost) {
+    throw new AppError(403, 'Chỉ Admin hoặc Chủ phòng mới được xóa phòng này.');
+  }
+
+  const audience = getRoomAudienceIds(room);
+  rooms.delete(code);
+  for (const [invId, inv] of invites.entries()) {
+    if (inv.roomId === code) invites.delete(invId);
+  }
+  sendToUsers(audience, 'MP_ROOM_CLOSED', {
+    roomId: code,
+    reason: isAdmin ? `Admin (${user.displayName}) đã đóng và xóa phòng #${code}.` : `Chủ phòng đã giải tán phòng #${code}.`,
+  });
+  notifyLobbyChanged();
+  return { ok: true, deletedRoomId: code };
 }
 
 export async function listGovernorsForInvite(currentUserId, db = prisma) {
@@ -583,27 +688,83 @@ export function initMultiplayerWsBridge() {
       if (!room) return;
 
       const senderUid = uidStr(client.user?.userId);
-      const userIds = getRoomUserIds(room);
-      if (!userIds.includes(senderUid)) return;
+      const playerIds = getRoomPlayerIds(room);
+      const audienceIds = getRoomAudienceIds(room);
+      const isPlayer = playerIds.includes(senderUid);
+      const isAudience = audienceIds.includes(senderUid);
+      if (!isAudience) return;
+
       room.updatedAt = Date.now();
 
       if (type === 'MP_CHAT') {
         const text = String(payload.text || '').trim().slice(0, 220);
         if (!text) return;
-        const entry = { id: crypto.randomUUID(), sender: client.user.displayName, text, at: Date.now() };
+        const entry = {
+          id: crypto.randomUUID(),
+          sender: isPlayer ? client.user.displayName : `👁️ ${client.user.displayName}`,
+          text,
+          at: Date.now(),
+        };
         room.chat.push(entry);
         if (room.chat.length > 40) room.chat.shift();
-        sendToUsers(userIds, 'MP_CHAT', { roomId: room.id, entry });
+        sendToUsers(audienceIds, 'MP_CHAT', { roomId: room.id, entry });
         return;
       }
 
-      if (['MP_CHESS_MOVE', 'MP_CONQUEST_CMD', 'MP_CONQUEST_STATE', 'MP_ARENA_INPUT', 'MP_ARENA_STATE', 'MP_MATCH_END'].includes(type)) {
+      // Yêu cầu đồng bộ ảnh trận ngay lập tức (khi Khán giả mới vào xem HOẶC thiết bị mới tiếp quản tài khoản!)
+      if (type === 'MP_SYNC_REQUEST') {
+        if (room.lastSnapshot) {
+          sendToUser(senderUid, 'MP_RESUME_SNAPSHOT', { roomId: room.id, gameType: room.gameType, snapshot: room.lastSnapshot });
+        }
+        if (room.hostUserId && uidStr(room.hostUserId) !== senderUid) {
+          sendToUser(room.hostUserId, 'MP_SYNC_REQUEST', { roomId: room.id, requesterUserId: senderUid });
+        }
+        return;
+      }
+
+      // CHẶN TUYỆT ĐỐI Khán giả gửi lệnh điều khiển trận đấu ("chỉ xem chứ không làm gì")!
+      if (!isPlayer) return;
+
+      // Lưu snapshot mới nhất của trận để Khán giả & thiết bị kế tiếp có thể đồng bộ tức thì!
+      if (type === 'MP_CONQUEST_STATE' && payload.snapshot) {
+        room.lastSnapshot = { kind: 'CONQUEST', data: payload.snapshot, at: Date.now() };
+      } else if (type === 'MP_ARENA_STATE' && payload.snapshot) {
+        room.lastSnapshot = { kind: 'ARENA', data: payload.snapshot, at: Date.now() };
+      } else if (type === 'MP_CHESS_STATE' && payload.snapshot) {
+        room.lastSnapshot = { kind: 'CHESS', data: payload.snapshot, at: Date.now() };
+      }
+
+      // Hòa đồng thuận 2 bên: chỉ chuyển tiếp giữa người chơi (không gửi cho khán giả)
+      if (type === 'MP_DRAW_OFFER' || type === 'MP_DRAW_RESPONSE') {
+        sendToUsers(
+          playerIds,
+          type,
+          { ...payload, roomId: room.id, fromUserId: senderUid, fromName: client.user.displayName },
+          senderUid
+        );
+        return;
+      }
+
+      // Lệnh input chỉ gửi tới người chơi (Host xử lý)
+      if (type === 'MP_CONQUEST_CMD' || type === 'MP_ARENA_INPUT') {
+        sendToUsers(
+          playerIds,
+          type,
+          { ...payload, roomId: room.id, fromUserId: senderUid },
+          senderUid
+        );
+        return;
+      }
+
+      // Trạng thái trận đấu & kết thúc gửi tới CẢ người chơi LẪN khán giả!
+      if (['MP_CHESS_MOVE', 'MP_CHESS_STATE', 'MP_CONQUEST_STATE', 'MP_ARENA_STATE', 'MP_MATCH_END'].includes(type)) {
         if (type === 'MP_MATCH_END') {
           room.status = 'WAITING';
+          room.lastSnapshot = null;
           notifyLobbyChanged();
         }
         sendToUsers(
-          userIds,
+          audienceIds,
           type,
           { ...payload, roomId: room.id, fromUserId: senderUid },
           senderUid
@@ -614,8 +775,9 @@ export function initMultiplayerWsBridge() {
       const uid = uidStr(client.user?.userId);
       const online = new Set(getOnlineUserIds().map(uidStr));
       if (online.has(uid)) return;
+      // Quan trọng: KHÔNG đá người chơi khỏi ô khi mất kết nối tạm thời hoặc bị thiết bị mới tiếp quản!
       for (const room of rooms.values()) {
-        if (getRoomUserIds(room).includes(uid)) {
+        if (getRoomAudienceIds(room).includes(uid)) {
           broadcastRoomUpdate(room);
         }
       }

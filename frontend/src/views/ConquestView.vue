@@ -108,6 +108,29 @@ function setQuickPreset(fid, presetId) {
 const regionRecords = ref({}); // map[regionCode] => { code, name, short, color, ownerCode, militaryScore, wins, losses, citiesCaptured, carryoverReserve, aiExp, generals }
 const lastResult = ref(null);
 const matchHistory = ref([]);
+let localSeasonRecorded = false;
+
+function reportLocalSeasonOnce(result) {
+  if (localSeasonRecorded || !result?.factions) return;
+  localSeasonRecorded = true;
+  mp.reportSeasonBattle({
+    gameType: 'CONQUEST',
+    mode: 'LOCAL',
+    outcome: result.outcome || 'FULL_CONQUEST',
+    winnerEmpireCode: result.winnerEmpireCode || result.winnerRegionCode || null,
+    regionCityBreakdown: result.regionCityBreakdown || undefined,
+    participants: result.factions.map((f) => ({
+      regionCode: f.regionCode,
+      empireCode: f.empireCode || resolveSeasonEmpire(f.regionCode).empireCode,
+      displayName: String(f.name || f.regionName || '').slice(0, 110),
+      teamId: f.teamId || 'FFA',
+      isAi: Boolean(f.isAi),
+      won: Boolean(f.won),
+      surrendered: Boolean(f.surrendered),
+      citiesHeld: Number(f.citiesHeld || f.territories || 0),
+    })),
+  }).then(() => mp.fetchSeason()).catch(() => {});
+}
 
 const allMapPolys = [...outerTerritories, ...provinceMap];
 
@@ -320,6 +343,7 @@ function startBattle() {
     const rec = regionRecords.value[code];
     if (rec) rec.generals = recoverGeneralsAfterBattle(rec.generals);
   }
+  localSeasonRecorded = false;
   stage.value = 'BATTLE';
 }
 
@@ -381,24 +405,7 @@ function onMatchEnd(result) {
     unlocked: newlyUnlocked,
   });
   saveState();
-  // Đồng bộ kết quả trận chiến vào Bản Đồ Mùa Giải chung (hỗ trợ chiếm trọn vùng & chia nửa màu khi hòa/đầu hàng!)
-  mp.reportSeasonBattle({
-    gameType: 'CONQUEST',
-    mode: 'LOCAL',
-    outcome: result.outcome || 'FULL_CONQUEST',
-    winnerEmpireCode: result.winnerEmpireCode || result.winnerRegionCode || null,
-    regionCityBreakdown: result.regionCityBreakdown || undefined,
-    participants: result.factions.map((f) => ({
-      regionCode: f.regionCode,
-      empireCode: f.empireCode || resolveSeasonEmpire(f.regionCode).empireCode,
-      displayName: f.name,
-      teamId: f.teamId || 'FFA',
-      isAi: Boolean(f.isAi),
-      won: Boolean(f.won),
-      surrendered: Boolean(f.surrendered),
-      citiesHeld: Number(f.citiesHeld || f.territories || 0),
-    })),
-  }).catch(() => {});
+  reportLocalSeasonOnce(result);
   stage.value = 'RESULT';
 }
 
@@ -741,6 +748,7 @@ onMounted(() => {
         :generals-catalog="bootstrap.generalsCatalog"
         :control-profiles="controlProfiles"
         @update-controls="updateControlProfiles"
+        @match-recorded="reportLocalSeasonOnce"
         @match-end="onMatchEnd"
         @exit="stage = 'LOBBY'"
       />

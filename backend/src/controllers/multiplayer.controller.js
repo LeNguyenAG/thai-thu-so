@@ -2,13 +2,17 @@ import { z } from 'zod';
 import {
   createMultiplayerRoom,
   declineInvite,
+  deleteMultiplayerRoom,
+  findActiveRoomForUser,
   getRoomById,
+  getRoomSnapshot,
   joinMultiplayerRoom,
   leaveMultiplayerRoom,
   listGovernorsForInvite,
   listInvitesForUser,
   listOpenRooms,
   sendRoomInvite,
+  spectateMultiplayerRoom,
   startMultiplayerMatch,
   togglePlayerReady,
   updateRoomSlots,
@@ -26,7 +30,15 @@ export async function getGovernors(req, res) {
 }
 
 export async function getRooms(req, res) {
-  res.json({ rooms: listOpenRooms() });
+  res.json({
+    rooms: listOpenRooms(),
+    myActive: findActiveRoomForUser(req.user.id),
+  });
+}
+
+export async function getMyActiveRoom(req, res) {
+  const active = findActiveRoomForUser(req.user.id);
+  res.json(active || { room: null, spectator: false, lastSnapshot: null });
 }
 
 export async function getInvites(req, res) {
@@ -80,6 +92,8 @@ const createSchema = z.object({
   maxSlots: z.coerce.number().int().min(2).max(6).default(2),
   teamMode: z.enum(['FFA', 'ALLIANCE_2', 'ALLIANCE_3']).default('FFA'),
   regionCode: z.string().min(2).max(40).nullable().optional(),
+  opponentRegions: z.array(z.string().min(2).max(40)).max(5).optional(),
+  fillAiOnCreate: z.boolean().optional(),
   title: z.string().trim().max(120).optional(),
 });
 
@@ -92,13 +106,23 @@ export async function postCreateRoom(req, res) {
 
 export async function getRoomDetail(req, res) {
   const room = getRoomById(req.params.roomId);
-  res.json({ room });
+  res.json({ room, lastSnapshot: getRoomSnapshot(req.params.roomId) });
 }
 
 export async function postJoinRoom(req, res) {
   const preferredSlotIdx = req.body?.slotIdx !== undefined ? Number(req.body.slotIdx) : null;
   const room = joinMultiplayerRoom({ roomId: req.params.roomId, user: req.user, preferredSlotIdx });
-  res.json({ room });
+  res.json({ room, lastSnapshot: getRoomSnapshot(req.params.roomId) });
+}
+
+export async function postSpectateRoom(req, res) {
+  const result = spectateMultiplayerRoom({ roomId: req.params.roomId, user: req.user });
+  res.json(result);
+}
+
+export async function deleteRoom(req, res) {
+  const result = deleteMultiplayerRoom({ roomId: req.params.roomId, user: req.user });
+  res.json(result);
 }
 
 const slotsSchema = z.object({

@@ -64,10 +64,10 @@ const props = defineProps({
   config: { type: Object, required: true },
   generalsCatalog: { type: Object, required: true },
   controlProfiles: { type: Object, default: () => createDefaultControlProfiles() },
-  onlineCtx: { type: Object, default: null }, // { roomId, myFactionId, isHost }
+  onlineCtx: { type: Object, default: null }, // { roomId, myFactionId, isHost, spectator, humanCount, initialSnapshot }
 });
 
-const emit = defineEmits(['match-end', 'exit', 'update-controls']);
+const emit = defineEmits(['match-end', 'match-recorded', 'exit', 'update-controls']);
 const mp = useMultiplayerStore();
 let unsubMp = null;
 let netSyncAccum = 0;
@@ -80,8 +80,12 @@ const showHistory = ref(false);
 const showControls = ref(false);
 const muted = ref(false);
 const isBrowserFullscreen = ref(false);
+const isPseudoFullscreen = ref(false);
 const matchEnded = ref(false);
 const bannerText = ref('');
+const incomingDrawOffer = ref(null); // { fromName, fromFactionId }
+const outgoingDrawPending = ref(false);
+const mobileRatioIdx = ref(1);
 
 // Tọa độ thế giới rộng 3200×1800, nhưng buffer pixel tối ưu theo màn hình (1440×810 → 1920×1080) giúp giảm 70% tải GPU & đạt 60fps tuyệt đối!
 const W = 3200;
@@ -117,13 +121,17 @@ const hud = ref({
 });
 
 const isOnline = computed(() => Boolean(props.onlineCtx?.roomId));
-const isOnlineGuest = computed(() => Boolean(props.onlineCtx?.roomId && !props.onlineCtx?.isHost));
+const isSpectator = computed(() => Boolean(props.onlineCtx?.spectator));
+const isOnlineGuest = computed(() => Boolean(props.onlineCtx?.roomId && (!props.onlineCtx?.isHost || props.onlineCtx?.spectator)));
 const is2P = computed(() => !isOnline.value && props.config.controlMode === 'PVP_2P');
 const activeHumanFids = computed(() => {
+  if (isSpectator.value) return [];
   if (isOnline.value) return [props.onlineCtx.myFactionId || 'F1'];
   if (props.config.controlMode === 'AI_VS_AI') return [];
   return is2P.value ? ['F1', 'F2'] : ['F1'];
 });
+const primaryMobileFid = computed(() => activeHumanFids.value[0] || null);
+const hasOnlineHumanOpponent = computed(() => Boolean(isOnline.value && Number(props.onlineCtx?.humanCount || 1) >= 2));
 function profileForFid(fid) {
   if (isOnline.value) return props.controlProfiles?.F1;
   return props.controlProfiles?.[fid];
@@ -150,10 +158,10 @@ function measureAndCacheNodeLabel(node) {
   const tierInfo = CITY_TIER_RULES[node.tier] || CITY_TIER_RULES.HUYEN_THANH;
   node.labelText = `${tierInfo.icon} ${node.short}`;
   if (cachedCtx) {
-    cachedCtx.font = node.tier === 'DO_THANH' ? 'bold 14px sans-serif' : 'bold 12.5px sans-serif';
+    cachedCtx.font = node.tier === 'DO_THANH' ? 'bold 19px sans-serif' : 'bold 17px sans-serif';
     node.labelWidth = cachedCtx.measureText(node.labelText).width;
   } else {
-    node.labelWidth = node.labelText.length * 8.2;
+    node.labelWidth = node.labelText.length * 10.5;
   }
 }
 
@@ -1067,28 +1075,72 @@ function buildConquestMatchResult({ winningSideKey = null, outcome = 'FULL_CONQU
   };
 }
 
-function declareCeasefireDraw() {
+function finalizeCeasefireDraw() {
   if (matchEnded.value || !state) return;
-  if (isOnlineGuest.value) {
-    mp.sendPacket('MP_CONQUEST_CMD', { roomId: props.onlineCtx.roomId, cmd: 'CEASEFIRE', factionId: props.onlineCtx.myFactionId });
-    return;
-  }
-  if (!window.confirm('Tuyên bố ĐÌNH CHIẾN / HÒA theo hiện trạng thành trì đang nắm giữ? Các vùng tranh chấp trên Bản đồ Mùa Giải sẽ được sơn chia 2 màu theo tỷ lệ thành từng phe đã chiếm!')) return;
-
   matchEnded.value = true;
+  incomingDrawOffer.value = null;
+  outgoingDrawPending.value = false;
   const breakdown = buildRegionCityBreakdown();
   const hasSplitRegion = Object.values(breakdown).some((counts) => Object.keys(counts).length > 1);
   const outcome = hasSplitRegion ? 'PARTIAL_CONQUEST' : 'DRAW';
-  bannerText.value = '🤝 ĐÌNH CHIẾN CHIA ĐẤT THEO HIỆN TRẠNG!';
+  bannerText.value = '🤝 HAI BÊN ĐỒNG Ý HÒA — CHIA ĐẤT THEO HIỆN TRẠNG!';
   playArenaSfx('drum', muted.value);
 
   const matchResult = buildConquestMatchResult({ winningSideKey: null, outcome });
+  emit('match-recorded', matchResult);
   if (isOnline.value && props.onlineCtx?.isHost) {
     mp.sendPacket('MP_MATCH_END', { roomId: props.onlineCtx.roomId, result: matchResult });
   }
   setTimeout(() => {
     emit('match-end', matchResult);
   }, 1500);
+}
+
+function declareCeasefireDraw() {
+  if (matchEnded.value || !state || isSpectator.value) return;
+
+  // Trong phòng Online có từ 2 người chơi thật trở lên: PHẢI GỬI ĐỀ NGHỊ ĐỂ ĐỐI THỦ ĐỒNG Ý MỚI HÒA!
+  if (hasOnlineHumanOpponent.value) {
+    if (outgoingDrawPending.value) {
+      pushFeed('⏳ Đã gửi đề nghị Cầu Hòa — đang chờ đối thủ xác nhận...');
+      return;
+    }
+    if (!window.confirm('Gửi đề nghị ĐÌNH CHIẾN / HÒA tới đối thủ? Chỉ khi đối thủ bấm ĐỒNG Ý thì trận mới hòa và giữ nguyên phần đất đang chiếm hiện tại!')) return;
+    outgoingDrawPending.value = true;
+    mp.sendPacket('MP_DRAW_OFFER', {
+      roomId: props.onlineCtx.roomId,
+      fromFactionId: props.onlineCtx.myFactionId,
+    });
+    pushFeed('🤝 Đã gửi đề nghị Hòa chia đất — đang chờ đối thủ đồng ý...');
+    syncHud();
+    return;
+  }
+
+  // Đấu 1 người với AI hoặc Local: xác nhận và chia đất ngay
+  if (!window.confirm('Tuyên bố ĐÌNH CHIẾN / HÒA theo hiện trạng thành trì đang nắm giữ? Các vùng tranh chấp trên Bản đồ Mùa Giải sẽ được sơn chia 2 màu theo tỷ lệ thành từng phe đã chiếm!')) return;
+  finalizeCeasefireDraw();
+}
+
+function respondDrawOffer(accepted) {
+  if (!incomingDrawOffer.value || !isOnline.value) return;
+  const offer = incomingDrawOffer.value;
+  incomingDrawOffer.value = null;
+  mp.sendPacket('MP_DRAW_RESPONSE', {
+    roomId: props.onlineCtx.roomId,
+    accepted: Boolean(accepted),
+    fromFactionId: props.onlineCtx.myFactionId,
+  });
+  if (accepted) {
+    pushFeed(`🤝 Bạn đã đồng ý đề nghị Hòa của ${offer.fromName}!`);
+    if (props.onlineCtx.isHost) {
+      finalizeCeasefireDraw();
+    } else {
+      mp.sendPacket('MP_CONQUEST_CMD', { roomId: props.onlineCtx.roomId, cmd: 'CEASEFIRE_AGREED', factionId: props.onlineCtx.myFactionId });
+    }
+  } else {
+    pushFeed(`⚔️ Bạn đã từ chối đề nghị Hòa của ${offer.fromName} — tiếp tục giao chiến!`);
+  }
+  syncHud();
 }
 
 function checkVictory() {
@@ -1105,6 +1157,8 @@ function checkVictory() {
 
   if (aliveSideKeys.size <= 1) {
     matchEnded.value = true;
+    incomingDrawOffer.value = null;
+    outgoingDrawPending.value = false;
     const winningSideKey = Array.from(aliveSideKeys)[0] || (state.factions[0].teamId !== 'FFA' ? state.factions[0].teamId : state.factions[0].id);
     const anySurrendered = state.factions.some((f) => f.surrendered);
     const outcome = anySurrendered ? 'SURRENDER' : 'FULL_CONQUEST';
@@ -1113,6 +1167,8 @@ function checkVictory() {
     bannerText.value = `👑 ${matchResult.winnerName.toUpperCase()} BÌNH ĐỊNH TOÀN CHIẾN TRƯỜNG!`;
     playArenaSfx('drum', muted.value);
 
+    // Báo kết quả ngay lập tức để Bản đồ Mùa Giải đổi màu tức thì (không bị lỡ nếu người chơi bấm Thoát sớm!)
+    emit('match-recorded', matchResult);
     if (isOnline.value && props.onlineCtx?.isHost) {
       mp.sendPacket('MP_MATCH_END', { roomId: props.onlineCtx.roomId, result: matchResult });
     }
@@ -1916,30 +1972,31 @@ function drawCitadel(ctx, node, faction) {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = node.tier === 'DO_THANH' ? 'bold 23px Georgia, serif' : 'bold 19px Georgia, serif';
-  ctx.fillStyle = '#00000090';
-  ctx.fillText(String(Math.floor(node.troops)), x + 1, y - 3);
+  ctx.font = node.tier === 'DO_THANH' ? '900 32px system-ui, sans-serif' : '900 27px system-ui, sans-serif';
+  ctx.lineWidth = 4.5;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+  ctx.strokeText(String(Math.floor(node.troops)), x, y - 5);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(String(Math.floor(node.troops)), x, y - 4);
+  ctx.fillText(String(Math.floor(node.troops)), x, y - 5);
 
   const regen = node.cachedRegen || 0;
-  ctx.font = 'bold 11px sans-serif';
+  ctx.font = 'bold 14.5px system-ui, sans-serif';
   ctx.fillStyle = isBandit ? '#ffd285' : '#ffe9ae';
   const subLabel = node.tier === 'DOANH_TRAI_TAM' && typeof node.tempTimer === 'number'
     ? `+${regen}/s · ${Math.ceil(node.tempTimer)}s`
     : (isBandit ? `🏴+${regen}/s` : faction ? `+${regen}/s` : 'Trung lập');
-  ctx.fillText(subLabel, x, y + 14);
+  ctx.fillText(subLabel, x, y + 17);
 
-  // Dùng độ rộng nhãn đã cache sẵn (0 lần gọi measureText trong render loop!)
-  const tw = node.labelWidth || 80;
-  const tagY = y + r + 17;
-  ctx.fillStyle = 'rgba(12, 10, 8, 0.88)';
-  ctx.strokeStyle = isBandit ? '#d98c2b' : faction ? `${faction.color}cc` : '#6e624d';
-  ctx.lineWidth = 1.2;
-  ctx.fillRect(x - tw / 2 - 8, tagY - 10, tw + 16, 20);
-  ctx.strokeRect(x - tw / 2 - 8, tagY - 10, tw + 16, 20);
-  ctx.font = node.tier === 'DO_THANH' ? 'bold 14px sans-serif' : 'bold 12.5px sans-serif';
-  ctx.fillStyle = '#faf0d7';
+  // Dùng độ rộng nhãn đã cache sẵn (chữ lớn rõ ràng trên cả điện thoại lẫn máy tính!)
+  const tw = node.labelWidth || 105;
+  const tagY = y + r + 21;
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.92)';
+  ctx.strokeStyle = isBandit ? '#d98c2b' : faction ? `${faction.color}ee` : '#6e624d';
+  ctx.lineWidth = 1.6;
+  ctx.fillRect(x - tw / 2 - 10, tagY - 13, tw + 20, 26);
+  ctx.strokeRect(x - tw / 2 - 10, tagY - 13, tw + 20, 26);
+  ctx.font = node.tier === 'DO_THANH' ? 'bold 19px system-ui, sans-serif' : 'bold 17px system-ui, sans-serif';
+  ctx.fillStyle = '#fff5da';
   ctx.fillText(node.labelText, x, tagY);
 
   if (node.wounded > 0) {
@@ -2032,18 +2089,18 @@ function drawMarchingArmy(ctx, c) {
   ctx.fill();
 
   const badgeTxt = c.isBandit ? `🏴${c.troops}` : String(c.troops);
-  const bw = Math.max(28, badgeTxt.length * 9 + 12);
-  ctx.fillStyle = 'rgba(14, 11, 8, 0.9)';
+  const bw = Math.max(38, badgeTxt.length * 12 + 16);
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
   ctx.strokeStyle = c.attackBonus > 0.18 ? '#ffd86b' : c.color;
-  ctx.lineWidth = 1.6;
-  ctx.fillRect(c.x - bw / 2, c.y - 37, bw, 17);
-  ctx.strokeRect(c.x - bw / 2, c.y - 37, bw, 17);
+  ctx.lineWidth = 2;
+  ctx.fillRect(c.x - bw / 2, c.y - 44, bw, 24);
+  ctx.strokeRect(c.x - bw / 2, c.y - 44, bw, 24);
 
-  ctx.font = 'bold 12.5px sans-serif';
+  ctx.font = '900 17.5px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(badgeTxt, c.x, c.y - 28.5);
+  ctx.fillText(badgeTxt, c.x, c.y - 32);
 }
 
 function drawBarricade(ctx, b) {
@@ -2404,19 +2461,27 @@ function canvasCoords(e) {
   };
 }
 
-function findNodeAt(x, y) {
+function findNodeAt(x, y, isTouch = false) {
   if (!state) return null;
+  const pad = isTouch ? 52 : 26;
+  let best = null;
+  let bestDist = Infinity;
   for (let i = 0; i < state.nodes.length; i += 1) {
     const n = state.nodes[i];
-    if (Math.hypot(n.x - x, n.y - y) <= (CITY_TIER_RULES[n.tier]?.radius || 30) + 22) return n;
+    const limit = (CITY_TIER_RULES[n.tier]?.radius || 30) + pad;
+    const d = Math.hypot(n.x - x, n.y - y);
+    if (d <= limit && d < bestDist) {
+      bestDist = d;
+      best = n;
+    }
   }
-  return null;
+  return best;
 }
 
 function onPointerMove(e) {
-  if (!state || isModalBlocking()) return;
+  if (!state || isModalBlocking() || isSpectator.value) return;
   const pt = canvasCoords(e);
-  const hit = findNodeAt(pt.x, pt.y);
+  const hit = findNodeAt(pt.x, pt.y, e.pointerType === 'touch');
   hoveredCode = hit?.code || null;
 
   const aimFid = findMouseAimPlayer();
@@ -2431,13 +2496,42 @@ function onPointerMove(e) {
 }
 
 function onPointerDown(e) {
-  if (!state || isModalBlocking()) return;
+  if (!state || isModalBlocking() || isSpectator.value) return;
+  const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
   const mouseCode = `Mouse${e.button}`;
-  // Chặn Back/Forward của trình duyệt khi bấm 2 nút hông chuột (Mouse3 / Mouse4)!
   if (e.button >= 1) e.preventDefault();
 
   const pt = canvasCoords(e);
-  const hit = findNodeAt(pt.x, pt.y);
+  const hit = findNodeAt(pt.x, pt.y, isTouch);
+
+  // HỖ TRỢ CẢM ỨNG ĐIỆN THOẠI & BẤM CHUỘT TRỰC TIẾP MỌI LÚC (kể cả khi bộ phím đang để WASD_LEFT!)
+  if ((isTouch || e.button === 0) && activeHumanFids.value.length === 1) {
+    const fid = activeHumanFids.value[0];
+    const cur = state.cursors[fid];
+    if (cur) {
+      if (hit) cur.focusCode = hit.code;
+      if (!hit) {
+        cur.sourceCode = null;
+        return;
+      }
+      if (cur.sourceCode && cur.sourceCode !== hit.code) {
+        const ratio = CONQUEST_CONSTANTS.SEND_RATIOS[cur.ratioIdx] || 0.5;
+        const ok = dispatchMarch(fid, cur.sourceCode, hit.code, ratio);
+        if (ok || hit.ownerId !== fid) cur.sourceCode = null;
+        else cur.sourceCode = hit.code;
+        return;
+      }
+      if (hit.ownerId === fid) {
+        dragOwnerId = fid;
+        dragFromCode = hit.code;
+        dragPos = pt;
+        dragMoved = false;
+      } else {
+        spawnFloat(hit.x, hit.y - 34, '👆 Hãy chạm vào thành phe mình trước, rồi chạm thành đích!', '#ffad99');
+      }
+      return;
+    }
+  }
 
   for (const fid of activeHumanFids.value) {
     const profile = profileForFid(fid);
@@ -2451,7 +2545,6 @@ function onPointerDown(e) {
 
     if (actionId === 'selectSend') {
       const cur = state.cursors[fid];
-      // Hỗ trợ CẢ Kéo-Thả LẪN Bấm nguồn → Bấm đích siêu tiện!
       if (!hit) {
         cur.sourceCode = null;
         return;
@@ -2474,7 +2567,6 @@ function onPointerDown(e) {
       return;
     }
 
-    // Chuột phải vào khoảng trống => hủy chọn nguồn
     if (mouseCode === 'Mouse2' && !hit && state.cursors[fid]?.sourceCode) {
       state.cursors[fid].sourceCode = null;
       return;
@@ -2486,7 +2578,7 @@ function onPointerDown(e) {
 }
 
 function onPointerUp(e) {
-  if (!dragFromCode || !dragOwnerId) return;
+  if (!dragFromCode || !dragOwnerId || isSpectator.value) return;
   const fid = dragOwnerId;
   const fromCode = dragFromCode;
   const wasDragged = dragMoved;
@@ -2496,19 +2588,29 @@ function onPointerUp(e) {
   dragMoved = false;
 
   const pt = canvasCoords(e);
-  const hit = findNodeAt(pt.x, pt.y);
+  const hit = findNodeAt(pt.x, pt.y, e.pointerType === 'touch' || e.pointerType === 'pen');
   const cur = state.cursors[fid];
   if (!cur) return;
 
   if (hit && hit.code !== fromCode) {
-    // Kéo-thả sang thành khác -> xuất quân ngay lập tức!
     const ratio = CONQUEST_CONSTANTS.SEND_RATIOS[cur.ratioIdx] || 0.5;
     dispatchMarch(fid, fromCode, hit.code, ratio);
     cur.sourceCode = null;
   } else if (!wasDragged) {
-    // Bấm gọn trên chính thành mình -> khóa/hủy thành nguồn để bấm thành đích ở cú click kế!
     cur.sourceCode = cur.sourceCode === fromCode ? null : fromCode;
   }
+}
+
+function setTouchRatio(idx) {
+  mobileRatioIdx.value = idx;
+  const fid = primaryMobileFid.value;
+  if (fid && state?.cursors?.[fid]) state.cursors[fid].ratioIdx = idx;
+}
+
+function triggerTouchCmd(cmd) {
+  const fid = primaryMobileFid.value;
+  if (!fid || isSpectator.value) return;
+  triggerControlAction(fid, cmd);
 }
 
 function onCanvasWheel(e) {
@@ -2534,24 +2636,54 @@ function blockBrowserSideButtons(e) {
 }
 
 async function toggleFullscreen() {
+  const el = shellRef.value;
   try {
-    if (!document.fullscreenElement && shellRef.value?.requestFullscreen) await shellRef.value.requestFullscreen();
-    else if (document.fullscreenElement && document.exitFullscreen) await document.exitFullscreen();
-  } catch { /* ignore */ }
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      if (el?.requestFullscreen) {
+        await el.requestFullscreen();
+        isBrowserFullscreen.value = true;
+        isPseudoFullscreen.value = false;
+        return;
+      }
+      if (el?.webkitRequestFullscreen) {
+        el.webkitRequestFullscreen();
+        isBrowserFullscreen.value = true;
+        isPseudoFullscreen.value = false;
+        return;
+      }
+      // Fallback chuẩn trên iPhone / Android không hỗ trợ Native Fullscreen API!
+      isPseudoFullscreen.value = !isPseudoFullscreen.value;
+    } else {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      isBrowserFullscreen.value = false;
+      isPseudoFullscreen.value = false;
+    }
+  } catch {
+    isPseudoFullscreen.value = !isPseudoFullscreen.value;
+  }
   document.activeElement?.blur?.();
 }
 
 function onFullscreenChange() {
-  isBrowserFullscreen.value = Boolean(document.fullscreenElement);
+  isBrowserFullscreen.value = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
 }
 
 onMounted(() => {
   releaseFocus = acquireFocusMode('CONQUEST_BATTLE');
   initGame();
+  if (props.onlineCtx?.initialSnapshot?.kind === 'CONQUEST' && props.onlineCtx.initialSnapshot.data) {
+    applyOnlineSnapshot(props.onlineCtx.initialSnapshot.data);
+  }
   if (isOnline.value) {
+    if (isOnlineGuest.value) {
+      mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
+    }
     unsubMp = mp.onPacket(({ type, payload }) => {
       if (!state || payload?.roomId !== props.onlineCtx?.roomId) return;
-      if (props.onlineCtx.isHost && type === 'MP_CONQUEST_CMD') {
+      if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_SYNC_REQUEST') {
+        broadcastOnlineSnapshot();
+      } else if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_CONQUEST_CMD') {
         const fid = payload.factionId;
         const cur = state.cursors[fid];
         if (cur && payload.focusCode) cur.focusCode = payload.focusCode;
@@ -2562,12 +2694,26 @@ onMounted(() => {
         else if (payload.cmd === 'useItem') useTacticalItem(fid, 0);
         else if (payload.cmd === 'buildRoad') buildCustomRoad(fid);
         else if (payload.cmd === 'buildCamp') buildTempCamp(fid);
-        else if (payload.cmd === 'CEASEFIRE') declareCeasefireDraw();
+        else if (payload.cmd === 'CEASEFIRE_AGREED') finalizeCeasefireDraw();
         broadcastOnlineSnapshot();
-      } else if (!props.onlineCtx.isHost && type === 'MP_CONQUEST_STATE') {
-        applyOnlineSnapshot(payload.snapshot);
+      } else if (isOnlineGuest.value && (type === 'MP_CONQUEST_STATE' || (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'CONQUEST'))) {
+        applyOnlineSnapshot(type === 'MP_RESUME_SNAPSHOT' ? payload.snapshot.data : payload.snapshot);
+      } else if (!isSpectator.value && type === 'MP_DRAW_OFFER') {
+        incomingDrawOffer.value = { fromName: payload.fromName || 'Đối thủ', fromFactionId: payload.fromFactionId };
+        playArenaSfx('drum', muted.value);
+      } else if (!isSpectator.value && type === 'MP_DRAW_RESPONSE') {
+        outgoingDrawPending.value = false;
+        if (payload.accepted) {
+          pushFeed(`🤝 ${payload.fromName || 'Đối thủ'} đã ĐỒNG Ý Hòa chia đất!`);
+          if (props.onlineCtx.isHost) finalizeCeasefireDraw();
+        } else {
+          pushFeed(`❌ ${payload.fromName || 'Đối thủ'} từ chối Hòa — tiếp tục giao chiến!`);
+        }
+        syncHud();
       } else if (type === 'MP_MATCH_END' && payload?.result) {
         matchEnded.value = true;
+        incomingDrawOffer.value = null;
+        outgoingDrawPending.value = false;
         emit('match-end', payload.result);
       }
     });
@@ -2602,7 +2748,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="shellRef" class="conquest-fullscreen" role="dialog" aria-modal="true">
+  <section ref="shellRef" class="conquest-fullscreen" :class="{ 'pseudo-fs': isPseudoFullscreen }" role="dialog" aria-modal="true">
     <canvas
       ref="canvasRef"
       class="conquest-canvas"
@@ -2660,20 +2806,51 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="hud-controls">
+        <span v-if="isSpectator" class="spec-pill">👁️ KHÁN GIẢ (CHỈ XEM)</span>
         <span v-if="hud.biome" class="biome-pill" :title="hud.biome.summary">{{ hud.biome.icon }} {{ hud.biome.name }}</span>
         <span class="clock-pill"><Crown :size="13" /> {{ formatTime(hud.elapsed) }}</span>
-        <button class="ctrl-btn gold" tabindex="-1" title="Đổi kiểu điều khiển (Bàn Trái / Bàn Phải / Chuột) & Gán từng nút" @click="showControls = true; showHelp = false; showHistory = false">
-          <Sliders :size="13" /> Phím/Chuột
+        <button v-if="!isSpectator" class="ctrl-btn gold" tabindex="-1" title="Đổi kiểu điều khiển (Bàn Trái / Bàn Phải / Chuột) & Gán từng nút" @click="showControls = true; showHelp = false; showHistory = false">
+          <Sliders :size="13" /> <span class="hide-sm">Phím/Chuột</span>
         </button>
-        <button class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
+        <button v-if="!isSpectator && !isOnline" class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Chiến báo trận đánh" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Luật chơi & Phím đang dùng" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
-        <button class="ctrl-btn" tabindex="-1" title="Toàn màn hình trình duyệt" @click="toggleFullscreen"><component :is="isBrowserFullscreen ? Minimize2 : Maximize2" :size="13" /></button>
+        <button class="ctrl-btn" tabindex="-1" title="Toàn màn hình" @click="toggleFullscreen"><component :is="(isBrowserFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
-        <button class="ctrl-btn" tabindex="-1" title="Đình chiến / Hòa — chia đất 2 màu theo thành đang nắm" @click="declareCeasefireDraw">🤝 Hòa</button>
+        <button v-if="!isSpectator" class="ctrl-btn" tabindex="-1" :disabled="outgoingDrawPending" title="Cầu Hòa / Đình chiến chia đất theo thành đang nắm" @click="declareCeasefireDraw">
+          {{ outgoingDrawPending ? '⏳ Chờ hòa' : '🤝 Hòa' }}
+        </button>
         <button class="ctrl-btn danger" tabindex="-1" @click="$emit('exit')">Thoát</button>
       </div>
     </header>
+
+    <!-- BANNER ĐỀ NGHỊ HÒA ĐỒNG THUẬN TỪ ĐỐI THỦ -->
+    <div v-if="incomingDrawOffer && !isSpectator" class="draw-offer-banner">
+      <span>🤝 <b>{{ incomingDrawOffer.fromName }}</b> đề nghị ĐÌNH CHIẾN / HÒA và chia đất theo thành đang chiếm!</span>
+      <div class="draw-offer-btns">
+        <button class="ctrl-btn gold" @click="respondDrawOffer(true)">✅ Đồng ý Hòa</button>
+        <button class="ctrl-btn danger" @click="respondDrawOffer(false)">❌ Từ chối</button>
+      </div>
+    </div>
+
+    <!-- THANH ĐIỀU KHIỂN CẢM ỨNG TIỆN LỢI CHO ĐIỆN THOẠI & MÁY TÍNH BẢNG -->
+    <div v-if="!isSpectator && primaryMobileFid && !matchEnded" class="touch-dock">
+      <div class="ratio-dock">
+        <button
+          v-for="(r, idx) in CONQUEST_CONSTANTS.SEND_RATIOS"
+          :key="r"
+          :class="{ active: mobileRatioIdx === idx }"
+          @click="setTouchRatio(idx)"
+        >{{ Math.round(r * 100) }}%</button>
+      </div>
+      <div class="cmd-dock">
+        <button @click="triggerTouchCmd('massRally')">⚔️ Tổng lực</button>
+        <button @click="triggerTouchCmd('deployGeneral')">🎖️ Tướng</button>
+        <button @click="triggerTouchCmd('buildRoad')">🛤️ Mở đường</button>
+        <button @click="triggerTouchCmd('buildCamp')">🏕️ Trại tạm</button>
+        <button @click="triggerTouchCmd('useItem')">⚡ Vật phẩm</button>
+      </div>
+    </div>
 
     <div v-if="bannerText" class="stage-banner">{{ bannerText }}</div>
 
@@ -2735,12 +2912,21 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.conquest-fullscreen{position:fixed;inset:0;z-index:140;width:100vw;height:100vh;background:#0c0a07;color:#f5e5c2;overflow:hidden;user-select:none}
+.conquest-fullscreen{position:fixed;inset:0;z-index:140;width:100vw;height:100vh;height:100dvh;background:#0c0a07;color:#f5e5c2;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+.conquest-fullscreen.pseudo-fs{z-index:9999;width:100dvw;height:100dvh}
 .conquest-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;touch-action:none}
 
-.floating-hud{position:absolute;top:6px;left:8px;right:8px;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;pointer-events:none}
-.factions-strip{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow:hidden;min-width:0;pointer-events:auto}
-.f-pill{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 8px;border-radius:8px;border:1px solid color-mix(in srgb,var(--fc) 60%,#443a2b);border-left:4px solid var(--fc);background:rgba(18,14,10,.92);white-space:nowrap;font-size:.73rem;flex-shrink:1;min-width:0}
+.floating-hud{position:absolute;top:6px;left:8px;right:8px;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;pointer-events:none}
+.factions-strip{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;max-width:100%;pointer-events:auto}
+.f-pill{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 9px;border-radius:8px;border:1px solid color-mix(in srgb,var(--fc) 60%,#443a2b);border-left:4px solid var(--fc);background:rgba(18,14,10,.92);white-space:nowrap;font-size:.8rem;flex-shrink:0}
+.spec-pill{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border-radius:8px;background:#1a2b42;border:1px solid #6bb6f5;color:#d0ebff;font-size:.76rem;font-weight:800;white-space:nowrap}
+.draw-offer-banner{position:absolute;left:50%;top:54px;transform:translateX(-50%);z-index:26;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 20px);padding:10px 16px;border-radius:12px;background:rgba(28,20,10,.96);border:2px solid #f5cc58;color:#fff2bd;font-size:.86rem;box-shadow:0 8px 24px #000b}
+.draw-offer-btns{display:flex;gap:8px}
+.touch-dock{position:absolute;left:50%;bottom:max(8px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:22;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 12px);padding:5px 8px;border-radius:12px;background:rgba(16,12,8,.88);border:1px solid #5e4e35}
+.ratio-dock,.cmd-dock{display:flex;gap:4px;flex-wrap:wrap}
+.ratio-dock button,.cmd-dock button{min-height:34px;padding:4px 9px;border-radius:7px;border:1px solid #5f4f36;background:#221b13;color:#f5e4be;font-size:.76rem;font-weight:800;cursor:pointer;white-space:nowrap}
+.ratio-dock button.active{border-color:#f5c852;background:#44310f;color:#fff4be}
+@media(max-width:768px){.hide-sm,.biome-pill{display:none}.f-pill{height:30px;font-size:.74rem}.ctrl-btn{height:30px;padding:0 7px;font-size:.72rem}.touch-dock{padding:4px 6px}.ratio-dock button,.cmd-dock button{min-height:32px;padding:3px 7px;font-size:.72rem}}
 .f-pill.dead{opacity:.36}
 .f-pill>i{width:7px;height:7px;border-radius:50%;background:var(--fc);flex-shrink:0}
 .f-name{color:#f8e6bd;overflow:hidden;text-overflow:ellipsis;max-width:120px}

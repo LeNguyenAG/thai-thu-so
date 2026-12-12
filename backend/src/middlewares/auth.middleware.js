@@ -1,5 +1,5 @@
 import prisma from '../config/prisma.js';
-import { verifyToken } from '../services/auth.service.js';
+import { isSessionValid, verifyToken } from '../services/auth.service.js';
 import { AppError, asyncHandler } from '../utils/http.js';
 
 export const requireAuth = asyncHandler(async (req, res, next) => {
@@ -10,6 +10,9 @@ export const requireAuth = asyncHandler(async (req, res, next) => {
 
   try {
     const payload = verifyToken(token);
+    if (payload.sid && !isSessionValid(payload.sub, payload.sid)) {
+      throw new AppError(401, 'Tài khoản này vừa được đăng nhập ở thiết bị khác — phiên cũ đã tự động đăng xuất.');
+    }
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
       include: {

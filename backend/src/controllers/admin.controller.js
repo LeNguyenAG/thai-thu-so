@@ -7,6 +7,7 @@ import { hashPassword } from '../services/auth.service.js';
 import { getSeasonAt } from '../services/resourceEconomy.rules.js';
 import { climateAt } from '../services/climate.rules.js';
 import { FORMATION_FACTORS } from '../services/military.rules.js';
+import { listOpenRooms } from '../services/multiplayer.service.js';
 
 const formationTypes = Object.keys(FORMATION_FACTORS);
 
@@ -23,10 +24,43 @@ export async function getAdminConsole(req, res) {
     prisma.thanh.findMany({ include: { phe: true, daoQuan: true, assignments: { where: { active: true, role: 'GOVERNOR' }, include: { user: { select: { id: true, email: true, displayName: true } } } } }, orderBy: { ten: 'asc' } }),
     prisma.tranDanh.findMany({ include: { thanhTanCong: { select: { ten: true, phe: true } }, thanhPhongThu: { select: { ten: true, phe: true } } }, orderBy: { createdAt: 'desc' }, take: 40 }),
     prisma.adminAuditLog.findMany({ include: { user: { select: { displayName: true } } }, orderBy: { createdAt: 'desc' }, take: 30 }),
-    prisma.user.findMany({ select: { id: true, email: true, displayName: true, systemRole: true, isActive: true }, orderBy: { createdAt: 'asc' } }),
+    prisma.user.findMany({
+      select: {
+        id: true,
+        email: true,
+        displayName: true,
+        systemRole: true,
+        isActive: true,
+        assignments: { where: { active: true }, include: { thanh: { select: { id: true, ten: true, chau: true } } } },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
     prisma.worldState.upsert({ where: { id: 1 }, update: {}, create: { id: 1, ngayHienTai: 1 } }),
   ]);
-  res.json({ cities, battles, logs, users, world });
+  res.json({ cities, battles, logs, users, world, onlineRooms: listOpenRooms() });
+}
+
+export async function adminDeleteBattle(req, res) {
+  const battleId = Number(req.params.battleId);
+  if (!Number.isInteger(battleId) || battleId <= 0) throw new AppError(400, 'Mã trận đánh không hợp lệ.');
+  const battle = await prisma.tranDanh.findUnique({ where: { id: battleId } });
+  if (!battle) throw new AppError(404, 'Không tìm thấy trận đánh cần xóa.');
+
+  await prisma.$transaction(async (tx) => {
+    await tx.hiepTranDanh.deleteMany({ where: { tranDanhId: battleId } });
+    await tx.tranDanh.delete({ where: { id: battleId } });
+    await tx.adminAuditLog.create({
+      data: {
+        userId: req.user.id,
+        hanhDong: 'XOA_TRAN_DANH',
+        doiTuong: 'TranDanh',
+        doiTuongId: String(battleId),
+        chiTiet: { ten: battle.ten, trangThai: battle.trangThai },
+      },
+    });
+  });
+
+  res.json({ message: `Đã xóa trận "${battle.ten}" (#${battleId}) khỏi hệ thống.` });
 }
 
 export async function adminCreateBattle(req, res) {

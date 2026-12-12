@@ -34,6 +34,10 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401 && !error.config?.url?.includes('/auth/login')) {
+      const msg = error.response?.data?.message || '';
+      if (msg) {
+        try { sessionStorage.setItem('tts_kick_notice', msg); } catch { /* ignore */ }
+      }
       localStorage.removeItem('tts_token');
       localStorage.removeItem('tts_user');
       if (window.location.pathname !== '/dang-nhap') window.location.href = '/dang-nhap';

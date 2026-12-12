@@ -1,18 +1,39 @@
 <script setup>
-import { reactive, ref } from 'vue';
+import { onMounted, reactive, ref } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { ArrowRight, Castle, Eye, EyeOff, ScrollText, ShieldCheck } from '@lucide/vue';
+import api from '../api/axios.js';
 import { useAuthStore } from '../stores/auth.store.js';
 
 const auth = useAuthStore();
 const router = useRouter();
 const route = useRoute();
 const showPassword = ref(false);
+const kickNotice = ref('');
 const form = reactive({ email: 'thaithu@thaithuso.local', password: 'TamQuoc@2026' });
 
+onMounted(() => {
+  try {
+    const saved = sessionStorage.getItem('tts_kick_notice');
+    if (saved) {
+      kickNotice.value = saved;
+      sessionStorage.removeItem('tts_kick_notice');
+    }
+  } catch { /* ignore */ }
+});
+
 async function submit() {
+  kickNotice.value = '';
   try {
     await auth.login(form);
+    // Nếu tài khoản này đang có trận Online đang đánh dở ở máy trước -> đưa thẳng vào tiếp tục trận ngay!
+    try {
+      const { data } = await api.get('/multiplayer/my-active-room');
+      if (data?.room?.id && data.room.status === 'PLAYING') {
+        router.push(`/dau-online/${data.room.id}`);
+        return;
+      }
+    } catch { /* ignore */ }
     router.push(route.query.redirect || '/');
   } catch {
     // Lỗi đã được lưu trong store.
@@ -49,6 +70,7 @@ function useDemo(type) {
         <h2>Đăng nhập</h2>
         <p class="muted">Dùng ấn tín số đã được triều đình cấp.</p>
 
+        <div v-if="kickNotice" class="alert alert-error">{{ kickNotice }}</div>
         <div v-if="auth.error" class="alert alert-error">{{ auth.error }}</div>
 
         <label class="field">

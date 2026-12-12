@@ -48,7 +48,7 @@ const props = defineProps({
   onlineCtx: { type: Object, default: null }, // { roomId, mySide: 'left'|'right', isHost }
 });
 
-const emit = defineEmits(['round-end', 'exit', 'update-controls']);
+const emit = defineEmits(['round-end', 'round-recorded', 'exit', 'update-controls']);
 const mp = useMultiplayerStore();
 let unsubMp = null;
 let netAccum = 0;
@@ -61,6 +61,7 @@ const showHistory = ref(false);
 const showControls = ref(false);
 const muted = ref(false);
 const isBrowserFullscreen = ref(false);
+const isPseudoFullscreen = ref(false);
 const roundEnded = ref(false);
 const bannerText = ref('');
 
@@ -121,10 +122,12 @@ let bgCanvas = null;
 let state = null;
 
 const isOnline = computed(() => Boolean(props.onlineCtx?.roomId));
-const isOnlineGuest = computed(() => Boolean(props.onlineCtx?.roomId && !props.onlineCtx?.isHost));
+const isSpectator = computed(() => Boolean(props.onlineCtx?.spectator));
+const isOnlineGuest = computed(() => Boolean(props.onlineCtx?.roomId && (!props.onlineCtx?.isHost || props.onlineCtx?.spectator)));
 const leftIsAi = computed(() => !isOnline.value && props.matchConfig.mode === 'AI_VS_AI');
 const rightIsAi = computed(() => (isOnline.value ? Boolean(props.onlineCtx?.rightIsAi) : props.matchConfig.mode !== 'PVP_2P'));
 const activeHumanSides = computed(() => {
+  if (isSpectator.value) return [];
   if (isOnline.value) return [props.onlineCtx.mySide || 'left'];
   const out = [];
   if (!leftIsAi.value) out.push('left');
@@ -1203,7 +1206,8 @@ function finishRound(winner, conceded = false) {
     rightKnockedEnemy: leftSum.fallenNormal + leftSum.fallenElite + leftSum.fallenGenerals.length,
     triggeredItems: { left: leftSum.triggeredItems, right: rightSum.triggeredItems },
   };
-  if (isOnline.value && props.onlineCtx?.isHost) {
+  emit('round-recorded', report);
+  if (isOnline.value && props.onlineCtx?.isHost && !isSpectator.value) {
     mp.sendPacket('MP_MATCH_END', { roomId: props.onlineCtx.roomId, result: report });
   }
   setTimeout(() => {
@@ -1715,24 +1719,41 @@ function blockSideBrowserNav(e) {
 }
 
 async function toggleFullscreen() {
+  const el = shellRef.value;
   try {
-    if (!document.fullscreenElement && shellRef.value?.requestFullscreen) await shellRef.value.requestFullscreen();
-    else if (document.fullscreenElement && document.exitFullscreen) await document.exitFullscreen();
-  } catch { /* ignore */ }
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      if (el?.requestFullscreen) { await el.requestFullscreen(); isBrowserFullscreen.value = true; return; }
+      if (el?.webkitRequestFullscreen) { el.webkitRequestFullscreen(); isBrowserFullscreen.value = true; return; }
+      isPseudoFullscreen.value = !isPseudoFullscreen.value;
+    } else {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      isBrowserFullscreen.value = false;
+      isPseudoFullscreen.value = false;
+    }
+  } catch {
+    isPseudoFullscreen.value = !isPseudoFullscreen.value;
+  }
   document.activeElement?.blur?.();
 }
 
 function onFullscreenChange() {
-  isBrowserFullscreen.value = Boolean(document.fullscreenElement);
+  isBrowserFullscreen.value = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
 }
 
 onMounted(() => {
   releaseFocus = acquireFocusMode('ARENA_BATTLE');
   initRound();
+  if (props.onlineCtx?.initialSnapshot?.kind === 'ARENA' && props.onlineCtx.initialSnapshot.data) {
+    applyArenaState(props.onlineCtx.initialSnapshot.data);
+  }
   if (isOnline.value) {
+    if (isOnlineGuest.value) mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
     unsubMp = mp.onPacket(({ type, payload }) => {
       if (!state || payload?.roomId !== props.onlineCtx?.roomId) return;
-      if (props.onlineCtx.isHost && type === 'MP_ARENA_INPUT') {
+      if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_SYNC_REQUEST') {
+        broadcastArenaState();
+      } else if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_ARENA_INPUT') {
         const rl = state.right.launcher;
         if (typeof payload.x === 'number') rl.x = payload.x;
         if (typeof payload.y === 'number') rl.y = payload.y;
@@ -1741,8 +1762,8 @@ onMounted(() => {
         if (typeof payload.charge === 'number') rl.charge = payload.charge;
         if (typeof payload.firePower === 'number') fireSlingshot(state.right, payload.firePower);
         if (payload.instantAction) triggerInstantAction('right', payload.instantAction);
-      } else if (!props.onlineCtx.isHost && type === 'MP_ARENA_STATE') {
-        applyArenaState(payload.snapshot);
+      } else if (isOnlineGuest.value && (type === 'MP_ARENA_STATE' || (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'ARENA'))) {
+        applyArenaState(type === 'MP_RESUME_SNAPSHOT' ? payload.snapshot.data : payload.snapshot);
       } else if (type === 'MP_MATCH_END' && payload?.result) {
         roundEnded.value = true;
         emit('round-end', payload.result);
@@ -1782,7 +1803,7 @@ onBeforeUnmount(() => {
 
 <template>
   <!-- FULLSCREEN TUYỆT ĐỐI 100vw × 100vh: BỎ HẲN FOOTER CHE ĐÁY, CANVAS CHIẾM TRỌN 100% MÀN HÌNH! -->
-  <section ref="shellRef" class="arena-fullscreen" role="dialog" aria-modal="true">
+  <section ref="shellRef" class="arena-fullscreen" :class="{ 'pseudo-fs': isPseudoFullscreen }" role="dialog" aria-modal="true">
     <canvas
       ref="canvasRef"
       class="arena-canvas"
@@ -1811,7 +1832,8 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="center-pill">
-        <span class="round-tag">H{{ matchConfig.roundNumber }}/3</span>
+        <span v-if="isSpectator" class="round-tag">👁️ KHÁN GIẢ</span>
+        <span v-else class="round-tag">H{{ matchConfig.roundNumber }}/3</span>
         <b :class="{ opening: hud.phase === 'OPENING' }">
           {{ hud.phase === 'OPENING' ? `PHỦ ĐẦU ${hud.openingTimer}s` : formatElapsed(hud.elapsedSeconds) }}
         </b>
@@ -1904,7 +1926,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.arena-fullscreen{position:fixed;inset:0;z-index:140;width:100vw;height:100vh;background:#0c0a07;color:#f6e6c2;overflow:hidden;user-select:none}
+.arena-fullscreen{position:fixed;inset:0;z-index:140;width:100vw;height:100vh;height:100dvh;background:#0c0a07;color:#f6e6c2;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
+.arena-fullscreen.pseudo-fs{z-index:9999;width:100dvw;height:100dvh}
 .arena-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;touch-action:none}
 
 .floating-topbar{position:absolute;top:5px;left:8px;right:8px;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;pointer-events:none}

@@ -16,6 +16,8 @@ export const useMultiplayerStore = defineStore('multiplayer', {
     rooms: [],
     governors: [],
     activeRoom: null,
+    isSpectating: false,
+    resumeSnapshot: null,
     onlineUserIds: [],
     season: null,
     empires: [],
@@ -66,6 +68,25 @@ export const useMultiplayerStore = defineStore('multiplayer', {
           this.invites = [inv, ...this.invites.filter((i) => i.id !== inv.id)];
           this.toastInvite = inv;
           playArenaSfx('drum', false);
+          return;
+        }
+        if (type === 'AUTH_KICKED') {
+          const reason = payload?.reason || 'Tài khoản này vừa được đăng nhập trên thiết bị khác!';
+          try { sessionStorage.setItem('tts_kick_notice', reason); } catch { /* ignore */ }
+          this.disconnect();
+          localStorage.removeItem('tts_token');
+          localStorage.removeItem('tts_user');
+          if (window.location.pathname !== '/dang-nhap') window.location.href = '/dang-nhap';
+          return;
+        }
+        if (type === 'MP_ROOM_CLOSED') {
+          if (this.activeRoom?.id === payload?.roomId) {
+            this.activeRoom = null;
+            this.isSpectating = false;
+            this.resumeSnapshot = null;
+          }
+          for (const fn of packetListeners) fn({ type, payload });
+          this.fetchRooms().catch(() => {});
           return;
         }
         if (type === 'MP_SEASON_UPDATE' && payload?.season) {
@@ -155,6 +176,16 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       return this.rooms;
     },
 
+    async fetchMyActiveRoom() {
+      const { data } = await api.get('/multiplayer/my-active-room');
+      if (data?.room) {
+        this.activeRoom = data.room;
+        this.isSpectating = Boolean(data.spectator);
+        this.resumeSnapshot = data.lastSnapshot || null;
+      }
+      return data;
+    },
+
     async fetchGovernors() {
       const { data } = await api.get('/multiplayer/governors');
       this.governors = data.governors || [];
@@ -182,24 +213,47 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       return data;
     },
 
-    async createRoom({ gameType, maxSlots = 2, title = '', teamMode = 'FFA', regionCode = null }) {
-      const { data } = await api.post('/multiplayer/rooms', { gameType, maxSlots, title, teamMode, regionCode });
+    async createRoom({ gameType, maxSlots = 2, title = '', teamMode = 'FFA', regionCode = null, opponentRegions = [], fillAiOnCreate = false }) {
+      const { data } = await api.post('/multiplayer/rooms', { gameType, maxSlots, title, teamMode, regionCode, opponentRegions, fillAiOnCreate });
       this.activeRoom = data.room;
+      this.isSpectating = false;
+      this.resumeSnapshot = null;
       return data.room;
     },
 
     async fetchRoom(roomId) {
       const { data } = await api.get(`/multiplayer/rooms/${roomId}`);
       this.activeRoom = data.room;
+      this.resumeSnapshot = data.lastSnapshot || null;
       return data.room;
     },
 
     async joinRoom(roomId) {
       const { data } = await api.post(`/multiplayer/rooms/${roomId}/join`);
       this.activeRoom = data.room;
+      this.isSpectating = false;
+      this.resumeSnapshot = data.lastSnapshot || null;
       this.invites = this.invites.filter((i) => i.roomId !== data.room.id);
       if (this.toastInvite?.roomId === data.room.id) this.toastInvite = null;
       return data.room;
+    },
+
+    async spectateRoom(roomId) {
+      const { data } = await api.post(`/multiplayer/rooms/${roomId}/spectate`);
+      this.activeRoom = data.room;
+      this.isSpectating = Boolean(data.spectator);
+      this.resumeSnapshot = data.lastSnapshot || null;
+      return data;
+    },
+
+    async deleteRoom(roomId) {
+      await api.delete(`/multiplayer/rooms/${roomId}`);
+      if (this.activeRoom?.id === roomId) {
+        this.activeRoom = null;
+        this.isSpectating = false;
+        this.resumeSnapshot = null;
+      }
+      this.rooms = this.rooms.filter((r) => r.id !== roomId);
     },
 
     async updateSlots(roomId, payload) {
@@ -229,7 +283,11 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       try {
         await api.post(`/multiplayer/rooms/${roomId}/leave`);
       } catch { /* ignore */ }
-      if (this.activeRoom?.id === roomId) this.activeRoom = null;
+      if (this.activeRoom?.id === roomId) {
+        this.activeRoom = null;
+        this.isSpectating = false;
+        this.resumeSnapshot = null;
+      }
     },
 
     async declineInvite(inviteId) {

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import prisma from '../config/prisma.js';
-import { verifyToken } from '../services/auth.service.js';
+import { isSessionValid, onSessionReplaced, verifyToken } from '../services/auth.service.js';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -96,6 +96,32 @@ export function broadcastAllOnline(type, payload = {}) {
   }
 }
 
+export function kickOlderUserSockets(userId, keepSid) {
+  const uid = String(userId || '').trim();
+  const set = userSockets.get(uid);
+  if (!set || !set.size) return 0;
+  let kicked = 0;
+  for (const client of Array.from(set)) {
+    if (!keepSid || (client.sid && client.sid !== keepSid)) {
+      sendWsEvent(client, 'AUTH_KICKED', {
+        reason: 'Tài khoản này vừa được đăng nhập trên thiết bị khác. Phiên hiện tại đã tự động đăng xuất để nhường quyền điều khiển!',
+      });
+      setTimeout(() => {
+        try {
+          sendRawFrame(client.socket, 0x8);
+          client.socket.end();
+        } catch { /* ignore */ }
+      }, 80);
+      kicked += 1;
+    }
+  }
+  return kicked;
+}
+
+onSessionReplaced((userId, newSid) => {
+  kickOlderUserSockets(userId, newSid);
+});
+
 export function getOnlineUserIds() {
   const out = [];
   for (const [uid, set] of userSockets.entries()) {
@@ -177,6 +203,7 @@ async function authenticateUpgrade(req) {
   if (!token) return null;
   try {
     const payload = verifyToken(token);
+    if (payload.sid && !isSessionValid(payload.sub, payload.sid)) return null;
     const user = await prisma.user.findUnique({
       where: { id: payload.sub },
       include: {
@@ -190,6 +217,7 @@ async function authenticateUpgrade(req) {
     const primaryThanh = user.assignments?.[0]?.thanh || null;
     return {
       userId: String(user.id),
+      sid: payload.sid || null,
       displayName: user.displayName,
       systemRole: user.systemRole,
       cityId: primaryThanh?.id || null,
@@ -228,6 +256,7 @@ export function attachWebSocketServer(httpServer) {
 
     const client = {
       id: crypto.randomUUID(),
+      sid: userInfo.sid || null,
       socket,
       user: userInfo,
       buffer: Buffer.alloc(0),
@@ -238,6 +267,9 @@ export function attachWebSocketServer(httpServer) {
     const uidKey = String(userInfo.userId);
     if (!userSockets.has(uidKey)) userSockets.set(uidKey, new Set());
     userSockets.get(uidKey).add(client);
+
+    // Đuổi mọi kết nối cũ khác sid của cùng tài khoản
+    if (client.sid) kickOlderUserSockets(uidKey, client.sid);
 
     sendWsEvent(client, 'WS_READY', {
       user: userInfo,

@@ -429,9 +429,9 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
 .compact .season-svg{max-height:360px}
 .poly-group{cursor:pointer;transition:opacity .15s}
 .poly-group:hover polygon{fill-opacity:1;stroke:#fff6c8;stroke-width:1.05}
-.map-region-name{fill:#fff8e6;font-size:2.9px;font-weight:800;paint-order:stroke;stroke:#0d0b08;stroke-width:.7px;font-family:'Segoe UI',system-ui,sans-serif}
-.map-region-sub{fill:#ffe599;font-size:2.0px;font-weight:700;paint-order:stroke;stroke:#0d0b08;stroke-width:.55px;font-family:'Segoe UI',system-ui,sans-serif}
-.map-slot-badge{fill:#fff5b8;font-size:2.4px;font-weight:900;paint-order:stroke;stroke:#241305;stroke-width:.75px;font-family:'Segoe UI',system-ui,sans-serif}
+.map-region-name{fill:#fff8e6;font-size:3.5px;font-weight:900;paint-order:stroke;stroke:#0d0b08;stroke-width:.85px;font-family:'Segoe UI',system-ui,sans-serif}
+.map-region-sub{fill:#ffe599;font-size:2.45px;font-weight:800;paint-order:stroke;stroke:#0d0b08;stroke-width:.65px;font-family:'Segoe UI',system-ui,sans-serif}
+.map-slot-badge{fill:#fff5b8;font-size:2.8px;font-weight:900;paint-order:stroke;stroke:#241305;stroke-width:.85px;font-family:'Segoe UI',system-ui,sans-serif}
 
 .map-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:.72rem;color:#bfb093}
 .map-legend span{display:inline-flex;align-items:center;gap:5px}
