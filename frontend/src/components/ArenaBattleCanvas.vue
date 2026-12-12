@@ -1802,20 +1802,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <!-- FULLSCREEN TUYỆT ĐỐI 100vw × 100vh: BỎ HẲN FOOTER CHE ĐÁY, CANVAS CHIẾM TRỌN 100% MÀN HÌNH! -->
+  <Teleport to="body">
   <section ref="shellRef" class="arena-fullscreen" :class="{ 'pseudo-fs': isPseudoFullscreen }" role="dialog" aria-modal="true">
-    <canvas
-      ref="canvasRef"
-      class="arena-canvas"
-      @pointermove="onPointerMove"
-      @pointerdown="onPointerDown"
-      @pointerup="onPointerUp"
-      @wheel="onCanvasWheel"
-      @auxclick.prevent
-      @contextmenu.prevent
-    />
-
-    <!-- THANH HUD NỔI 1 DÒNG MỎNG Ở MÉP TRÊN (KHÔNG BAO GIỜ CHE ĐÁY MAP!) -->
+    <!-- THANH HUD TÁCH BIỆT Ở HÀNG 1 (KHÔNG BAO GIỜ CHE CANVAS!) -->
     <header class="floating-topbar">
       <div class="side-pill left" :style="{ '--sc': matchConfig.left.region.color }">
         <b>{{ matchConfig.left.region.short }}</b>
@@ -1862,6 +1851,19 @@ onBeforeUnmount(() => {
         <b>{{ matchConfig.right.region.short }}</b>
       </div>
     </header>
+
+    <div class="arena-viewport">
+      <canvas
+        ref="canvasRef"
+        class="arena-canvas"
+        @pointermove="onPointerMove"
+        @pointerdown="onPointerDown"
+        @pointerup="onPointerUp"
+        @wheel="onCanvasWheel"
+        @auxclick.prevent
+        @contextmenu.prevent
+      />
+    </div>
 
     <div v-if="bannerText" class="canvas-banner">{{ bannerText }}</div>
 
@@ -1923,14 +1925,16 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </section>
+  </Teleport>
 </template>
 
 <style scoped>
-.arena-fullscreen{position:fixed;inset:0;z-index:140;width:100vw;height:100vh;height:100dvh;background:#0c0a07;color:#f6e6c2;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
-.arena-fullscreen.pseudo-fs{z-index:9999;width:100dvw;height:100dvh}
+.arena-fullscreen{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e6c2;overflow:hidden;user-select:none;-webkit-user-select:none}
+.arena-fullscreen.pseudo-fs{z-index:99999;width:100dvw;height:100dvh}
+.arena-viewport{position:relative;width:100%;height:100%;min-height:0;overflow:hidden}
 .arena-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;touch-action:none}
 
-.floating-topbar{position:absolute;top:5px;left:8px;right:8px;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;pointer-events:none}
+.floating-topbar{position:relative;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 8px;background:#14100b;border-bottom:1px solid #4a3d29}
 .side-pill{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 8px;border-radius:8px;border:1px solid color-mix(in srgb,var(--sc) 60%,#4a3e2c);border-left:4px solid var(--sc);background:rgba(18,14,10,.92);font-size:.72rem;white-space:nowrap;pointer-events:auto;min-width:0}
 .side-pill.right{border-left-width:1px;border-right:4px solid var(--sc)}
 .side-pill b{color:#f7e4b8;font-size:.76rem}

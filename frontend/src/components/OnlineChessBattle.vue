@@ -309,6 +309,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <Teleport to="body">
   <section ref="shellRef" class="online-chess-shell" :class="{ 'pseudo-fs': isPseudoFullscreen }" role="dialog" aria-modal="true">
     <header class="oc-topbar">
       <div class="oc-side north" :class="{ active: turnSide === 'NORTH' && !winner }">
@@ -402,11 +403,12 @@ onBeforeUnmount(() => {
       </aside>
     </div>
   </section>
+  </Teleport>
 </template>
 
 <style scoped>
-.online-chess-shell{position:fixed;inset:0;z-index:150;width:100vw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden}
-.online-chess-shell.pseudo-fs{z-index:9999;width:100dvw;height:100dvh}
+.online-chess-shell{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden}
+.online-chess-shell.pseudo-fs{z-index:99999;width:100dvw;height:100dvh}
 .oc-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;background:#16120d;border-bottom:1px solid #594930}
 .oc-side{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:2px 10px;border-radius:8px;background:#1d1711;border:1px solid #4c402d;font-size:.76rem;white-space:nowrap}
 .oc-side.north{border-left:4px solid #3c86d4}

@@ -79,6 +79,7 @@ async function logout() {
 onMounted(() => {
   mp.connect();
   mp.fetchInvites();
+  mp.fetchMyActiveRoom().catch(() => {});
   presenceTimer = window.setInterval(() => {
     if (canRunBackgroundWork()) {
       auth.fetchMe();
@@ -143,6 +144,13 @@ onBeforeUnmount(() => window.clearInterval(presenceTimer));
           <b>•</b>
           <strong>{{ route.meta.title || navItems.find((item) => item.to === route.path)?.label || 'Điện nghị sự' }}</strong>
         </div>
+        <RouterLink
+          v-if="mp.activeRoom?.status === 'PLAYING' && !route.path.startsWith('/dau-online')"
+          :to="`/dau-online/${mp.activeRoom.id}`"
+          class="live-resume-pill"
+        >
+          <Swords :size="15" /> 🔥 Đang đánh #{{ mp.activeRoom.id }} · Vào tiếp!
+        </RouterLink>
         <div class="notification-anchor">
           <button class="icon-button notification-button" aria-label="Thông báo" :aria-expanded="notificationsOpen" @click="toggleNotifications">
             <Bell :size="20" />
@@ -248,4 +256,6 @@ onBeforeUnmount(() => window.clearInterval(presenceTimer));
 .mp-toast-body b { color: #ffe694; font-size: 0.86rem; }
 .mp-toast-body p { margin: 3px 0 0; color: #e4d6b8; font-size: 0.78rem; line-height: 1.4; }
 .mp-toast-actions { display: flex; gap: 7px; }
+.live-resume-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px; background: linear-gradient(120deg, #523209, #2d1c08); border: 1.5px solid #f5ca52; color: #fff2b8; font-size: 0.78rem; font-weight: 800; text-decoration: none; white-space: nowrap; box-shadow: 0 0 12px rgba(245, 202, 82, 0.3); }
+.live-resume-pill:hover { background: #663e0c; }
 </style>

@@ -64,6 +64,7 @@ const conquestControls = ref(loadControlProfiles('PVE_1P'));
 const arenaControls = ref(loadArenaControls('PVE_AI'));
 const playingRoom = ref(null);
 const matchSummary = ref(null);
+const manuallyMinimized = ref(false);
 const recordedMatchKeys = new Set();
 let unsubPackets = null;
 
@@ -275,33 +276,60 @@ function handleMapSelectRegion(regionCode) {
   }
 }
 
+function isMySeatedRoom(room) {
+  if (!room?.slots || !myUserId.value) return false;
+  return room.slots.some((s) => s.kind === 'HUMAN' && String(s.userId) === myUserId.value);
+}
+
+async function handleResumeRoom(roomId) {
+  error.value = '';
+  manuallyMinimized.value = false;
+  try {
+    const room = await mp.fetchRoom(String(roomId).trim().toUpperCase());
+    mp.isSpectating = !isMySeatedRoom(room);
+    router.replace(`/dau-online/${room.id}`);
+    if (room.status === 'PLAYING') {
+      playingRoom.value = room;
+      notice.value = `⚔️ Đã quay lại tiếp tục trận #${room.id}!`;
+    }
+  } catch (err) {
+    error.value = apiError(err, 'Không thể kết nối lại vào trận đấu.');
+  }
+}
+
 async function refreshLobby() {
   error.value = '';
   try {
-    await Promise.all([mp.fetchRooms(), mp.fetchGovernors(), mp.fetchInvites(), mp.fetchSeason()]);
+    const [, , , , activeRes] = await Promise.all([
+      mp.fetchRooms(),
+      mp.fetchGovernors(),
+      mp.fetchInvites(),
+      mp.fetchSeason(),
+      mp.fetchMyActiveRoom().catch(() => null),
+    ]);
+
+    // Ưu tiên hàng đầu: nếu tài khoản đang có trận PLAYING (vừa F5, vừa quay lại trang, hoặc vừa đăng nhập máy mới tiếp quản!)
+    if (activeRes?.room?.id && activeRes.room.status === 'PLAYING') {
+      if (String(route.params.roomId || '').toUpperCase() !== activeRes.room.id) {
+        router.replace(`/dau-online/${activeRes.room.id}`);
+      }
+      if (!manuallyMinimized.value && !playingRoom.value) {
+        playingRoom.value = activeRes.room;
+        notice.value = `🔄 Đã tự động kết nối vào trận #${activeRes.room.id} đang chiến đấu để bạn đánh tiếp!`;
+      }
+      return;
+    }
+
     if (route.params.roomId) {
       const targetId = String(route.params.roomId).toUpperCase();
-      if (!mp.activeRoom || mp.activeRoom.id !== targetId) {
-        try {
-          const room = await mp.fetchRoom(targetId);
-          // Tự động đưa người chơi vào tiếp tục trận nếu phòng đang PLAYING và mình ngồi trong đó!
-          if (room.status === 'PLAYING' && room.slots.some((s) => s.kind === 'HUMAN' && String(s.userId) === myUserId.value)) {
-            playingRoom.value = room;
-            notice.value = `🔄 Đã tự động kết nối lại vào trận #${room.id} đang đánh dở!`;
-          }
-        } catch {
-          router.replace('/dau-online');
+      try {
+        const room = await mp.fetchRoom(targetId);
+        if (room.status === 'PLAYING' && isMySeatedRoom(room) && !manuallyMinimized.value && !playingRoom.value) {
+          playingRoom.value = room;
+          notice.value = `🔄 Đã tự động vào lại trận #${room.id} đang đánh dở!`;
         }
-      }
-    } else if (!playingRoom.value) {
-      // Nếu vừa đăng nhập trên thiết bị mới mà tài khoản đang đánh dở trận Online -> tự mở lại ngay!
-      const active = await mp.fetchMyActiveRoom();
-      if (active?.room?.id) {
-        router.replace(`/dau-online/${active.room.id}`);
-        if (active.room.status === 'PLAYING') {
-          playingRoom.value = active.room;
-          notice.value = `🔄 Thiết bị này đã tiếp quản tài khoản và vào thẳng trận #${active.room.id} đang diễn ra!`;
-        }
+      } catch {
+        router.replace('/dau-online');
       }
     }
   } catch (err) {
@@ -460,7 +488,13 @@ async function handleStartMatch() {
 
 async function handleLeaveRoom() {
   if (!activeRoom.value) return;
+  if (activeRoom.value.status === 'PLAYING' && mySlot.value && !mp.isSpectating) {
+    if (!window.confirm('Trận đấu ĐANG DIỄN RA! Bạn có chắc muốn RỜI HẲN trận này (Bot AI sẽ đánh thay)? Nếu chỉ muốn quay lại đánh tiếp, hãy bấm Hủy rồi bấm nút "⚔️ VÀO ĐÁNH TIẾP NGAY"!')) {
+      return;
+    }
+  }
   const rid = activeRoom.value.id;
+  manuallyMinimized.value = false;
   playingRoom.value = null;
   await mp.leaveRoom(rid);
   router.replace('/dau-online');
@@ -546,9 +580,16 @@ async function onOnlineMatchEnd(result) {
 }
 
 function exitBattleToRoom() {
+  const wasPlaying = playingRoom.value;
   playingRoom.value = null;
+  manuallyMinimized.value = Boolean(wasPlaying && wasPlaying.status === 'PLAYING' && !mp.isSpectating);
   mp.fetchSeason().catch(() => {});
-  if (mp.isSpectating) handleLeaveRoom();
+  if (mp.isSpectating) {
+    handleLeaveRoom();
+  } else if (wasPlaying && wasPlaying.status === 'PLAYING') {
+    mp.fetchRoom(wasPlaying.id).catch(() => {});
+    notice.value = `📌 Đã tạm thu gọn trận #${wasPlaying.id} — trận VẪN ĐANG CHẠY! Bấm nút "⚔️ VÀO ĐÁNH TIẾP NGAY" bất cứ lúc nào.`;
+  }
 }
 
 function updateConquestControls(next) { conquestControls.value = next; saveControlProfiles(next); }
@@ -756,7 +797,18 @@ onBeforeUnmount(() => {
             </article>
           </div>
 
-          <div class="room-cta-bar">
+          <!-- BANNER VÀO LẠI TRẬN ĐANG CHẠY NẾU NGƯỜI CHƠI TẠM THU GỌN -->
+          <div v-if="activeRoom.status === 'PLAYING'" class="resume-live-banner">
+            <div>
+              <b>🔥 TRẬN ĐẤU #{{ activeRoom.id }} ĐANG DIỄN RA TRỰC TIẾP!</b>
+              <small>Ghế chiến đấu của bạn vẫn được giữ nguyên — bấm nút bên phải để vào tiếp tục điều quân ngay.</small>
+            </div>
+            <button class="button button-primary start-go" @click="handleResumeRoom(activeRoom.id)">
+              <Swords :size="18" /> VÀO ĐÁNH TIẾP NGAY!
+            </button>
+          </div>
+
+          <div v-else class="room-cta-bar">
             <button v-if="mySlot" class="button ready-btn" :class="mySlot.ready ? 'button-secondary' : 'button-primary'" @click="handleToggleReady">
               <CheckCircle2 :size="18" /> {{ mySlot.ready ? 'Hủy Sẵn Sàng' : '✅ BẤM SẴN SÀNG!' }}
             </button>
@@ -940,7 +992,10 @@ onBeforeUnmount(() => {
               </div>
 
               <div class="room-item-btns">
-                <button v-if="r.status === 'WAITING'" class="button button-primary" @click="handleJoinRoom(r.id)">
+                <button v-if="r.status === 'PLAYING' && isMySeatedRoom(r)" class="button button-primary" @click="handleResumeRoom(r.id)">
+                  ⚔️ Vào Đánh Tiếp!
+                </button>
+                <button v-else-if="r.status === 'WAITING'" class="button button-primary" @click="handleJoinRoom(r.id)">
                   ⚔️ Tham chiến
                 </button>
                 <button v-else class="button button-spectate" @click="handleSpectateRoom(r.id)">
@@ -1059,6 +1114,9 @@ onBeforeUnmount(() => {
 .ready-pill.ok{background:#143020;border-color:#53c47f;color:#9df5bd}
 
 .room-cta-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid #3f3526}
+.resume-live-banner{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:11px;background:linear-gradient(125deg,#42290a,#241708);border:2px solid #f5c852;color:#fff2bd}
+.resume-live-banner b{display:block;font-size:.94rem}
+.resume-live-banner small{color:#e6d39c;font-size:.78rem}
 .ready-btn,.start-go{min-height:44px;padding:10px 18px;font-weight:800;font-size:.9rem}
 .wait-host-note{color:#c9b898;font-size:.84rem}
 

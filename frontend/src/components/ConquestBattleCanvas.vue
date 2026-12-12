@@ -86,6 +86,8 @@ const bannerText = ref('');
 const incomingDrawOffer = ref(null); // { fromName, fromFactionId }
 const outgoingDrawPending = ref(false);
 const mobileRatioIdx = ref(1);
+const showTouchDock = ref(typeof window !== 'undefined' && (window.innerWidth <= 1024 || 'ontouchstart' in window));
+const zoomLevel = ref(1); // 1.0 | 1.35 | 1.7 cho điện thoại muốn phóng to xem kỹ!
 
 // Tọa độ thế giới rộng 3200×1800, nhưng buffer pixel tối ưu theo màn hình (1440×810 → 1920×1080) giúp giảm 70% tải GPU & đạt 60fps tuyệt đối!
 const W = 3200;
@@ -158,10 +160,10 @@ function measureAndCacheNodeLabel(node) {
   const tierInfo = CITY_TIER_RULES[node.tier] || CITY_TIER_RULES.HUYEN_THANH;
   node.labelText = `${tierInfo.icon} ${node.short}`;
   if (cachedCtx) {
-    cachedCtx.font = node.tier === 'DO_THANH' ? 'bold 19px sans-serif' : 'bold 17px sans-serif';
+    cachedCtx.font = node.tier === 'DO_THANH' ? '900 28px system-ui, sans-serif' : '800 25px system-ui, sans-serif';
     node.labelWidth = cachedCtx.measureText(node.labelText).width;
   } else {
-    node.labelWidth = node.labelText.length * 10.5;
+    node.labelWidth = node.labelText.length * 15;
   }
 }
 
@@ -1214,6 +1216,7 @@ function broadcastOnlineSnapshot() {
       })),
       convoys: state.convoys.map((c) => ({
         id: c.id, ownerId: c.ownerId, color: c.color, isBandit: c.isBandit, edgeKey: c.edgeKey,
+        fromCode: c.fromCode, toCode: c.toCode, isReinforce: Boolean(c.isReinforce),
         x: Math.round(c.x), y: Math.round(c.y), tx: Math.round(c.tx), ty: Math.round(c.ty),
         troops: c.troops, speed: c.speed, attackBonus: c.attackBonus, phase: c.phase,
       })),
@@ -1264,7 +1267,12 @@ function applyOnlineSnapshot(snap) {
       state.nodes.splice(i, 1);
     }
   }
-  state.convoys = (snap.convoys || []).map((c) => ({ ...c, healedAtRelays: new Set() }));
+  state.convoys = (snap.convoys || []).map((c) => ({
+    ...c,
+    healedAtRelays: new Set(),
+    dustTimer: 0.25,
+    volleyTimer: 0.5,
+  }));
   state.barricades = snap.barricades || [];
   state.customRoads = snap.customRoads || [];
   state.roadProjects = snap.roadProjects || [];
@@ -1972,42 +1980,45 @@ function drawCitadel(ctx, node, faction) {
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = node.tier === 'DO_THANH' ? '900 32px system-ui, sans-serif' : '900 27px system-ui, sans-serif';
-  ctx.lineWidth = 4.5;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-  ctx.strokeText(String(Math.floor(node.troops)), x, y - 5);
+  ctx.font = node.tier === 'DO_THANH' ? '900 48px system-ui, sans-serif' : '900 40px system-ui, sans-serif';
+  ctx.lineWidth = 6.5;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+  ctx.strokeText(String(Math.floor(node.troops)), x, y - 8);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(String(Math.floor(node.troops)), x, y - 5);
+  ctx.fillText(String(Math.floor(node.troops)), x, y - 8);
 
   const regen = node.cachedRegen || 0;
-  ctx.font = 'bold 14.5px system-ui, sans-serif';
-  ctx.fillStyle = isBandit ? '#ffd285' : '#ffe9ae';
+  ctx.font = '800 21px system-ui, sans-serif';
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
   const subLabel = node.tier === 'DOANH_TRAI_TAM' && typeof node.tempTimer === 'number'
     ? `+${regen}/s · ${Math.ceil(node.tempTimer)}s`
     : (isBandit ? `🏴+${regen}/s` : faction ? `+${regen}/s` : 'Trung lập');
-  ctx.fillText(subLabel, x, y + 17);
+  ctx.strokeText(subLabel, x, y + 23);
+  ctx.fillStyle = isBandit ? '#ffd285' : '#ffefad';
+  ctx.fillText(subLabel, x, y + 23);
 
-  // Dùng độ rộng nhãn đã cache sẵn (chữ lớn rõ ràng trên cả điện thoại lẫn máy tính!)
-  const tw = node.labelWidth || 105;
-  const tagY = y + r + 21;
-  ctx.fillStyle = 'rgba(10, 8, 6, 0.92)';
-  ctx.strokeStyle = isBandit ? '#d98c2b' : faction ? `${faction.color}ee` : '#6e624d';
-  ctx.lineWidth = 1.6;
-  ctx.fillRect(x - tw / 2 - 10, tagY - 13, tw + 20, 26);
-  ctx.strokeRect(x - tw / 2 - 10, tagY - 13, tw + 20, 26);
-  ctx.font = node.tier === 'DO_THANH' ? 'bold 19px system-ui, sans-serif' : 'bold 17px system-ui, sans-serif';
-  ctx.fillStyle = '#fff5da';
+  // Nhãn tên thành to, sắc nét, dễ đọc trên cả điện thoại và máy tính!
+  const tw = node.labelWidth || 150;
+  const tagY = y + r + 28;
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
+  ctx.strokeStyle = isBandit ? '#d98c2b' : faction ? `${faction.color}ff` : '#7d6f56';
+  ctx.lineWidth = 2.4;
+  ctx.fillRect(x - tw / 2 - 14, tagY - 19, tw + 28, 38);
+  ctx.strokeRect(x - tw / 2 - 14, tagY - 19, tw + 28, 38);
+  ctx.font = node.tier === 'DO_THANH' ? '900 28px system-ui, sans-serif' : '800 25px system-ui, sans-serif';
+  ctx.fillStyle = '#fff7de';
   ctx.fillText(node.labelText, x, tagY);
 
   if (node.wounded > 0) {
-    ctx.font = 'bold 11px sans-serif';
+    ctx.font = '800 20px system-ui, sans-serif';
     ctx.fillStyle = '#8ef5b3';
-    ctx.fillText(`🏥+${node.wounded}`, x + r + 24, y);
+    ctx.fillText(`🏥+${node.wounded}`, x + r + 40, y);
   }
 
   if (node.stationedIcons) {
-    ctx.font = '17px Segoe UI Emoji, sans-serif';
-    ctx.fillText(node.stationedIcons, x, y - r - 13);
+    ctx.font = '26px Segoe UI Emoji, sans-serif';
+    ctx.fillText(node.stationedIcons, x, y - r - 18);
   }
 
   // Vẽ nòng Đại Bác / Pháo Thạch xoay theo địch trên Đô Thành & Quan Ải + vòng tầm bắn khi trỏ vào!
@@ -2065,42 +2076,42 @@ function drawMarchingArmy(ctx, c) {
     const sy = c.y + uy * lx + py * ly;
 
     ctx.beginPath();
-    ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+    ctx.arc(sx, sy, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(sx + ux * 2, sy + uy * 2);
-    ctx.lineTo(sx + ux * 9, sy + uy * 9);
+    ctx.moveTo(sx + ux * 3, sy + uy * 3);
+    ctx.lineTo(sx + ux * 13, sy + uy * 13);
     ctx.stroke();
   }
 
-  const wave = Math.sin(state.elapsed * 9 + c.phase) * 2.5;
+  const wave = Math.sin(state.elapsed * 9 + c.phase) * 3;
   ctx.strokeStyle = '#f5dc99';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(c.x, c.y + 2); ctx.lineTo(c.x, c.y - 19); ctx.stroke();
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(c.x, c.y + 3); ctx.lineTo(c.x, c.y - 28); ctx.stroke();
 
   ctx.fillStyle = c.color;
   ctx.beginPath();
-  ctx.moveTo(c.x, c.y - 19);
-  ctx.lineTo(c.x + 14, c.y - 15 + wave * 0.5);
-  ctx.lineTo(c.x, c.y - 10);
+  ctx.moveTo(c.x, c.y - 28);
+  ctx.lineTo(c.x + 20, c.y - 22 + wave * 0.5);
+  ctx.lineTo(c.x, c.y - 14);
   ctx.closePath();
   ctx.fill();
 
   const badgeTxt = c.isBandit ? `🏴${c.troops}` : String(c.troops);
-  const bw = Math.max(38, badgeTxt.length * 12 + 16);
-  ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
+  const bw = Math.max(58, badgeTxt.length * 18 + 24);
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.95)';
   ctx.strokeStyle = c.attackBonus > 0.18 ? '#ffd86b' : c.color;
-  ctx.lineWidth = 2;
-  ctx.fillRect(c.x - bw / 2, c.y - 44, bw, 24);
-  ctx.strokeRect(c.x - bw / 2, c.y - 44, bw, 24);
+  ctx.lineWidth = 2.8;
+  ctx.fillRect(c.x - bw / 2, c.y - 64, bw, 36);
+  ctx.strokeRect(c.x - bw / 2, c.y - 64, bw, 36);
 
-  ctx.font = '900 17.5px system-ui, sans-serif';
+  ctx.font = '900 28px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(badgeTxt, c.x, c.y - 32);
+  ctx.fillText(badgeTxt, c.x, c.y - 46);
 }
 
 function drawBarricade(ctx, b) {
@@ -2122,15 +2133,15 @@ function drawBarricade(ctx, b) {
   ctx.stroke();
   ctx.restore();
 
-  ctx.font = 'bold 12px sans-serif';
+  ctx.font = '900 22px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(16, 12, 8, 0.9)';
+  ctx.fillStyle = 'rgba(12, 9, 6, 0.94)';
   ctx.strokeStyle = b.color;
-  ctx.lineWidth = 1.5;
-  ctx.fillRect(b.x - 42, b.y - 34, 84, 18);
-  ctx.strokeRect(b.x - 42, b.y - 34, 84, 18);
+  ctx.lineWidth = 2.2;
+  ctx.fillRect(b.x - 66, b.y - 48, 132, 30);
+  ctx.strokeRect(b.x - 66, b.y - 48, 132, 30);
   ctx.fillStyle = '#ffe585';
-  ctx.fillText(`🚧 ${b.hp} · ${Math.ceil(b.timer)}s`, b.x, b.y - 22);
+  ctx.fillText(`🚧 ${b.hp} · ${Math.ceil(b.timer)}s`, b.x, b.y - 26);
 }
 
 function render() {
@@ -2348,14 +2359,15 @@ function render() {
   // 11b. Thiên nhiên sống động theo vùng đất
   drawAmbientLife(ctx, state.ambient, state.elapsed);
 
-  // 12. Thông báo nổi trên bản đồ
+  // 12. Thông báo nổi trên bản đồ (chữ lớn rõ ràng!)
   for (let i = 0; i < state.floats.length; i += 1) {
     const fl = state.floats[i];
     ctx.globalAlpha = Math.min(1, fl.life / 0.5);
-    ctx.font = 'bold 16px sans-serif';
+    ctx.font = '900 26px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#000000cc';
-    ctx.fillText(fl.text, fl.x + 1.5, fl.y + 1.5);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#000000dd';
+    ctx.strokeText(fl.text, fl.x, fl.y);
     ctx.fillStyle = fl.color;
     ctx.fillText(fl.text, fl.x, fl.y);
   }
@@ -2730,6 +2742,10 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  // Lưu ngay snapshot mới nhất lên server trước khi rời màn hình để người chơi/thiết bị mới vào đánh tiếp y nguyên!
+  if (isOnline.value && props.onlineCtx?.isHost && !isSpectator.value && !matchEnded.value && state) {
+    broadcastOnlineSnapshot();
+  }
   if (unsubMp) { unsubMp(); unsubMp = null; }
   if (releaseFocus) { releaseFocus(); releaseFocus = null; }
   if (rafId) window.cancelAnimationFrame(rafId);
@@ -2748,19 +2764,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <Teleport to="body">
   <section ref="shellRef" class="conquest-fullscreen" :class="{ 'pseudo-fs': isPseudoFullscreen }" role="dialog" aria-modal="true">
-    <canvas
-      ref="canvasRef"
-      class="conquest-canvas"
-      @pointerdown="onPointerDown"
-      @pointermove="onPointerMove"
-      @pointerup="onPointerUp"
-      @wheel="onCanvasWheel"
-      @auxclick.prevent
-      @contextmenu.prevent
-    />
-
-    <!-- THANH HUD NỔI MỎNG 1 DÒNG (BỎ backdrop-filter ĐỂ ĐẠT 60FPS TUYỆT ĐỐI!) -->
+    <!-- TẦNG 1: THANH HUD GỌN TÁCH BIỆT HOÀN TOÀN (KHÔNG BAO GIỜ CHE MÉP TRÊN BẢN ĐỒ!) -->
     <header class="floating-hud">
       <div class="factions-strip">
         <div v-for="f in hud.factions" :key="f.id" class="f-pill" :class="{ dead: f.eliminated }" :style="{ '--fc': f.color }">
@@ -2815,26 +2821,50 @@ onBeforeUnmount(() => {
         <button v-if="!isSpectator && !isOnline" class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Chiến báo trận đánh" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Luật chơi & Phím đang dùng" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
+        <button class="ctrl-btn" tabindex="-1" title="Phóng to / thu nhỏ bản đồ" @click="zoomLevel = zoomLevel >= 1.6 ? 1 : Number((zoomLevel + 0.35).toFixed(2))">
+          🔍{{ Math.round(zoomLevel * 100) }}%
+        </button>
+        <button v-if="!isSpectator" class="ctrl-btn" tabindex="-1" title="Ẩn/Hiện thanh nút chạm đáy màn hình" @click="showTouchDock = !showTouchDock">
+          👆
+        </button>
         <button class="ctrl-btn" tabindex="-1" title="Toàn màn hình" @click="toggleFullscreen"><component :is="(isBrowserFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
         <button v-if="!isSpectator" class="ctrl-btn" tabindex="-1" :disabled="outgoingDrawPending" title="Cầu Hòa / Đình chiến chia đất theo thành đang nắm" @click="declareCeasefireDraw">
           {{ outgoingDrawPending ? '⏳ Chờ hòa' : '🤝 Hòa' }}
         </button>
-        <button class="ctrl-btn danger" tabindex="-1" @click="$emit('exit')">Thoát</button>
+        <button class="ctrl-btn danger" tabindex="-1" @click="$emit('exit')">{{ isOnline && !isSpectator ? 'Thu gọn' : 'Thoát' }}</button>
       </div>
     </header>
 
-    <!-- BANNER ĐỀ NGHỊ HÒA ĐỒNG THUẬN TỪ ĐỐI THỦ -->
-    <div v-if="incomingDrawOffer && !isSpectator" class="draw-offer-banner">
-      <span>🤝 <b>{{ incomingDrawOffer.fromName }}</b> đề nghị ĐÌNH CHIẾN / HÒA và chia đất theo thành đang chiếm!</span>
-      <div class="draw-offer-btns">
-        <button class="ctrl-btn gold" @click="respondDrawOffer(true)">✅ Đồng ý Hòa</button>
-        <button class="ctrl-btn danger" @click="respondDrawOffer(false)">❌ Từ chối</button>
+    <!-- TẦNG 2: KHUNG CHIẾN TRƯỜNG 100% KHÔNG BỊ CHE (HỖ TRỢ ZOOM CUỘN MƯỢT!) -->
+    <div class="canvas-viewport" :class="{ zoomed: zoomLevel > 1 }">
+      <div class="canvas-zoom-box" :style="{ width: `${zoomLevel * 100}%`, height: `${zoomLevel * 100}%` }">
+        <canvas
+          ref="canvasRef"
+          class="conquest-canvas"
+          @pointerdown="onPointerDown"
+          @pointermove="onPointerMove"
+          @pointerup="onPointerUp"
+          @wheel="onCanvasWheel"
+          @auxclick.prevent
+          @contextmenu.prevent
+        />
       </div>
+
+      <!-- BANNER ĐỀ NGHỊ HÒA ĐỒNG THUẬN TỪ ĐỐI THỦ -->
+      <div v-if="incomingDrawOffer && !isSpectator" class="draw-offer-banner">
+        <span>🤝 <b>{{ incomingDrawOffer.fromName }}</b> đề nghị ĐÌNH CHIẾN / HÒA và chia đất theo thành đang chiếm!</span>
+        <div class="draw-offer-btns">
+          <button class="ctrl-btn gold" @click="respondDrawOffer(true)">✅ Đồng ý Hòa</button>
+          <button class="ctrl-btn danger" @click="respondDrawOffer(false)">❌ Từ chối</button>
+        </div>
+      </div>
+
+      <div v-if="bannerText" class="stage-banner">{{ bannerText }}</div>
     </div>
 
-    <!-- THANH ĐIỀU KHIỂN CẢM ỨNG TIỆN LỢI CHO ĐIỆN THOẠI & MÁY TÍNH BẢNG -->
-    <div v-if="!isSpectator && primaryMobileFid && !matchEnded" class="touch-dock">
+    <!-- TẦNG 3: THANH ĐIỀU KHIỂN CẢM ỨNG TÁCH BIỆT Ở ĐÁY (KHÔNG CHE THÀNH PHÍA DƯỚI!) -->
+    <div v-if="showTouchDock && !isSpectator && primaryMobileFid && !matchEnded" class="touch-dock">
       <div class="ratio-dock">
         <button
           v-for="(r, idx) in CONQUEST_CONSTANTS.SEND_RATIOS"
@@ -2851,8 +2881,6 @@ onBeforeUnmount(() => {
         <button @click="triggerTouchCmd('useItem')">⚡ Vật phẩm</button>
       </div>
     </div>
-
-    <div v-if="bannerText" class="stage-banner">{{ bannerText }}</div>
 
     <!-- MODAL CÀI ĐẶT 3 KIỂU ĐIỀU KHIỂN & TÙY CHỈNH TỪNG NÚT -->
     <ConquestControlModal
@@ -2909,24 +2937,28 @@ onBeforeUnmount(() => {
       </div>
     </div>
   </section>
+  </Teleport>
 </template>
 
 <style scoped>
-.conquest-fullscreen{position:fixed;inset:0;z-index:140;width:100vw;height:100vh;height:100dvh;background:#0c0a07;color:#f5e5c2;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none}
-.conquest-fullscreen.pseudo-fs{z-index:9999;width:100dvw;height:100dvh}
+.conquest-fullscreen{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;background:#0c0a07;color:#f5e5c2;overflow:hidden;user-select:none;-webkit-user-select:none}
+.conquest-fullscreen.pseudo-fs{z-index:99999;width:100dvw;height:100dvh}
+.canvas-viewport{position:relative;width:100%;height:100%;min-height:0;overflow:hidden;background:#0c0a07}
+.canvas-viewport.zoomed{overflow:auto;-webkit-overflow-scrolling:touch}
+.canvas-zoom-box{position:relative;min-width:100%;min-height:100%}
 .conquest-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;touch-action:none}
 
-.floating-hud{position:absolute;top:6px;left:8px;right:8px;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;pointer-events:none}
-.factions-strip{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;max-width:100%;pointer-events:auto}
-.f-pill{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 9px;border-radius:8px;border:1px solid color-mix(in srgb,var(--fc) 60%,#443a2b);border-left:4px solid var(--fc);background:rgba(18,14,10,.92);white-space:nowrap;font-size:.8rem;flex-shrink:0}
+.floating-hud{position:relative;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 8px;background:#14100b;border-bottom:1px solid #4a3d29}
+.factions-strip{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;max-width:100%}
+.f-pill{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 9px;border-radius:8px;border:1px solid color-mix(in srgb,var(--fc) 60%,#443a2b);border-left:4px solid var(--fc);background:#1b1610;white-space:nowrap;font-size:.82rem;flex-shrink:0}
 .spec-pill{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border-radius:8px;background:#1a2b42;border:1px solid #6bb6f5;color:#d0ebff;font-size:.76rem;font-weight:800;white-space:nowrap}
-.draw-offer-banner{position:absolute;left:50%;top:54px;transform:translateX(-50%);z-index:26;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 20px);padding:10px 16px;border-radius:12px;background:rgba(28,20,10,.96);border:2px solid #f5cc58;color:#fff2bd;font-size:.86rem;box-shadow:0 8px 24px #000b}
+.draw-offer-banner{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:26;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 20px);padding:10px 16px;border-radius:12px;background:rgba(28,20,10,.96);border:2px solid #f5cc58;color:#fff2bd;font-size:.86rem;box-shadow:0 8px 24px #000b}
 .draw-offer-btns{display:flex;gap:8px}
-.touch-dock{position:absolute;left:50%;bottom:max(8px,env(safe-area-inset-bottom));transform:translateX(-50%);z-index:22;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 12px);padding:5px 8px;border-radius:12px;background:rgba(16,12,8,.88);border:1px solid #5e4e35}
+.touch-dock{position:relative;z-index:22;display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center;padding:5px 8px calc(5px + env(safe-area-inset-bottom));background:#14100b;border-top:1px solid #4a3d29}
 .ratio-dock,.cmd-dock{display:flex;gap:4px;flex-wrap:wrap}
-.ratio-dock button,.cmd-dock button{min-height:34px;padding:4px 9px;border-radius:7px;border:1px solid #5f4f36;background:#221b13;color:#f5e4be;font-size:.76rem;font-weight:800;cursor:pointer;white-space:nowrap}
+.ratio-dock button,.cmd-dock button{min-height:36px;padding:5px 10px;border-radius:8px;border:1px solid #5f4f36;background:#221b13;color:#f5e4be;font-size:.8rem;font-weight:800;cursor:pointer;white-space:nowrap}
 .ratio-dock button.active{border-color:#f5c852;background:#44310f;color:#fff4be}
-@media(max-width:768px){.hide-sm,.biome-pill{display:none}.f-pill{height:30px;font-size:.74rem}.ctrl-btn{height:30px;padding:0 7px;font-size:.72rem}.touch-dock{padding:4px 6px}.ratio-dock button,.cmd-dock button{min-height:32px;padding:3px 7px;font-size:.72rem}}
+@media(max-width:768px){.hide-sm,.biome-pill{display:none}.f-pill{height:30px;font-size:.76rem}.ctrl-btn{height:30px;padding:0 7px;font-size:.74rem}.touch-dock{padding:4px 6px calc(4px + env(safe-area-inset-bottom))}.ratio-dock button,.cmd-dock button{min-height:34px;padding:4px 8px;font-size:.76rem}}
 .f-pill.dead{opacity:.36}
 .f-pill>i{width:7px;height:7px;border-radius:50%;background:var(--fc);flex-shrink:0}
 .f-name{color:#f8e6bd;overflow:hidden;text-overflow:ellipsis;max-width:120px}
