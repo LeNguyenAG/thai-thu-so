@@ -63,10 +63,18 @@ const showHelp = ref(false);
 const showHistory = ref(false);
 const showControls = ref(false);
 const muted = ref(false);
+const isMobileDevice = ref(typeof window !== 'undefined' && (window.innerWidth <= 960 || 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0));
 const isBrowserFullscreen = ref(false);
 const isPseudoFullscreen = ref(false);
+const showTouchControls = ref(typeof window !== 'undefined' && (window.innerWidth <= 960 || 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0));
+const zoomLevel = ref(1);
 const roundEnded = ref(false);
 const bannerText = ref('');
+const isFullArena = computed(() => isBrowserFullscreen.value || isPseudoFullscreen.value || isMobileDevice.value);
+const primaryTouchSide = computed(() => activeHumanSides.value[0] || (isOnline.value ? (props.onlineCtx?.mySide || 'left') : 'left'));
+const touchInput = { active: false, pointerId: null, mode: null, x: 1200, y: 675, fireBtnHeld: false };
+let camX = 1200;
+let camY = 675;
 
 const hud = ref({
   phase: 'OPENING',
@@ -332,8 +340,12 @@ function createSideActors(sideKey, cfg, color) {
 }
 
 function initRound() {
-  const targetW = Math.min(1920, Math.max(1280, Math.round((window.innerWidth || 1600) * Math.min(window.devicePixelRatio || 1, 1.25))));
-  pixelScale = Math.min(0.8, Math.max(0.55, Math.round((targetW / W) * 40) / 40));
+  const mobile = isMobileDevice.value;
+  const dprCap = mobile ? 1.15 : 1.25;
+  const maxW = mobile ? 1360 : 1880;
+  const minW = mobile ? 960 : 1280;
+  const targetW = Math.min(maxW, Math.max(minW, Math.round((window.innerWidth || 1440) * Math.min(window.devicePixelRatio || 1, dprCap))));
+  pixelScale = Math.min(mobile ? 0.58 : 0.78, Math.max(0.42, Math.round((targetW / W) * 40) / 40));
   bufW = Math.round(W * pixelScale);
   bufH = Math.round(H * pixelScale);
 
@@ -484,8 +496,10 @@ function pushFeed(text) {
 }
 
 function spawnParticles(x, y, color, count = 14, speed = 220, debris = false) {
-  if (state.particles.length > 130) return;
-  const allow = Math.min(count, 136 - state.particles.length);
+  const maxP = isMobileDevice.value ? 66 : 130;
+  if (state.particles.length > maxP) return;
+  const effCount = isMobileDevice.value ? Math.max(4, Math.ceil(count * 0.6)) : count;
+  const allow = Math.min(effCount, maxP + 6 - state.particles.length);
   for (let i = 0; i < allow; i += 1) {
     const angle = Math.random() * Math.PI * 2;
     const spd = (0.35 + Math.random() * 0.95) * speed;
@@ -550,12 +564,12 @@ function fireSlingshot(sideObj, powerRatio = 0.75) {
     y: muzzleY,
     vx: Math.cos(angle) * speed,
     vy: Math.sin(angle) * speed,
-    radius: isPrecision ? 10 : powerRatio >= 0.8 ? 9.5 : 8,
+    radius: isPrecision ? 17 : powerRatio >= 0.8 ? 19 : 14,
     damage: powerRatio >= 0.8 || isPrecision ? 2 : 1,
     precision: isPrecision,
     heavy: powerRatio >= 0.8 || isPrecision,
     color: isPrecision ? '#ffe26a' : l.color,
-    trail: [],
+    trail: [{ x: muzzleX, y: muzzleY }],
   });
 
   l.recoil = 1;
@@ -748,11 +762,22 @@ function updateLauncherInput(sideObj, enemyObj, dt) {
   if (isArenaActionHeld(profile, 'aimUp', heldInputs)) aimDelta -= 1;
   if (isArenaActionHeld(profile, 'aimDown', heldInputs)) aimDelta += 1;
 
-  const fireHeld = isArenaActionHeld(profile, 'fire', heldInputs);
+  const fireHeld = isArenaActionHeld(profile, 'fire', heldInputs)
+    || (l.side === primaryTouchSide.value && (touchInput.fireBtnHeld || (touchInput.active && touchInput.mode === 'AIM_FIRE')));
   const mouseMoveHeld = isArenaActionHeld(profile, 'mouseMove', heldInputs);
 
-  // Di chuyển bằng chuột mượt (khi giữ Chuột Phải hoặc bật Rê chuột tự chạy theo!)
-  if (dx === 0 && dy === 0 && mouseWorld.active && (mouseMoveHeld || profile?.autoFollowMouse)) {
+  // Di chuyển bằng CẢM ỨNG ĐIỆN THOẠI (chạm & kéo bên sân mình) hoặc bằng chuột mượt!
+  if (dx === 0 && dy === 0 && l.side === primaryTouchSide.value && touchInput.active && touchInput.mode === 'MOVE') {
+    const tx = Math.max(minX, Math.min(maxX, touchInput.x));
+    const ty = Math.max(BOARD_TOP + 28, Math.min(BOARD_BOTTOM - 28, touchInput.y));
+    const mdx = tx - l.x;
+    const mdy = ty - l.y;
+    const mdist = Math.hypot(mdx, mdy);
+    if (mdist > 10) {
+      dx = mdx / mdist;
+      dy = mdy / mdist;
+    }
+  } else if (dx === 0 && dy === 0 && mouseWorld.active && (mouseMoveHeld || profile?.autoFollowMouse)) {
     const tx = Math.max(minX, Math.min(maxX, mouseWorld.x));
     const ty = Math.max(BOARD_TOP + 28, Math.min(BOARD_BOTTOM - 28, mouseWorld.y));
     const mdx = tx - l.x;
@@ -781,7 +806,13 @@ function updateLauncherInput(sideObj, enemyObj, dt) {
   l.y = Math.max(BOARD_TOP + 28, Math.min(BOARD_BOTTOM - 28, l.y + l.vy * dt));
 
   const baseAngle = l.side === 'left' ? 0 : Math.PI;
-  if (profile?.usesMouseAim && mouseWorld.active) {
+  if (l.side === primaryTouchSide.value && touchInput.active && touchInput.mode === 'AIM_FIRE') {
+    const desired = Math.atan2(touchInput.y - l.y, touchInput.x - l.x);
+    let diff = desired - baseAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    l.aimAngle = baseAngle + Math.max(-0.92, Math.min(0.92, diff));
+  } else if (profile?.usesMouseAim && mouseWorld.active) {
     const desired = Math.atan2(mouseWorld.y - l.y, mouseWorld.x - l.x);
     let diff = desired - baseAngle;
     while (diff > Math.PI) diff -= Math.PI * 2;
@@ -917,7 +948,8 @@ function buildArenaSnapshot() {
     tempCamps: state.tempCamps,
     projectiles: state.projectiles.map((p) => ({
       side: p.side, x: Math.round(p.x), y: Math.round(p.y), vx: Math.round(p.vx), vy: Math.round(p.vy),
-      radius: p.radius, precision: p.precision, color: p.color, trail: p.trail.slice(-3),
+      radius: p.radius, precision: p.precision, heavy: Boolean(p.heavy), color: p.color,
+      trail: (p.trail || []).slice(-10),
     })),
     feed: state.feed.slice(0, 10),
   };
@@ -958,7 +990,26 @@ function applyArenaState(snap) {
     const byId = Object.fromEntries((incArr || []).map((x) => [x.id, x]));
     for (const b of targetArr) {
       const s = byId[b.id];
-      if (s) { b.hp = s.hp; b.alive = s.alive; b.fallProgress = s.fallProgress; b.shieldHp = s.shieldHp; }
+      if (!s) continue;
+      const justFell = b.alive && !s.alive;
+      const justHit = b.alive && s.alive && s.hp < b.hp;
+      b.hp = s.hp;
+      b.alive = s.alive;
+      b.fallProgress = justFell ? 0.05 : s.fallProgress;
+      b.shieldHp = s.shieldHp;
+      if (justFell) {
+        b.hitShake = 1.25;
+        b.flashTimer = 0.25;
+        const big = b.type === 'GENERAL' || b.type === 'DEPOT';
+        spawnRing(b.x, b.y, b.type === 'DEPOT' ? '#ff9436' : b.type === 'GENERAL' ? '#ffcf5c' : '#ffcf88', big ? 84 : 56);
+        spawnParticles(b.x, b.y, b.type === 'DEPOT' ? '#ff9130' : '#d6a45c', big ? 16 : 10, big ? 250 : 200, true);
+        spawnFloat(b.x, b.y - 22, b.type === 'GENERAL' ? `💥 ${b.shortName || 'TƯỚNG'} NGÃ!` : b.type === 'FORT' ? '🧱 VỠ TƯỜNG!' : '🪵 NGÃ LÍNH!', '#ffe4a8');
+        playArenaSfx(b.type === 'DEPOT' ? 'fire' : b.type === 'FORT' ? 'wall_break' : b.type === 'GENERAL' ? 'clash' : 'knock', muted.value);
+      } else if (justHit) {
+        b.hitShake = 0.9;
+        b.flashTimer = 0.2;
+        spawnParticles(b.x, b.y, '#ffd178', 6, 150, true);
+      }
     }
   };
   syncBlocks(state.left.blocks, snap.leftBlocks);
@@ -972,7 +1023,11 @@ function applyArenaState(snap) {
   state.grainCrates = snap.grainCrates || [];
   state.customRoads = snap.customRoads || [];
   state.tempCamps = snap.tempCamps || [];
-  state.projectiles = snap.projectiles || [];
+  state.projectiles = (snap.projectiles || []).map((p) => ({
+    ...p,
+    radius: Math.max(13, Number(p.radius || 14)),
+    trail: Array.isArray(p.trail) ? p.trail : [{ x: p.x, y: p.y }],
+  }));
   if (snap.feed) state.feed = snap.feed;
   syncHud();
 }
@@ -982,9 +1037,39 @@ function updatePhysics(dt) {
   if (isOnlineGuest.value) {
     updateLauncherInput(state.right, state.left, dt);
     updateAmbientLife(state.ambient, W, H, state.elapsedSeconds, dt);
+    for (const sideObj of [state.left, state.right]) {
+      for (let i = 0; i < sideObj.blocks.length; i += 1) {
+        const b = sideObj.blocks[i];
+        if (!b.alive && b.fallProgress < 1) b.fallProgress = Math.min(1, b.fallProgress + dt * 3.4);
+        if (b.hitShake > 0) b.hitShake = Math.max(0, b.hitShake - dt * 5.5);
+        if (b.flashTimer > 0) b.flashTimer = Math.max(0, b.flashTimer - dt);
+      }
+    }
     for (let i = 0; i < state.projectiles.length; i += 1) {
-      state.projectiles[i].x += state.projectiles[i].vx * dt;
-      state.projectiles[i].y += state.projectiles[i].vy * dt;
+      const p = state.projectiles[i];
+      if (!p.trail) p.trail = [];
+      p.trail.push({ x: p.x, y: p.y });
+      if (p.trail.length > 14) p.trail.shift();
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+    }
+    for (let i = state.rings.length - 1; i >= 0; i -= 1) {
+      const r = state.rings[i];
+      r.life -= dt;
+      r.r += (r.maxR - r.r) * Math.min(1, dt * 11);
+      if (r.life <= 0) state.rings.splice(i, 1);
+    }
+    for (let i = state.particles.length - 1; i >= 0; i -= 1) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt;
+      if (pt.gravity) pt.vy += pt.gravity * dt;
+      pt.vx *= 0.93; pt.vy *= 0.93; pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+    for (let i = state.floats.length - 1; i >= 0; i -= 1) {
+      const fl = state.floats[i];
+      fl.y -= 32 * dt; fl.life -= dt;
+      if (fl.life <= 0) state.floats.splice(i, 1);
     }
     netAccum += dt;
     if (netAccum >= 0.05) {
@@ -1131,7 +1216,7 @@ function updatePhysics(dt) {
   for (let i = state.projectiles.length - 1; i >= 0; i -= 1) {
     const p = state.projectiles[i];
     p.trail.push({ x: p.x, y: p.y });
-    if (p.trail.length > 6) p.trail.shift();
+    if (p.trail.length > 14) p.trail.shift();
     const onRoad = state.customRoads.some((rd) => rd.side === p.side && Math.abs(p.y - rd.y) <= rd.h / 2 && p.x >= rd.x1 && p.x <= rd.x2);
     const speedBoost = onRoad ? (1 + ENGINEERING_RULES.ARENA.ROAD_SPEED_BOOST) : 1;
     p.x += p.vx * speedBoost * dt;
@@ -1395,6 +1480,20 @@ function drawSideCitadelBackdrop(ctx, sideKey, region) {
   ctx.strokeText(`🏛️ ${capital.toUpperCase()}`, 0, 0);
   ctx.fillStyle = '#ffeab0';
   ctx.fillText(`🏛️ ${capital.toUpperCase()}`, 0, 0);
+  if (!b.alive && b.fallProgress > 0.25) {
+    // Vẽ dấu ✖ đỏ gọn nổi bật trên lính/tướng vừa ngã để nhìn rõ trên cả màn hình iPhone!
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = '#ff4d42';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-12, -12); ctx.lineTo(12, 12);
+    ctx.moveTo(12, -12); ctx.lineTo(-12, 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -1405,9 +1504,19 @@ function drawWoodBlock(ctx, b) {
   const hsy = b.hitShake > 0 ? Math.cos(state.elapsedSeconds * 68 + b.y) * b.hitShake * 5 : 0;
   ctx.translate(b.x + hsx, b.y + hsy);
   if (!b.alive) {
-    ctx.globalAlpha = Math.max(0.22, 1 - b.fallProgress * 0.72);
-    ctx.rotate(b.fallDir * b.fallProgress * 1.44);
-    ctx.translate(b.fallDir * b.fallProgress * 18, b.fallProgress * 11);
+    // Hoạt ảnh Lính Ngã RÕ RÀNG: bật lùi parabol -> ngã rạp xuống đất + đám bụi + dấu ✖ đỏ!
+    const fp = Math.min(1, Math.max(0, b.fallProgress || 0));
+    const arcLift = Math.sin(fp * Math.PI) * 26;
+    const knockX = b.fallDir * fp * 30;
+    const knockY = fp * 16 - arcLift;
+    // Bụi đất dưới vị trí ngã
+    ctx.fillStyle = `rgba(215, 190, 145, ${0.38 * (1 - fp * 0.45)})`;
+    ctx.beginPath();
+    ctx.ellipse(knockX, 18, 22 + fp * 14, 9 + fp * 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.translate(knockX, knockY);
+    ctx.rotate(b.fallDir * fp * 1.52);
+    ctx.globalAlpha = Math.max(0.62, 1 - fp * 0.34);
   }
 
   const sideCol = b.side === 'left' ? props.matchConfig.left.region.color : props.matchConfig.right.region.color;
@@ -1563,6 +1672,20 @@ function drawWoodBlock(ctx, b) {
     ctx.strokeRect(sx, -b.h / 2 - 4, 8, b.h + 8);
   }
 
+  if (!b.alive && b.fallProgress > 0.25) {
+    // Vẽ dấu ✖ đỏ gọn nổi bật trên lính/tướng vừa ngã để nhìn rõ trên cả màn hình iPhone!
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = '#ff4d42';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-12, -12); ctx.lineTo(12, 12);
+    ctx.moveTo(12, -12); ctx.lineTo(-12, 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -1675,14 +1798,49 @@ function drawLauncher(ctx, l) {
   }
 }
 
+function cycleArenaZoom() {
+  zoomLevel.value = zoomLevel.value >= 1.7 ? 1 : zoomLevel.value >= 1.3 ? 1.75 : 1.38;
+}
+
+function getArenaCameraTransform() {
+  const z = Math.max(1, zoomLevel.value);
+  if (z <= 1.001) {
+    camX = W / 2;
+    camY = H / 2;
+    return { z: 1, tx: 0, ty: 0 };
+  }
+  const focusSide = primaryTouchSide.value === 'right' ? state?.right : state?.left;
+  const targetX = focusSide?.launcher ? focusSide.launcher.x + (primaryTouchSide.value === 'right' ? -240 : 240) : W / 2;
+  const targetY = focusSide?.launcher ? focusSide.launcher.y : H / 2;
+  camX += (targetX - camX) * 0.14;
+  camY += (targetY - camY) * 0.14;
+  const halfW = W / (2 * z);
+  const halfH = H / (2 * z);
+  camX = Math.max(halfW, Math.min(W - halfW, camX));
+  camY = Math.max(halfH, Math.min(H - halfH, camY));
+  return {
+    z,
+    tx: bufW / 2 - camX * pixelScale * z,
+    ty: bufH / 2 - camY * pixelScale * z,
+  };
+}
+
 function render() {
   const ctx = cachedCtx;
   if (!ctx || !state) return;
+  const { z, tx, ty } = getArenaCameraTransform();
 
-  // Blit nền 1:1 pixel (0 downscale, 60fps tuyệt đối!)
+  // Blit nền 1:1 pixel (hoặc phóng to mượt theo camera zoom cho iPhone!)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
-  ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+  if (z <= 1.001) {
+    if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
+  } else {
+    ctx.fillStyle = '#0c0a07';
+    ctx.fillRect(0, 0, bufW, bufH);
+    ctx.setTransform(z, 0, 0, z, tx, ty);
+    if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
+  }
+  ctx.setTransform(pixelScale * z, 0, 0, pixelScale * z, tx, ty);
 
   ctx.save();
   // Bỏ rung cả sa bàn — chỉ rung cục bộ đúng khối quân/công sự bị bắn trúng!
@@ -1848,34 +2006,52 @@ function render() {
   }
   ctx.globalAlpha = 1;
 
+  // ĐẠN BAY SIÊU NỔI BẬT (dải lửa + khói trắng + hào quang + mũi tên xé gió, rõ nét cả trên iPhone!)
   for (let i = 0; i < state.projectiles.length; i += 1) {
     const p = state.projectiles[i];
-    for (let t = 0; t < p.trail.length; t += 1) {
-      const pt = p.trail[t];
-      const frac = (t + 1) / (p.trail.length + 1);
-      ctx.fillStyle = p.precision
-        ? `rgba(255,226,106,${frac * 0.78})`
-        : p.heavy
-          ? `rgba(255,134,42,${frac * 0.72})`
-          : `rgba(246,214,154,${frac * 0.58})`;
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, p.radius * (0.4 + frac * 0.75), 0, Math.PI * 2); ctx.fill();
-    }
-    if (p.heavy) {
-      const ang = Math.atan2(p.vy, p.vx);
-      ctx.strokeStyle = 'rgba(255, 232, 150, 0.75)';
-      ctx.lineWidth = 2.8;
+    const r = Math.max(13, p.radius || 14);
+    const trail = p.trail || [];
+    if (trail.length >= 2) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      // Dải khói sáng ngoài cùng
+      ctx.strokeStyle = p.precision ? 'rgba(255,244,155,0.45)' : p.heavy ? 'rgba(255,148,48,0.48)' : 'rgba(255,232,186,0.42)';
+      ctx.lineWidth = r * 1.45;
       ctx.beginPath();
-      ctx.moveTo(p.x + Math.cos(ang + 2.5) * 18, p.y + Math.sin(ang + 2.5) * 18);
-      ctx.lineTo(p.x + Math.cos(ang) * 13, p.y + Math.sin(ang) * 13);
-      ctx.lineTo(p.x + Math.cos(ang - 2.5) * 18, p.y + Math.sin(ang - 2.5) * 18);
+      ctx.moveTo(trail[0].x, trail[0].y);
+      for (let t = 1; t < trail.length; t += 1) ctx.lineTo(trail[t].x, trail[t].y);
+      ctx.lineTo(p.x, p.y);
       ctx.stroke();
+      // Dải lõi lửa rực bên trong
+      ctx.strokeStyle = p.precision ? '#fff8b8' : p.heavy ? '#ff7c24' : '#ffe399';
+      ctx.lineWidth = r * 0.72;
+      ctx.beginPath();
+      const midIdx = Math.floor(trail.length / 2);
+      ctx.moveTo(trail[midIdx].x, trail[midIdx].y);
+      for (let t = midIdx + 1; t < trail.length; t += 1) ctx.lineTo(trail[t].x, trail[t].y);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+      ctx.restore();
     }
-    ctx.fillStyle = p.heavy ? '#241812' : p.color;
-    ctx.strokeStyle = p.heavy ? '#ffcf5c' : '#fff';
-    ctx.lineWidth = p.heavy ? 3 : 2;
-    ctx.beginPath(); ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#fff5bd';
-    ctx.beginPath(); ctx.arc(p.x - 2, p.y - 2, p.radius * 0.35, 0, Math.PI * 2); ctx.fill();
+    const ang = Math.atan2(p.vy || 0, p.vx || 1);
+    // Hào quang phát sáng xung quanh viên đạn
+    ctx.fillStyle = p.precision ? 'rgba(255, 232, 110, 0.42)' : p.heavy ? 'rgba(255, 112, 30, 0.48)' : 'rgba(255, 212, 128, 0.36)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, r * 1.65, 0, Math.PI * 2); ctx.fill();
+    // Vệt gió xé không khí hình chữ V phía đầu đạn
+    ctx.strokeStyle = 'rgba(255, 248, 200, 0.88)';
+    ctx.lineWidth = p.heavy ? 4 : 3;
+    ctx.beginPath();
+    ctx.moveTo(p.x + Math.cos(ang + 2.45) * (r * 1.55), p.y + Math.sin(ang + 2.45) * (r * 1.55));
+    ctx.lineTo(p.x + Math.cos(ang) * (r * 1.25), p.y + Math.sin(ang) * (r * 1.25));
+    ctx.lineTo(p.x + Math.cos(ang - 2.45) * (r * 1.55), p.y + Math.sin(ang - 2.45) * (r * 1.55));
+    ctx.stroke();
+    // Thân đạn đá lửa / pháo gang viền vàng sáng rực
+    ctx.fillStyle = p.heavy ? '#28170e' : p.color;
+    ctx.strokeStyle = p.precision ? '#fff9c4' : p.heavy ? '#ffd25a' : '#ffffff';
+    ctx.lineWidth = p.heavy ? 4 : 3;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#fff9d6';
+    ctx.beginPath(); ctx.arc(p.x - r * 0.25, p.y - r * 0.25, r * 0.4, 0, Math.PI * 2); ctx.fill();
   }
 
   // Chớp lửa đầu nòng xe bắn đá
@@ -1947,6 +2123,20 @@ function render() {
     ctx.fillText(fl.text, fl.x, fl.y);
   }
   ctx.globalAlpha = 1;
+  if (!b.alive && b.fallProgress > 0.25) {
+    // Vẽ dấu ✖ đỏ gọn nổi bật trên lính/tướng vừa ngã để nhìn rõ trên cả màn hình iPhone!
+    ctx.save();
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = '#ff4d42';
+    ctx.lineWidth = 4.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-12, -12); ctx.lineTo(12, 12);
+    ctx.moveTo(12, -12); ctx.lineTo(-12, 12);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 
@@ -2012,27 +2202,50 @@ function canvasCoords(e) {
     drawH = rect.width / canvasRatio;
     offY = (rect.height - drawH) / 2;
   }
+  const z = Math.max(1, zoomLevel.value);
+  const nx = (e.clientX - rect.left - offX) / Math.max(1, drawW);
+  const ny = (e.clientY - rect.top - offY) / Math.max(1, drawH);
   return {
-    x: ((e.clientX - rect.left - offX) / Math.max(1, drawW)) * W,
-    y: ((e.clientY - rect.top - offY) / Math.max(1, drawH)) * H,
+    x: camX + (nx - 0.5) * (W / z),
+    y: camY + (ny - 0.5) * (H / z),
   };
 }
 
 function onPointerMove(e) {
   if (!canvasRef.value) return;
+  const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+  if (isTouch) e.preventDefault();
   const pt = canvasCoords(e);
   mouseWorld.x = pt.x;
   mouseWorld.y = pt.y;
   mouseWorld.active = true;
+  if (isTouch && touchInput.active && touchInput.pointerId === e.pointerId) {
+    touchInput.x = pt.x;
+    touchInput.y = pt.y;
+  }
 }
 
 function onPointerDown(e) {
   if (!state || isModalBlocking()) return;
-  if (e.button >= 1) e.preventDefault();
+  const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+  if (isTouch || e.button >= 1) e.preventDefault();
+  try { canvasRef.value?.setPointerCapture?.(e.pointerId); } catch {}
   const pt = canvasCoords(e);
   mouseWorld.x = pt.x;
   mouseWorld.y = pt.y;
   mouseWorld.active = true;
+
+  // CẢM ỨNG IPHONE/MOBILE TRỰC TIẾP: Chạm sân mình = di chuyển xe bắn đá; Chạm sân địch = ngắm + tụ lực & thả ra là BẮN!
+  if (isTouch && !isSpectator.value) {
+    const mySide = primaryTouchSide.value;
+    const isOwnHalf = mySide === 'left' ? pt.x < CENTER_X + 120 : pt.x > CENTER_X - 120;
+    touchInput.active = true;
+    touchInput.pointerId = e.pointerId;
+    touchInput.x = pt.x;
+    touchInput.y = pt.y;
+    touchInput.mode = isOwnHalf ? 'MOVE' : 'AIM_FIRE';
+    return;
+  }
 
   const mouseCode = `Mouse${e.button}`;
   heldInputs.add(mouseCode);
@@ -2044,7 +2257,22 @@ function onPointerDown(e) {
 }
 
 function onPointerUp(e) {
+  try { canvasRef.value?.releasePointerCapture?.(e.pointerId); } catch {}
+  if (touchInput.active && touchInput.pointerId === e.pointerId) {
+    touchInput.active = false;
+    touchInput.pointerId = null;
+    touchInput.mode = null;
+  }
   heldInputs.delete(`Mouse${e.button}`);
+}
+
+function onPointerCancel(e) {
+  if (touchInput.active && touchInput.pointerId === e.pointerId) {
+    touchInput.active = false;
+    touchInput.pointerId = null;
+    touchInput.mode = null;
+  }
+  touchInput.fireBtnHeld = false;
 }
 
 function onCanvasWheel(e) {
@@ -2170,9 +2398,9 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-  <section ref="shellRef" class="arena-fullscreen" :class="{ 'pseudo-fs': isPseudoFullscreen }" role="dialog" aria-modal="true">
-    <!-- THANH HUD TÁCH BIỆT Ở HÀNG 1 (KHÔNG BAO GIỜ CHE CANVAS!) -->
-    <header class="floating-topbar">
+  <section ref="shellRef" class="arena-fullscreen" :class="{ 'pseudo-fs': isPseudoFullscreen, 'immersive-arena': isFullArena }" role="dialog" aria-modal="true">
+    <!-- CHẾ ĐỘ THƯỜNG TRÊN PC: THANH HUD TÁCH BIỆT Ở HÀNG 1 (ẨN KHI BẬT FULL SCREEN HOẶC TRÊN IPHONE!) -->
+    <header v-if="!isFullArena" class="floating-topbar">
       <div class="side-pill left" :style="{ '--sc': matchConfig.left.region.color }">
         <b>{{ matchConfig.left.region.short }}</b>
         <span><Swords :size="11" />{{ hud.leftAlive }}</span>
@@ -2199,7 +2427,8 @@ onBeforeUnmount(() => {
         <button class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="12" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Chiến báo trực tiếp" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="12" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Phím đang dùng & Luật" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="12" /></button>
-        <button class="ctrl-btn" tabindex="-1" title="Toàn màn hình" @click="toggleFullscreen"><component :is="isBrowserFullscreen ? Minimize2 : Maximize2" :size="12" /></button>
+        <button class="ctrl-btn" tabindex="-1" title="Phóng to / thu nhỏ sa bàn" @click="cycleArenaZoom">🔍{{ Math.round(zoomLevel * 100) }}%</button>
+        <button class="ctrl-btn gold" tabindex="-1" title="Toàn màn hình 100%" @click="toggleFullscreen"><component :is="(isBrowserFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="12" /></button>
         <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="12" /></button>
         <button class="ctrl-btn danger" tabindex="-1" @click="$emit('exit')">Thoát</button>
       </div>
@@ -2226,10 +2455,52 @@ onBeforeUnmount(() => {
         @pointermove="onPointerMove"
         @pointerdown="onPointerDown"
         @pointerup="onPointerUp"
+        @pointercancel="onPointerCancel"
         @wheel="onCanvasWheel"
         @auxclick.prevent
         @contextmenu.prevent
       />
+
+      <!-- HUD NỔI SIÊU MẢNH TRONG SUỐT KHI FULL SCREEN / IPHONE (SA BÀN RỘNG TỐI ĐA 100%!) -->
+      <div v-if="isFullArena" class="arena-fs-overlay">
+        <div class="afs-score left" :style="{ '--sc': matchConfig.left.region.color }">
+          <b>{{ matchConfig.left.region.short }}</b>
+          <span>⚔️{{ hud.leftAlive }}</span>
+          <span>🚩{{ hud.leftTerritory }}</span>
+          <span>🌾{{ hud.leftGrain }}</span>
+        </div>
+        <div class="afs-mid">
+          <span class="afs-time">{{ hud.phase === 'OPENING' ? `⚔️${hud.openingTimer}s` : formatElapsed(hud.elapsedSeconds) }}</span>
+          <button class="afs-btn" tabindex="-1" @click="cycleArenaZoom">🔍{{ Math.round(zoomLevel * 100) }}%</button>
+          <button v-if="!isSpectator" class="afs-btn" :class="{ gold: showTouchControls }" tabindex="-1" @click="showTouchControls = !showTouchControls">🎛️</button>
+          <button class="afs-btn" tabindex="-1" @click="showHelp = !showHelp"><BookOpen :size="12" /></button>
+          <button class="afs-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="12" /></button>
+          <button v-if="!isMobileDevice" class="afs-btn" tabindex="-1" @click="toggleFullscreen"><Minimize2 :size="12" /></button>
+          <button class="afs-btn danger" tabindex="-1" @click="$emit('exit')">✕</button>
+        </div>
+        <div class="afs-score right" :style="{ '--sc': matchConfig.right.region.color }">
+          <span>🌾{{ hud.rightGrain }}</span>
+          <span>🚩{{ hud.rightTerritory }}</span>
+          <span>⚔️{{ hud.rightAlive }}</span>
+          <b>{{ matchConfig.right.region.short }}</b>
+        </div>
+      </div>
+
+      <!-- CỤM NÚT CẢM ỨNG IPHONE SIÊU GỌN GÓC DƯỚI (GIỮ BẮN + KỸ NĂNG + CÔNG BINH, CÓ NÚT ✕ TẮT!) -->
+      <div v-if="showTouchControls && !isSpectator && !roundEnded" class="arena-touch-bar">
+        <button
+          class="fire-hold-btn"
+          @pointerdown.prevent="touchInput.fireBtnHeld = true"
+          @pointerup.prevent="touchInput.fireBtnHeld = false"
+          @pointercancel.prevent="touchInput.fireBtnHeld = false"
+          @pointerleave="touchInput.fireBtnHeld = false"
+        >🔥 GIỮ BẮN</button>
+        <button @click="triggerInstantAction(primaryTouchSide, 'skill')">🛡️ Kỹ năng</button>
+        <button @click="triggerInstantAction(primaryTouchSide, 'precision')">🎯 Chuẩn</button>
+        <button @click="triggerInstantAction(primaryTouchSide, 'buildRoad')">🛤️ Đường</button>
+        <button @click="triggerInstantAction(primaryTouchSide, 'buildCamp')">🏕️ Trại</button>
+        <button class="t-close" @click="showTouchControls = false"><X :size="14" /></button>
+      </div>
     </div>
 
     <div v-if="bannerText" class="canvas-banner">{{ bannerText }}</div>
@@ -2296,10 +2567,24 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.arena-fullscreen{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e6c2;overflow:hidden;user-select:none;-webkit-user-select:none}
-.arena-fullscreen.pseudo-fs{z-index:99999;width:100dvw;height:100dvh}
-.arena-viewport{position:relative;width:100%;height:100%;min-height:0;overflow:hidden}
+.arena-fullscreen{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e6c2;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.arena-fullscreen.immersive-arena{grid-template-rows:minmax(0,1fr)}
+.arena-viewport{position:relative;width:100%;height:100%;min-height:0;overflow:hidden;background:#0c0a07}
 .arena-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;touch-action:none}
+.arena-fs-overlay{position:absolute;top:calc(5px + env(safe-area-inset-top));left:calc(6px + env(safe-area-inset-left));right:calc(6px + env(safe-area-inset-right));z-index:22;display:flex;align-items:center;justify-content:space-between;gap:5px;pointer-events:none;font-variant-numeric:tabular-nums}
+.afs-score{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:8px;background:rgba(16,12,8,.76);border:1px solid color-mix(in srgb,var(--sc) 65%,#524430);border-left:3px solid var(--sc);font-size:.72rem;color:#fff0c8;white-space:nowrap}
+.afs-score.right{border-left-width:1px;border-right:3px solid var(--sc)}
+.afs-mid{display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:8px;background:rgba(16,12,8,.78);border:1px solid rgba(196,158,86,.45);pointer-events:auto;overflow-x:auto;scrollbar-width:none}
+.afs-time{padding:0 5px;color:#ffe69e;font-weight:800;font-size:.74rem;white-space:nowrap}
+.afs-btn{display:inline-flex;align-items:center;justify-content:center;min-width:28px;height:28px;padding:0 6px;border-radius:6px;border:1px solid #63543a;background:rgba(30,23,16,.92);color:#f3e1bc;font-size:.72rem;font-weight:800;cursor:pointer;touch-action:manipulation;white-space:nowrap}
+.afs-btn.gold{border-color:#e5bd57;background:#3a2a10;color:#fff0ad}
+.afs-btn.danger{border-color:#9e443b;background:#361613;color:#ffb4aa}
+.arena-touch-bar{position:absolute;left:50%;bottom:calc(6px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:22;display:flex;align-items:center;gap:5px;max-width:calc(100dvw - 12px);overflow-x:auto;scrollbar-width:none;padding:4px 6px;border-radius:12px;background:rgba(16,12,8,.84);border:1px solid rgba(196,158,86,.5)}
+.arena-touch-bar button{min-height:36px;padding:4px 10px;border-radius:8px;border:1px solid #63533a;background:#231c14;color:#f5e5c2;font-size:.78rem;font-weight:800;cursor:pointer;white-space:nowrap;touch-action:manipulation;display:inline-flex;align-items:center;justify-content:center}
+.arena-touch-bar .fire-hold-btn{border-color:#ff9436;background:linear-gradient(180deg,#8c2c16,#5c190c);color:#fff2b8;padding:4px 14px}
+.arena-touch-bar .fire-hold-btn:active{background:#b5381b;transform:scale(.97)}
+.arena-touch-bar .t-close{border-color:#8a443c;background:#2e1613;color:#f7b0a6;padding:4px 8px}
+@media(max-width:640px){.afs-score b{display:none}}
 
 .floating-topbar{position:relative;z-index:20;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:6px;height:44px;padding:0 8px;background:linear-gradient(180deg,#1a140d,#110d08);border-bottom:1px solid #59472e;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1;overflow:hidden}
 .side-pill{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 8px;border-radius:8px;border:1px solid color-mix(in srgb,var(--sc) 60%,#4a3e2c);border-left:4px solid var(--sc);background:rgba(18,14,10,.92);font-size:.74rem;white-space:nowrap;pointer-events:auto;min-width:0;overflow-x:auto;scrollbar-width:none;font-variant-numeric:tabular-nums}

@@ -977,7 +977,7 @@ onBeforeUnmount(() => {
 .doc-list b{color:#f5dda4}
 
 /* === FULLSCREEN CHESS WAR ROOM 100% (14×12) === */
-.chess-fullscreen{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:46px minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+.chess-fullscreen{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:46px minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
 .fs-topbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 10px;background:linear-gradient(180deg,#1c160f,#120e09);border-bottom:1px solid #594930;white-space:nowrap;overflow-x:auto;scrollbar-width:none}
 .fs-sides{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden}
 .fs-chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;background:#1d1711;border:1px solid #4c402d;font-size:.75rem;flex-shrink:0}
@@ -1001,10 +1001,10 @@ onBeforeUnmount(() => {
 
 .fs-body{display:grid;grid-template-columns:minmax(0,1fr) 295px;gap:8px;padding:8px;min-height:0;overflow:hidden}
 .fs-board-stage{display:grid;place-items:center;min-height:0;min-width:0;overflow:hidden}
-.chessboard-grid{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));grid-template-rows:repeat(12,minmax(0,1fr));gap:2px;width:min(100%,calc((100vh - 60px) * 14 / 12));height:min(calc(100vh - 60px),calc((100vw - 320px) * 12 / 14));padding:5px;border-radius:10px;background:#1a140e;border:2px solid #967740;box-shadow:0 12px 32px #000c}
+.chessboard-grid{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));grid-template-rows:repeat(12,minmax(0,1fr));gap:2px;width:min(100%,calc((100dvh - 60px) * 14 / 12));height:min(calc(100dvh - 60px),calc((100dvw - 320px) * 12 / 14));padding:5px;border-radius:10px;background:#1a140e;border:2px solid #967740;box-shadow:0 12px 32px #000c;touch-action:manipulation}
 
 /* === ĐỒ HỌA ĐỊA HÌNH RÕ NÉT TỪNG LOẠI === */
-.board-cell,.mini-grid span{position:relative;border-radius:5px;display:grid;place-items:center;cursor:pointer;user-select:none;overflow:hidden}
+.board-cell,.mini-grid span{position:relative;border-radius:5px;display:grid;place-items:center;cursor:pointer;user-select:none;overflow:hidden;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .board-cell{border:1px solid rgba(255,240,200,.14);transition:box-shadow .1s ease}
 
 [data-terrain=DONG_BANG]{background:linear-gradient(145deg,#4f7339,#3c592a)}
@@ -1105,5 +1105,5 @@ onBeforeUnmount(() => {
 .log-list p[data-side=NORTH]{border-left-color:#3c86d4}
 .log-list p[data-side=SYS]{border-left-color:#e5bd57;color:#ffe79c;font-weight:700}
 
-@media(max-width:1100px){.lobby-grid,.tactics-grid{grid-template-columns:1fr}.pair-row{grid-template-columns:1fr}.vs-badge{display:none}.fs-body{grid-template-columns:1fr}.fs-sidebar{display:none}}
+@media(max-width:1100px){.lobby-grid,.tactics-grid{grid-template-columns:1fr}.pair-row{grid-template-columns:1fr}.vs-badge{display:none}.fs-body{grid-template-columns:1fr;padding:4px}.fs-sidebar{display:none}.chessboard-grid{width:min(98dvw,calc((100dvh - 60px) * 14 / 12));height:min(calc(100dvh - 60px),calc(98dvw * 12 / 14))}}
 </style>

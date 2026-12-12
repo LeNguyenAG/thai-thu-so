@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { Flag, Maximize2, Minimize2 } from '@lucide/vue';
+import { Flag, Maximize2, Minimize2, X } from '@lucide/vue';
 import { playArenaSfx } from '../data/arenaEngine.js';
 import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import { acquireFocusMode } from '../utils/activityManager.js';
@@ -32,6 +32,7 @@ const mp = useMultiplayerStore();
 const shellRef = ref(null);
 const isFullscreen = ref(false);
 const isPseudoFullscreen = ref(false);
+const showSidePanel = ref(typeof window !== 'undefined' ? window.innerWidth > 900 : true);
 const boardGrid = ref([]);
 const pieces = ref([]);
 const turnSide = ref('SOUTH');
@@ -352,6 +353,7 @@ onBeforeUnmount(() => {
         <b>🔴 {{ southSlot?.displayName }} · {{ southSlot?.regionName }}</b>
       </div>
       <div class="oc-btns">
+        <button @click="showSidePanel = !showSidePanel" title="Ẩn/Hiện bảng thông tin & kỳ phổ">📜</button>
         <button @click="toggleFull"><component :is="(isFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="14" /></button>
         <button v-if="!winner && !spectator" :disabled="outgoingDrawPending" @click="offerDraw">{{ outgoingDrawPending ? '⏳ Chờ hòa' : '🤝 Hòa' }}</button>
         <button v-if="!winner && !spectator" class="danger" @click="surrender"><Flag :size="13" /> Hàng</button>
@@ -367,7 +369,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <div class="oc-body">
+    <div class="oc-body" :class="{ 'board-only': !showSidePanel }">
       <div class="oc-board-wrap">
         <div class="oc-grid">
           <template v-for="(row, rIdx) in boardGrid" :key="rIdx">
@@ -409,9 +411,12 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <aside class="oc-sidepanel">
+      <aside v-if="showSidePanel" class="oc-sidepanel">
         <article class="card">
-          <h4>{{ spectator ? '👁️ Chế độ Khán giả (Chỉ xem)' : `Phe của bạn: ${mySide === 'SOUTH' ? '🔴 Nam (Đi trước)' : '🔵 Bắc'}` }}</h4>
+          <div class="card-head-row">
+            <h4>{{ spectator ? '👁️ Khán giả (Chỉ xem)' : `Phe: ${mySide === 'SOUTH' ? '🔴 Nam' : '🔵 Bắc'}` }}</h4>
+            <button class="oc-close-x" aria-label="Đóng bảng thông tin" @click="showSidePanel = false"><X :size="15" /></button>
+          </div>
           <p class="sub">{{ toast }}</p>
           <div v-if="forecast" class="fc">
             <b>Dự báo: -{{ forecast.damage }} HP</b> · {{ forecast.killsDefender ? '💀 ĂN QUÂN NGAY!' : `Còn ${forecast.remainingHp} HP` }}
@@ -435,9 +440,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.online-chess-shell{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden}
+.online-chess-shell{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
 .online-chess-shell.pseudo-fs{z-index:99999;width:100dvw;height:100dvh}
-.oc-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;height:46px;padding:0 10px;background:linear-gradient(180deg,#1c160f,#120e09);border-bottom:1px solid #594930;overflow-x:auto;scrollbar-width:none;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+.oc-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;height:44px;padding:0 8px;background:linear-gradient(180deg,#1c160f,#120e09);border-bottom:1px solid #594930;overflow-x:auto;scrollbar-width:none;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
 .oc-topbar::-webkit-scrollbar{display:none}
 .oc-side{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;background:#1d1711;border:1px solid #4c402d;font-size:.76rem;white-space:nowrap;flex-shrink:0}
 .oc-side.north{border-left:4px solid #3c86d4}
@@ -445,20 +450,23 @@ onBeforeUnmount(() => {
 .oc-side.active{border-color:#f2c75c;background:#352710;box-shadow:0 0 12px rgba(242,199,92,.25)}
 .chk{padding:1px 6px;border-radius:5px;background:#9e241b;color:#fff2a8;font-style:normal;font-size:.66rem;font-weight:800}
 .oc-mid{display:flex;align-items:center;gap:8px;font-size:.82rem;color:#ffe69e;white-space:nowrap;flex-shrink:0}
-.oc-mid strong{min-width:168px;text-align:center;overflow:hidden;text-overflow:ellipsis;max-width:260px}
-.ping-dot{display:inline-flex;align-items:center;justify-content:center;min-width:110px;padding:2px 7px;border-radius:999px;background:#13301f;border:1px solid #4cc47c;color:#9df5bd;font-size:.68rem;font-weight:800;font-variant-numeric:tabular-nums}
+.oc-mid strong{min-width:150px;text-align:center;overflow:hidden;text-overflow:ellipsis;max-width:240px}
+.ping-dot{display:inline-flex;align-items:center;justify-content:center;min-width:100px;padding:2px 7px;border-radius:999px;background:#13301f;border:1px solid #4cc47c;color:#9df5bd;font-size:.68rem;font-weight:800;font-variant-numeric:tabular-nums}
 .spec-badge{padding:2px 8px;border-radius:999px;background:#1a2d45;border:1px solid #6bb6f5;color:#cfeaff;font-size:.7rem;font-weight:800}
 .oc-btns{display:flex;gap:5px;flex-wrap:nowrap;flex-shrink:0}
-.oc-btns button{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 9px;border-radius:7px;border:1px solid #63533a;background:#241d15;color:#eddab4;font-size:.74rem;font-weight:700;cursor:pointer}
+.oc-btns button{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 9px;border-radius:7px;border:1px solid #63533a;background:#241d15;color:#eddab4;font-size:.74rem;font-weight:700;cursor:pointer;touch-action:manipulation}
 .oc-btns button.danger{border-color:#8a443c;color:#f5a79e}
 .draw-bar{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:8px 12px;background:#2b200e;border-bottom:2px solid #f0c254;color:#fff1b8;font-size:.84rem}
 .draw-bar button{padding:5px 11px;border-radius:7px;font-weight:800;cursor:pointer;margin-left:5px}
 .draw-bar .ok{background:#1d4a2b;border:1px solid #59d988;color:#c7ffda}
 .draw-bar .no{background:#4f1c18;border:1px solid #e06b60;color:#ffd0ca}
-.oc-body{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:8px;padding:8px;min-height:0;overflow:auto}
-.oc-board-wrap{display:grid;place-items:center;min-height:0;min-width:0;overflow:auto}
-.oc-grid{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));grid-template-rows:repeat(12,minmax(0,1fr));gap:2px;width:min(100%,calc((100dvh - 70px) * 14 / 12));height:min(calc(100dvh - 70px),calc((100vw - 310px) * 12 / 14));min-width:340px;min-height:290px;padding:5px;border-radius:10px;background:#1a140e;border:2px solid #967740}
-.oc-cell{position:relative;border-radius:4px;display:grid;place-items:center;cursor:pointer;border:1px solid rgba(255,240,200,.14);overflow:hidden}
+.oc-body{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:8px;padding:6px;min-height:0;overflow:hidden}
+.oc-body.board-only{grid-template-columns:minmax(0,1fr)}
+.oc-board-wrap{display:grid;place-items:center;min-height:0;min-width:0;overflow:auto;-webkit-overflow-scrolling:touch}
+.oc-grid{display:grid;grid-template-columns:repeat(14,minmax(0,1fr));grid-template-rows:repeat(12,minmax(0,1fr));gap:2px;width:min(100%,calc((100dvh - 64px) * 14 / 12));height:min(calc(100dvh - 64px),calc((100dvw - 24px) * 12 / 14));min-width:320px;min-height:275px;padding:4px;border-radius:10px;background:#1a140e;border:2px solid #967740;touch-action:manipulation}
+.oc-cell{position:relative;border-radius:4px;display:grid;place-items:center;cursor:pointer;border:1px solid rgba(255,240,200,.14);overflow:hidden;touch-action:manipulation}
+.card-head-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.oc-close-x{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:7px;border:1px solid #8a6e3f;background:#2b2115;color:#ffe9b5;cursor:pointer;touch-action:manipulation}
 [data-terrain=DONG_BANG]{background:linear-gradient(145deg,#4f7339,#3c592a)}
 [data-terrain=DOI]{background:radial-gradient(circle,#b09958,#6b5a2e)}
 [data-terrain=NUI]{background:linear-gradient(155deg,#8d948d,#393f3c)}
@@ -517,8 +525,8 @@ onBeforeUnmount(() => {
 .log-items p[data-side=SYS]{border-left-color:#e5bd57;color:#ffe79c;font-weight:700}
 
 @media(max-width:900px){
-  .oc-body{grid-template-columns:1fr;grid-template-rows:auto auto}
-  .oc-grid{width:min(96vw,640px);height:min(82vw,540px)}
-  .oc-sidepanel{max-height:220px}
+  .oc-body{grid-template-columns:1fr}
+  .oc-sidepanel{position:absolute;top:8px;right:8px;bottom:8px;z-index:20;width:min(310px,calc(100dvw - 16px));background:#120e09;border:1px solid #b58d46;border-radius:12px;padding:6px;box-shadow:0 12px 30px rgba(0,0,0,.85)}
+  .oc-grid{width:min(98dvw,calc((100dvh - 60px) * 14 / 12));height:min(calc(100dvh - 60px),calc(98dvw * 12 / 14))}
 }
 </style>
