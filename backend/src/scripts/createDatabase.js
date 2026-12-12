@@ -1,4 +1,5 @@
 import mysql from 'mysql2/promise';
+import { buildMysql2SslConfig } from '../config/databaseUrl.js';
 
 const config = {
   host: process.env.SETUP_DB_HOST || '127.0.0.1',
@@ -13,6 +14,9 @@ if (!/^[A-Za-z0-9_]+$/.test(config.database)) {
   process.exit(1);
 }
 
+const syntheticUrl = `mysql://${encodeURIComponent(config.user)}@${config.host}:${config.port}/${config.database}`;
+const ssl = buildMysql2SslConfig(process.env.DATABASE_URL || syntheticUrl, process.env.DB_SSL);
+
 let connection;
 try {
   connection = await mysql.createConnection({
@@ -22,6 +26,7 @@ try {
     password: config.password,
     connectTimeout: 10_000,
     charset: 'utf8mb4',
+    ...(ssl ? { ssl } : {}),
   });
 
   const escapedName = `\`${config.database}\``;

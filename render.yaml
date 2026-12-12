@@ -16,5 +16,9 @@ services:
         value: 7d
       - key: JWT_SECRET
         generateValue: true
+      - key: DB_SSL
+        value: "true"
+      # Dan chuoi ket noi TiDB Cloud / Cloud MySQL vao Render Dashboard (khong luu mat khau trong git),
+      # vi du: mysql://<user>:<pass>@gateway01.ap-southeast-1.prod.aws.tidbcloud.com:4000/thai_thu_so?sslaccept=strict
       - key: DATABASE_URL
         sync: false

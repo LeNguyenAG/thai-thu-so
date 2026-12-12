@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
+import { normalizeDatabaseUrl } from '../src/config/databaseUrl.js';
 import { INITIAL_RESOURCES, RESOURCE_TYPES, defaultBuildingsForTerrain } from '../src/services/resourceEconomy.rules.js';
 import { ensureCityMilitary } from '../src/services/military.service.js';
 import { ensureCityTalents } from '../src/services/talent.service.js';
@@ -8,7 +9,13 @@ import { processCourtWorld } from '../src/services/court.service.js';
 import { synchronizeRegionColors } from '../src/services/regionGovernance.service.js';
 import { ensureImperialTreasury } from '../src/services/imperialTreasury.service.js';
 
-const prisma = new PrismaClient();
+const normalizedDatabaseUrl = normalizeDatabaseUrl(process.env.DATABASE_URL, process.env.DB_SSL);
+if (normalizedDatabaseUrl) {
+  process.env.DATABASE_URL = normalizedDatabaseUrl;
+}
+const prisma = new PrismaClient(
+  normalizedDatabaseUrl ? { datasources: { db: { url: normalizedDatabaseUrl } } } : undefined,
+);
 
 const cities = [
   { ten: 'Lạc Dương', slug: 'lac-duong', x: 55, y: 58, terrain: 'DONG_BANG', security: 'HOA_BINH', style: 'HOC_GIA', population: 42000, grain: 240000, treasury: 95000, morale: 76 },

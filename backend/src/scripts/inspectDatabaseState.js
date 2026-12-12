@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { config as loadEnv } from 'dotenv';
 import mysql from 'mysql2/promise';
 import { Prisma } from '@prisma/client';
+import { buildMysql2SslConfig } from '../config/databaseUrl.js';
 
 loadEnv({ path: fileURLToPath(new URL('../../.env', import.meta.url)), quiet: true });
 
@@ -13,6 +14,7 @@ if (!databaseUrl) {
 
 const parsed = new URL(databaseUrl);
 const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+const ssl = buildMysql2SslConfig(databaseUrl, process.env.DB_SSL);
 let connection;
 
 try {
@@ -24,6 +26,7 @@ try {
     database,
     charset: 'utf8mb4',
     connectTimeout: 10_000,
+    ...(ssl ? { ssl } : {}),
   });
 
   const [tableRows] = await connection.query(

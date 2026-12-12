@@ -8,6 +8,7 @@ RUN npm run build
 FROM node:20-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+RUN apk add --no-cache ca-certificates openssl
 COPY backend/package*.json ./backend/
 RUN npm ci --prefix backend
 COPY backend ./backend
