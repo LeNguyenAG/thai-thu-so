@@ -1,0 +1,20 @@
+import { Router } from 'express';
+import { appointOffice, claimSite, declareRanking, getCourt, getCourtCandidates, getCourtForecast, getCourtOffice, getRankings, getStrategicSites, investigateOffice, lobbyOffice, reinforceSite } from '../controllers/imperial.controller.js';
+import { requireAuth, requireSystemRole } from '../middlewares/auth.middleware.js';
+import { asyncHandler } from '../utils/http.js';
+
+const router = Router();
+router.use(requireAuth);
+router.get('/sites', asyncHandler(getStrategicSites));
+router.post('/sites/:siteId/claim', asyncHandler(claimSite));
+router.post('/sites/:siteId/reinforce', asyncHandler(reinforceSite));
+router.get('/court', asyncHandler(getCourt));
+router.get('/court-forecast', asyncHandler(getCourtForecast));
+router.get('/court/candidates', requireSystemRole('KING', 'ADMIN'), asyncHandler(getCourtCandidates));
+router.get('/court/:officeId', asyncHandler(getCourtOffice));
+router.post('/court/:officeId/lobby', asyncHandler(lobbyOffice));
+router.patch('/court/:officeId/appoint', requireSystemRole('KING', 'ADMIN'), asyncHandler(appointOffice));
+router.post('/court/:officeId/investigate', asyncHandler(investigateOffice));
+router.get('/rankings', asyncHandler(getRankings));
+router.patch('/rankings/declaration', asyncHandler(declareRanking));
+export default router;

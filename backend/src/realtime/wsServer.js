@@ -1,0 +1,275 @@
+import crypto from 'node:crypto';
+import prisma from '../config/prisma.js';
+import { verifyToken } from '../services/auth.service.js';
+
+const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+
+const userSockets = new Map(); // userId -> Set<ClientConn>
+const allClients = new Set();
+let messageHandler = null;
+let disconnectHandler = null;
+
+export function registerWsHandlers({ onMessage, onDisconnect } = {}) {
+  messageHandler = onMessage || null;
+  disconnectHandler = onDisconnect || null;
+}
+
+function encodeWsFrame(opcode, payloadBuf) {
+  const len = payloadBuf.length;
+  let header;
+  if (len < 126) {
+    header = Buffer.alloc(2);
+    header[0] = 0x80 | opcode;
+    header[1] = len;
+  } else if (len < 65536) {
+    header = Buffer.alloc(4);
+    header[0] = 0x80 | opcode;
+    header[1] = 126;
+    header.writeUInt16BE(len, 2);
+  } else {
+    header = Buffer.alloc(10);
+    header[0] = 0x80 | opcode;
+    header[1] = 127;
+    header.writeBigUInt64BE(BigInt(len), 2);
+  }
+  return Buffer.concat([header, payloadBuf]);
+}
+
+function sendRawFrame(socket, opcode, payloadBuf = Buffer.alloc(0)) {
+  if (!socket || socket.destroyed || !socket.writable) return false;
+  try {
+    socket.write(encodeWsFrame(opcode, payloadBuf));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function sendWsEvent(clientOrSocket, type, payload = {}) {
+  const sock = clientOrSocket?.socket || clientOrSocket;
+  const text = JSON.stringify({ type, payload, ts: Date.now() });
+  return sendRawFrame(sock, 0x1, Buffer.from(text, 'utf8'));
+}
+
+export function sendToUser(userId, type, payload = {}) {
+  const set = userSockets.get(Number(userId));
+  if (!set || !set.size) return 0;
+  const buf = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type, payload, ts: Date.now() }), 'utf8'));
+  let sent = 0;
+  for (const client of set) {
+    if (!client.socket.destroyed && client.socket.writable) {
+      try {
+        client.socket.write(buf);
+        sent += 1;
+      } catch { /* ignore */ }
+    }
+  }
+  return sent;
+}
+
+export function sendToUsers(userIds, type, payload = {}, excludeUserId = null) {
+  const buf = encodeWsFrame(0x1, Buffer.from(JSON.stringify({ type, payload, ts: Date.now() }), 'utf8'));
+  const seen = new Set();
+  for (const rawId of userIds) {
+    const uid = Number(rawId);
+    if (!uid || uid === Number(excludeUserId) || seen.has(uid)) continue;
+    seen.add(uid);
+    const set = userSockets.get(uid);
+    if (!set) continue;
+    for (const client of set) {
+      if (!client.socket.destroyed && client.socket.writable) {
+        try { client.socket.write(buf); } catch { /* ignore */ }
+      }
+    }
+  }
+}
+
+export function getOnlineUserIds() {
+  const out = [];
+  for (const [uid, set] of userSockets.entries()) {
+    if (set.size > 0) out.push(uid);
+  }
+  return out;
+}
+
+function parseClientFrames(client) {
+  let buf = client.buffer;
+  while (buf.length >= 2) {
+    const firstByte = buf[0];
+    const secondByte = buf[1];
+    const opcode = firstByte & 0x0f;
+    const masked = Boolean(secondByte & 0x80);
+    let payloadLen = secondByte & 0x7f;
+    let offset = 2;
+
+    if (payloadLen === 126) {
+      if (buf.length < 4) break;
+      payloadLen = buf.readUInt16BE(2);
+      offset = 4;
+    } else if (payloadLen === 127) {
+      if (buf.length < 10) break;
+      payloadLen = Number(buf.readBigUInt64BE(2));
+      offset = 10;
+    }
+
+    // Chặn gói quá lớn (> 512 KB) để tránh DoS bộ nhớ
+    if (payloadLen > 512 * 1024) {
+      sendRawFrame(client.socket, 0x8);
+      client.socket.destroy();
+      return;
+    }
+
+    const frameLen = offset + (masked ? 4 : 0) + payloadLen;
+    if (buf.length < frameLen) break;
+
+    let payload = buf.subarray(offset + (masked ? 4 : 0), frameLen);
+    if (masked) {
+      const maskKey = buf.subarray(offset, offset + 4);
+      const unmasked = Buffer.allocUnsafe(payloadLen);
+      for (let i = 0; i < payloadLen; i += 1) {
+        unmasked[i] = payload[i] ^ maskKey[i & 3];
+      }
+      payload = unmasked;
+    }
+
+    buf = buf.subarray(frameLen);
+
+    if (opcode === 0x8) {
+      // Close frame
+      sendRawFrame(client.socket, 0x8);
+      client.socket.end();
+      break;
+    } else if (opcode === 0x9) {
+      // Ping -> Pong
+      sendRawFrame(client.socket, 0xA, payload);
+    } else if (opcode === 0xA) {
+      client.alive = true;
+    } else if (opcode === 0x1) {
+      try {
+        const parsed = JSON.parse(payload.toString('utf8'));
+        if (parsed?.type === 'PING') {
+          sendWsEvent(client, 'PONG', { clientTs: parsed.payload?.clientTs || Date.now() });
+        } else if (messageHandler) {
+          messageHandler(client, parsed);
+        }
+      } catch { /* ignore malformed json */ }
+    }
+  }
+  client.buffer = buf;
+}
+
+async function authenticateUpgrade(req) {
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname !== '/ws') return null;
+  const token = url.searchParams.get('token');
+  if (!token) return null;
+  try {
+    const payload = verifyToken(token);
+    const user = await prisma.user.findUnique({
+      where: { id: payload.sub },
+      include: {
+        assignments: {
+          where: { active: true },
+          include: { thanh: { select: { id: true, ten: true, chau: true, vungKiemSoat: true } } },
+        },
+      },
+    });
+    if (!user || !user.isActive) return null;
+    const primaryThanh = user.assignments?.[0]?.thanh || null;
+    return {
+      userId: user.id,
+      displayName: user.displayName,
+      systemRole: user.systemRole,
+      cityId: primaryThanh?.id || null,
+      cityName: primaryThanh?.ten || (user.systemRole === 'ADMIN' ? 'Đại Quản Trò' : user.systemRole === 'KING' ? 'Trung Thư Tỉnh' : 'Chưa nhận thành'),
+      regionCode: primaryThanh?.chau || primaryThanh?.vungKiemSoat || 'TU_LE',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function attachWebSocketServer(httpServer) {
+  httpServer.on('upgrade', async (req, socket) => {
+    const key = req.headers['sec-websocket-key'];
+    const upgradeHeader = String(req.headers.upgrade || '').toLowerCase();
+    if (!key || upgradeHeader !== 'websocket') {
+      socket.destroy();
+      return;
+    }
+
+    const userInfo = await authenticateUpgrade(req);
+    if (!userInfo) {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const acceptKey = crypto.createHash('sha1').update(`${key}${WS_GUID}`).digest('base64');
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\n'
+      + 'Upgrade: websocket\r\n'
+      + 'Connection: Upgrade\r\n'
+      + `Sec-WebSocket-Accept: ${acceptKey}\r\n\r\n`
+    );
+    socket.setNoDelay(true);
+
+    const client = {
+      id: crypto.randomUUID(),
+      socket,
+      user: userInfo,
+      buffer: Buffer.alloc(0),
+      alive: true,
+    };
+
+    allClients.add(client);
+    if (!userSockets.has(userInfo.userId)) userSockets.set(userInfo.userId, new Set());
+    userSockets.get(userInfo.userId).add(client);
+
+    sendWsEvent(client, 'WS_READY', {
+      user: userInfo,
+      onlineUserIds: getOnlineUserIds(),
+    });
+
+    socket.on('data', (chunk) => {
+      client.buffer = Buffer.concat([client.buffer, chunk]);
+      parseClientFrames(client);
+    });
+
+    const cleanup = () => {
+      if (!allClients.has(client)) return;
+      allClients.delete(client);
+      const set = userSockets.get(userInfo.userId);
+      if (set) {
+        set.delete(client);
+        if (set.size === 0) userSockets.delete(userInfo.userId);
+      }
+      if (disconnectHandler) disconnectHandler(client);
+    };
+
+    socket.on('close', cleanup);
+    socket.on('error', cleanup);
+  });
+
+  // Heartbeat mỗi 25s để giữ kết nối WebSocket xuyên qua Render / Koyeb / Cloudflare Proxy!
+  const heartbeat = setInterval(() => {
+    for (const client of allClients) {
+      if (!client.alive) {
+        client.socket.destroy();
+        continue;
+      }
+      client.alive = false;
+      sendRawFrame(client.socket, 0x9, Buffer.from('hb'));
+    }
+  }, 25_000);
+  heartbeat.unref?.();
+
+  return {
+    close() {
+      clearInterval(heartbeat);
+      for (const client of allClients) client.socket.destroy();
+      allClients.clear();
+      userSockets.clear();
+    },
+  };
+}

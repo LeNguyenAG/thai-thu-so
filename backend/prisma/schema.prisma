@@ -1,0 +1,1528 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum SystemRole {
+  ADMIN
+  KING
+  GOVERNOR
+  OFFICIAL
+}
+
+enum ThanhRole {
+  GOVERNOR
+  DISTRICT_MAGISTRATE
+  VILLAGE_HEAD
+  OBSERVER
+}
+
+enum LoaiDiaHinh {
+  SONG
+  DONG_BANG
+  NUI
+  RUNG
+  BIEN
+  HO
+  SA_MAC
+  DOI
+}
+
+enum TrangThaiAnNinh {
+  HOA_BINH
+  CANH_BAO
+  CHIEN_TRANH
+}
+
+enum PhongCachAI {
+  CAN_TRONG
+  NHAN_DUC
+  THAM_VONG
+  THUC_DUNG
+  CHIEN_LUOC
+  THUONG_GIA
+  HOC_GIA
+  DOC_DOAN
+}
+
+enum LoaiDiemChienLuoc {
+  MO_SAT
+  MO_DA
+  MO_MUOI
+  MO_QUY
+  RUNG_GO
+  NGU_TRUONG
+  DONG_CO
+  DUOC_LIEU
+  RUONG_MAU
+}
+
+enum TrangThaiDiemChienLuoc {
+  VO_CHU
+  TRANH_CHAP
+  KHAI_THAC
+  TAM_DUNG
+}
+
+enum TrangThaiQuanChuc {
+  DANG_NHIEM
+  KHUYET
+  BAI_NHIEM
+  TU_NHIEM
+  DA_MAT
+}
+
+enum LoaiDiaDiem {
+  DO_THANH
+  THANH_TRI
+  QUAN_AI
+  CANG_THI
+}
+
+enum TauChuongStatus {
+  CHO_XU_LY
+  DA_CHAP_THUAN
+  BI_TU_CHOI
+  CAN_BO_SUNG
+}
+
+enum MucDoTauChuong {
+  THUONG
+  QUAN_TRONG
+  KHAN_CAP
+}
+
+enum EventVisibility {
+  PUBLIC
+  CITY_ONLY
+  COURT_ONLY
+}
+
+enum LoaiTaiNguyen {
+  LUA_GAO
+  GO
+  DA
+  SAT
+  CA
+  VAI
+  MUOI
+  DUOC_LIEU
+  GIA_SUC
+  DO_GOM
+  NGOC_TRAI
+  HAI_SAN_QUY
+  DA_QUY
+  NGOC_BICH
+  TO_LUA_QUY
+  TRAM_HUONG
+  NGUA_THIEN_LY
+  HUYEN_SAT
+  BAC_THO
+  SA_KHOANG_VANG
+}
+
+enum LoaiCongTrinh {
+  NONG_TRAI
+  TRAI_GO
+  MO_DA
+  MO_SAT
+  BEN_CA
+  PHUONG_DET
+  RUONG_MUOI
+  THAO_DUOC_VIEN
+  TRANG_TRAI
+  LO_GOM
+  CHO
+  KHO_LON
+  KHU_DAN_CU
+  THUY_LOI
+  CANG_THI
+  HOC_PHU
+  TUONG_THANH
+  PHU_THAI_THU
+  NHA_DAN
+  LAU_DAI
+  QUAN_AN
+  TUU_QUAN
+  XUONG_REN
+  DOANH_TRAI
+  CHUONG_NGUA
+  Y_QUAN
+  DICH_TRAM
+  THAP_CANH
+  KHO_VU_KHI
+  XUONG_CONG_THANH
+  MO_BAC
+  MO_VANG
+  XUONG_DUC_BAC
+  LO_LUYEN_VANG
+  NHA_HO_SINH
+  TRUONG_LANG
+  QUOC_TU_GIAM
+  DE_DIEU
+  KHO_CUU_TE
+  Y_VIEN
+  THIEN_VAN_DAI
+  CONG_DUONG
+}
+
+enum BinhChung {
+  BO_BINH
+  THUONG_BINH
+  CUNG_THU
+  NO_BINH
+  KY_BINH
+  KY_XA
+  THUY_BINH
+  CONG_THANH
+  HO_VE
+}
+
+enum QuanHePhe {
+  DONG_MINH
+  TRUNG_LAP
+  THU_DICH
+}
+
+enum CapTuocVi {
+  THIEN_TU
+  VUONG
+  CONG
+  HAU
+  BA
+  TU
+  NAM
+}
+
+enum NhiemVuHanhQuan {
+  HANH_QUAN
+  DONG_QUAN
+  THU_THANH
+  CONG_THANH
+  VIEN_TRO
+  DO_THAM
+}
+
+enum TrangThaiHanhQuan {
+  CHUAN_BI
+  DANG_DI
+  DA_DEN
+  GIAO_TRANH
+  HOAN_TAT
+  HUY
+}
+
+enum TrangThaiTuyenDuong {
+  DANG_XAY
+  MO
+  DONG
+}
+
+enum TrangThaiTranDanh {
+  DU_KIEN
+  DANG_DIEN_RA
+  DA_KET_THUC
+  DA_HUY
+}
+
+enum CheDoPhanXu {
+  NGAU_NHIEN
+  ADMIN_CHON
+}
+
+enum ChuyenMonThanh {
+  CANH_TAC
+  KHAI_KHOANG
+  THU_CONG
+  QUAN_SU
+  THUONG_MAI
+  HOC_THUAT
+  HANG_HAI
+}
+
+enum LoaiNhanTai {
+  QUAN_VAN
+  QUAN_HUNG
+  THO_REN
+  HOC_GIA
+  THUONG_NHAN
+}
+
+enum LoaiThuongVu {
+  MUA_BAN
+  TRAO_DOI
+  BIEN_TANG
+  LENH_HOANG_GIA
+}
+
+enum TrangThaiThuongVu {
+  CHO_PHAN_HOI
+  TU_CHOI
+  DANG_VAN_CHUYEN
+  DA_HOAN_TAT
+  BI_CUOP
+  DA_HUY
+}
+
+enum HanhDongHoangGia {
+  BAN_THUONG
+  THU_THUE
+  XU_PHAT
+  TRUNG_THU
+}
+
+enum TrangThaiThueNam {
+  CHO_THU
+  DA_THU
+}
+
+enum TrangThaiThueTaiNguyen {
+  DA_THU
+  NO_THUE
+}
+
+model User {
+  id               String            @id @default(cuid())
+  email            String            @unique @db.VarChar(191)
+  passwordHash     String            @db.VarChar(255)
+  displayName      String            @db.VarChar(120)
+  systemRole       SystemRole        @default(GOVERNOR)
+  isActive         Boolean           @default(true)
+  assignments      ThanhAssignment[]
+  tauChuongDaGui   TauChuong[]       @relation("TauChuongAuthor")
+  tauChuongDaDuyet TauChuong[]       @relation("TauChuongReviewer")
+  adminAuditLogs   AdminAuditLog[]
+  thuongVuDeXuat   ThuongVu[]        @relation("NguoiDeXuatThuongVu")
+  tuocViSoHuu      TuocVi[]          @relation("NguoiNhanTuoc")
+  tuocViDaPhong    TuocVi[]          @relation("NguoiPhongTuoc")
+  quanHeVungDaSua  QuanHeVung[]      @relation("NguoiSuaQuanHeVung")
+  quanChuc         QuanChuc[]
+  khaiBaoXepHang   KhaiBaoXepHang[]  @relation("NguoiKhaiBao")
+  chinhSachThueDaSua ChinhSachThueHoangGia[] @relation("NguoiCapNhatChinhSachThue")
+  lichSuQuocKho    LichSuQuocKho[]   @relation("NguoiThucHienQuocKho")
+  lastActiveAt     DateTime           @default(now())
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([systemRole, isActive])
+}
+
+model Thanh {
+  id                  Int               @id @default(autoincrement())
+  slug                String            @unique @db.VarChar(120)
+  ten                 String            @unique @db.VarChar(120)
+  moTa                String?           @db.VarChar(500)
+  tenThaiThu          String?           @db.VarChar(120)
+  khuVuc              String?           @db.VarChar(120)
+  danSo               Int               @default(12000)
+  soHo                Int               @default(3000)
+  thueSuat            Decimal           @default(0.1200) @db.Decimal(5, 4)
+  khoLuong            Int               @default(80000)
+  nganKho             Int               @default(25000)
+  vang                Int               @default(250)
+  danY                Int               @default(72)
+  uyTin               Int               @default(50)
+  loaiDiaHinh         LoaiDiaHinh       @default(DONG_BANG)
+  trangThaiAnNinh     TrangThaiAnNinh   @default(HOA_BINH)
+  chau                String            @default("TU_LE") @db.VarChar(40)
+  vungKiemSoat        String            @default("TU_LE") @db.VarChar(40)
+  loaiDiaDiem         LoaiDiaDiem       @default(THANH_TRI)
+  hienNhan            Boolean           @default(false)
+  mauDanhDau          String?           @db.VarChar(20)
+  toaDoX              Float
+  toaDoY              Float
+  aiTuTri             Boolean           @default(true)
+  aiHoTroKhiVang      Boolean           @default(true)
+  phongCachAI         PhongCachAI       @default(CAN_TRONG)
+  ngayHienTai         Int               @default(1)
+  lastTickAt          DateTime?
+  assignments         ThanhAssignment[]
+  tauChuong           TauChuong[]
+  eventLogs           EventLog[]
+  dailySnapshots      DailySnapshot[]
+  taiNguyen           ThanhTaiNguyen[]
+  congTrinh           CongTrinh[]
+  thueNam             ThueNam[]
+  thueTaiNguyenNam    ThueTaiNguyenNam[]
+  lichSuQuocKho       LichSuQuocKho[]
+  nhatKyTaiNguyen     NhatKyTaiNguyen[]
+  capDoThanh          Int               @default(1)
+  kinhNghiemThanh     Int               @default(0)
+  thuNhapNam          Int               @default(0)
+  sanLuongGio         Int               @default(0)
+  doPhonVinh          Int               @default(55)
+  triAn               Int               @default(70)
+  phongThu            Int               @default(100)
+  capTuongThanh       Int               @default(1)
+  doBenTuongThanh     Int               @default(100)
+  haoPhongThu         Int               @default(0)
+  haoHoanThanhAt      DateTime?
+  chuyenMon           ChuyenMonThanh    @default(CANH_TAC)
+  capChuyenMon        Int               @default(1)
+  diemChuyenMon       Int               @default(0)
+  pheId               Int?
+  phe                 Phe?              @relation(fields: [pheId], references: [id], onDelete: SetNull)
+  daoQuan             DaoQuan[]
+  tuongLinh           TuongLinh[]
+  quanHeTuongLinh     QuanHeTuongLinh[]
+  nhatKyQuanNgu       NhatKyQuanNgu[]
+  quanDoan            QuanDoan[]
+  hanhQuanXuatPhat    HanhQuan[]        @relation("HanhQuanXuatPhat")
+  hanhQuanDich        HanhQuan[]        @relation("HanhQuanDich")
+  tranDanhTanCong     TranDanh[]        @relation("ThanhTanCong")
+  tranDanhPhongThu    TranDanh[]        @relation("ThanhPhongThu")
+  doThamXuatPhat      BaoCaoDoTham[]    @relation("DoThamXuatPhat")
+  doThamMucTieu       BaoCaoDoTham[]    @relation("DoThamMucTieu")
+  nhanTai             NhanTai[]
+  thuongVuGui         ThuongVu[]        @relation("ThuongVuGui")
+  thuongVuNhan        ThuongVu[]        @relation("ThuongVuNhan")
+  tuyenDuongA         TuyenDuong[]      @relation("TuyenDuongA")
+  tuyenDuongB         TuyenDuong[]      @relation("TuyenDuongB")
+  tuocViTrungTam      TuocVi[]
+  diemChienLuocQuanLy DiemChienLuoc[]   @relation("ThanhQuanLyDiem")
+  khaiThacDiem        KhaiThacDiem[]
+  quanChuc            QuanChuc[]
+  khaiBaoXepHang      KhaiBaoXepHang[]
+  tranPhapNghienCuu   TranPhapThanh[]
+  vatTuThuThanh       VatTuThuThanh[]
+  khoQuanKhi          KhoQuanKhi[]
+  traiQuanDuong       TraiQuanDuong[]
+  lenhCho             LenhCho[]
+  dauGiaChoBan        DauGiaCho[]       @relation("ThanhBanDauGia")
+  dauGiaChoDanDau     DauGiaCho[]       @relation("ThanhDanDauGia")
+  traGiaCho           TraGiaCho[]
+  danCu               DanCuThanh?
+  hoDanMau            HoDanMau[]
+  tuyenDinhHoDan      TuyenDinhHoDan[]
+  nhatKyDanCu         NhatKyDanCu[]
+  tinhTrangDanChung   TinhTrangDanChung?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([loaiDiaHinh])
+  @@index([trangThaiAnNinh])
+  @@index([chau])
+  @@index([vungKiemSoat])
+  @@index([aiTuTri])
+  @@index([aiHoTroKhiVang])
+  @@index([pheId])
+  @@index([chuyenMon, capChuyenMon])
+}
+
+model DanCuThanh {
+  thanhId             Int       @id
+  nongDan             Int       @default(0)
+  thoThuCong          Int       @default(0)
+  thuongNhan          Int       @default(0)
+  quanLai             Int       @default(0)
+  treEm               Int       @default(0)
+  nguoiGia            Int       @default(0)
+  danLuuTan           Int       @default(0)
+  dinhTrang           Int       @default(0)
+  tyLeConMot           Float     @default(0.18)
+  luongNhapNguCoBan   Int       @default(8)
+  dinhDaTuyenNam      Int       @default(0)
+  namTuyenDinh        Int       @default(1)
+  namCapNhat          Int       @default(1)
+  chinhSachSinhSan    String    @default("CAN_BANG") @db.VarChar(30)
+  chinhSachGiaoDuc    String    @default("CO_BAN") @db.VarChar(30)
+  dauTuGiaoDuc        Int       @default(10)
+  tyLeBietChu         Float     @default(0.18)
+  sucKhoeCongDong     Int       @default(55)
+  ngayBienDongGanNhat Int?
+  nguonDinhTrang      Json?
+  thanh               Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@index([dinhTrang])
+  @@index([namCapNhat])
+}
+
+model TuyenDinhHoDan {
+  id                  Int       @id @default(autoincrement())
+  thanhId             Int
+  maHo                String    @db.VarChar(40)
+  nguonId             String    @db.VarChar(50)
+  tenNguoi             String    @db.VarChar(120)
+  tuoi                 Int
+  namKinhTe            Int
+  binhChung            String    @default("BO_BINH") @db.VarChar(40)
+  tienNhapNgu          Int
+  thanh                Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt            DateTime   @default(now())
+
+  @@unique([thanhId, maHo, nguonId])
+  @@index([thanhId, namKinhTe])
+  @@index([thanhId, createdAt])
+}
+
+model TinhTrangDanChung {
+  thanhId             Int       @id
+  trungThanh          Int       @default(70)
+  batMan              Int       @default(10)
+  nguyCoPhanLoan      Int       @default(0)
+  biChiemDong         Boolean   @default(false)
+  chinhSachCaiTri     String    @default("ON_HOA") @db.VarChar(30)
+  vungKiemSoatTruoc   String?   @db.VarChar(40)
+  pheIdTruoc          Int?
+  ngayBiChiem         Int?
+  lucLuongNoiDay      Int       @default(0)
+  lanPhanLoan         Int       @default(0)
+  lanPhanLoanGanNhat  Int?
+  thanh               Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@index([biChiemDong, nguyCoPhanLoan])
+  @@index([batMan])
+}
+
+model HoDanMau {
+  id                  Int       @id @default(autoincrement())
+  thanhId             Int
+  maHo                String    @db.VarChar(40)
+  tenChuHo            String    @db.VarChar(120)
+  ngheNghiep          String    @db.VarChar(40)
+  soThanhVien         Int
+  soCon               Int
+  soConTrai           Int
+  soConGai            Int
+  conMot              Boolean   @default(false)
+  conMotLaNam         Boolean   @default(false)
+  dinhTrang           Int       @default(0)
+  taiSan              Int       @default(0)
+  trungThanh          Int       @default(70)
+  conCai              Json?
+  thanh               Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  @@unique([thanhId, maHo])
+  @@index([thanhId, ngheNghiep])
+  @@index([thanhId, conMot])
+}
+
+model NhatKyDanCu {
+  id                  Int       @id @default(autoincrement())
+  thanhId             Int
+  loai                String    @db.VarChar(50)
+  noiDung             String    @db.VarChar(500)
+  bienDong             Json?
+  ngayTheGioi          Int
+  thanh               Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt           DateTime   @default(now())
+
+  @@index([thanhId, createdAt])
+  @@index([loai, ngayTheGioi])
+}
+
+model Phe {
+  id         Int               @id @default(autoincrement())
+  slug       String            @unique @db.VarChar(80)
+  ten        String            @unique @db.VarChar(120)
+  tenChuCong String            @db.VarChar(120)
+  mauChinh   String            @default("#b8403a") @db.VarChar(20)
+  mauPhu     String            @default("#e8c879") @db.VarChar(20)
+  bieuTuong  String            @default("漢") @db.VarChar(12)
+  moTa       String?           @db.VarChar(500)
+  nganKho    Int               @default(30000)
+  thanh      Thanh[]
+  quanHeTu   QuanHeNgoaiGiao[] @relation("PheNguon")
+  quanHeDen  QuanHeNgoaiGiao[] @relation("PheDich")
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+}
+
+model QuanHeNgoaiGiao {
+  id          Int       @id @default(autoincrement())
+  pheNguonId  Int
+  pheDichId   Int
+  quanHe      QuanHePhe @default(TRUNG_LAP)
+  choMuonQuan Boolean   @default(false)
+  ghiChu      String?   @db.VarChar(500)
+  pheNguon    Phe       @relation("PheNguon", fields: [pheNguonId], references: [id], onDelete: Cascade)
+  pheDich     Phe       @relation("PheDich", fields: [pheDichId], references: [id], onDelete: Cascade)
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([pheNguonId, pheDichId])
+  @@index([quanHe])
+}
+
+model QuanHeVung {
+  id             Int       @id @default(autoincrement())
+  vungNguon      String    @db.VarChar(40)
+  vungDich       String    @db.VarChar(40)
+  quanHe         QuanHePhe @default(TRUNG_LAP)
+  choMuonQuan    Boolean   @default(false)
+  ghiChu         String?   @db.VarChar(500)
+  nguoiCapNhatId String?
+  nguoiCapNhat   User?     @relation("NguoiSuaQuanHeVung", fields: [nguoiCapNhatId], references: [id], onDelete: SetNull)
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([vungNguon, vungDich])
+  @@index([vungNguon, quanHe])
+  @@index([vungDich])
+}
+
+model TuocVi {
+  id              Int       @id @default(autoincrement())
+  userId          String
+  thanhTrungTamId Int?
+  capBac          CapTuocVi
+  danhXung        String    @db.VarChar(120)
+  thucAp          String?   @db.VarChar(120)
+  phamViVung      String?   @db.VarChar(40)
+  congLaoLucPhong Int       @default(0)
+  active          Boolean   @default(true)
+  nguoiPhongId    String?
+  ghiChu          String?   @db.VarChar(500)
+  phongAt         DateTime  @default(now())
+  thuHoiAt        DateTime?
+  nguoiNhan       User      @relation("NguoiNhanTuoc", fields: [userId], references: [id], onDelete: Cascade)
+  nguoiPhong      User?     @relation("NguoiPhongTuoc", fields: [nguoiPhongId], references: [id], onDelete: SetNull)
+  thanhTrungTam   Thanh?    @relation(fields: [thanhTrungTamId], references: [id], onDelete: SetNull)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([userId, active])
+  @@index([capBac, active])
+  @@index([phamViVung, active])
+  @@index([thanhTrungTamId])
+}
+
+model DaoQuan {
+  id           Int       @id @default(autoincrement())
+  thanhId      Int
+  binhChung    BinhChung
+  soLuong      Int       @default(0)
+  capDo        Int       @default(1)
+  tinhNhue     Int       @default(20)
+  siKhi        Int       @default(70)
+  trangBi      Int       @default(55)
+  dangThuThanh Int       @default(0)
+  thuongBinh   Int       @default(0)
+  tuTranTichLuy Int      @default(0)
+  daoNguTichLuy Int      @default(0)
+  thanh        Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  capPhatQuanKhi CapPhatQuanKhi[]
+  bienCheQuanDoan BienCheQuanDoan[]
+  nhatKyQuanNgu NhatKyQuanNgu[]
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([thanhId, binhChung, capDo])
+  @@index([thanhId, binhChung])
+  @@index([thanhId, soLuong])
+}
+
+model TuongLinh {
+  id         Int        @id @default(autoincrement())
+  thanhId    Int
+  ten        String     @db.VarChar(120)
+  capDo      Int        @default(1)
+  thongLinh  Int        @default(55)
+  muuLuoc    Int        @default(55)
+  triLuc     Int        @default(55)
+  trungThanh Int        @default(70)
+  thamVong   Int        @default(45)
+  uyTinQuanDoi Int      @default(40)
+  chienCong  Int        @default(0)
+  thatBai    Int        @default(0)
+  soTruong   BinhChung?
+  tuoi       Int        @default(28)
+  kinhNghiem Int        @default(0)
+  danhTieng  Int        @default(10)
+  dangSong   Boolean    @default(true)
+  thanhThao  Json?
+  ngayMat    DateTime?
+  thanh      Thanh      @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  hanhQuan   HanhQuan[]
+  traiQuanDuong TraiQuanDuong[]
+  quanDoanChuTuong QuanDoan[] @relation("QuanDoanChuTuong")
+  quanDoanPhoTuong QuanDoan[] @relation("QuanDoanPhoTuong")
+  quanHeVaiA QuanHeTuongLinh[] @relation("QuanHeTuongA")
+  quanHeVaiB QuanHeTuongLinh[] @relation("QuanHeTuongB")
+  nhatKyQuanNgu NhatKyQuanNgu[]
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([thanhId, thongLinh])
+  @@index([thanhId, trungThanh, thamVong])
+}
+
+model QuanHeTuongLinh {
+  id          Int       @id @default(autoincrement())
+  thanhId     Int
+  tuongAId    Int
+  tuongBId    Int
+  loai        String    @default("DONG_LIEU") @db.VarChar(30)
+  thanThiet   Int       @default(0)
+  tinCay      Int       @default(50)
+  canhTranh   Int       @default(0)
+  lyDo        String?   @db.VarChar(500)
+  lichSu      Json?
+  thanh       Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  tuongA      TuongLinh @relation("QuanHeTuongA", fields: [tuongAId], references: [id], onDelete: Cascade)
+  tuongB      TuongLinh @relation("QuanHeTuongB", fields: [tuongBId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([tuongAId, tuongBId])
+  @@index([thanhId, loai])
+  @@index([tuongBId])
+}
+
+model NhatKyQuanNgu {
+  id          Int        @id @default(autoincrement())
+  thanhId     Int
+  daoQuanId   Int?
+  tuongLinhId Int?
+  loai        String     @db.VarChar(40)
+  noiDung     String     @db.VarChar(800)
+  bienDong    Json?
+  ngayTheGioi Int        @default(1)
+  thanh       Thanh      @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  daoQuan     DaoQuan?   @relation(fields: [daoQuanId], references: [id], onDelete: SetNull)
+  tuongLinh   TuongLinh? @relation(fields: [tuongLinhId], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now())
+
+  @@index([thanhId, createdAt])
+  @@index([daoQuanId])
+  @@index([tuongLinhId])
+  @@index([loai, createdAt])
+}
+
+model HanhQuan {
+  id              Int               @id @default(autoincrement())
+  thanhXuatPhatId Int
+  thanhDichId     Int?
+  tuongLinhId     Int?
+  quanDoanId      Int?
+  nhiemVu         NhiemVuHanhQuan
+  trangThai       TrangThaiHanhQuan @default(CHUAN_BI)
+  quanSo          Json
+  luongThao       Int
+  khoangCach      Float
+  tocDo           Float
+  tuyenDuong      String            @db.VarChar(240)
+  ghiChu          String?           @db.VarChar(500)
+  chienLuocTuyen  String            @default("NHANH_NHAT") @db.VarChar(40)
+  loTrinh         Json?
+  quanNhu         Json?
+  tinhTrang       Json?
+  tienDo          Float             @default(0)
+  khoiHanhAt      DateTime
+  denNoiAt        DateTime
+  thanhXuatPhat   Thanh             @relation("HanhQuanXuatPhat", fields: [thanhXuatPhatId], references: [id], onDelete: Cascade)
+  thanhDich       Thanh?            @relation("HanhQuanDich", fields: [thanhDichId], references: [id], onDelete: SetNull)
+  tuongLinh       TuongLinh?        @relation(fields: [tuongLinhId], references: [id], onDelete: SetNull)
+  quanDoan        QuanDoan?         @relation(fields: [quanDoanId], references: [id], onDelete: SetNull)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([trangThai, denNoiAt])
+  @@index([thanhXuatPhatId, createdAt])
+  @@index([quanDoanId, trangThai])
+  @@index([thanhDichId, nhiemVu, trangThai])
+}
+
+model QuanDoan {
+  id            Int       @id @default(autoincrement())
+  thanhId       Int
+  ten           String    @db.VarChar(120)
+  maHieu        String    @db.VarChar(40)
+  chuTuongId    Int?
+  phoTuongId    Int?
+  quanSuId      Int?
+  trangThai     String    @default("DONG_QUAN") @db.VarChar(40)
+  kyLuat        Int       @default(55)
+  phoiHop       Int       @default(35)
+  quyTacTuXu    Json?
+  lenhCho       Json?
+  tapKetBatDauAt DateTime?
+  sanSangAt     DateTime?
+  thanh         Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  chuTuong      TuongLinh? @relation("QuanDoanChuTuong", fields: [chuTuongId], references: [id], onDelete: SetNull)
+  phoTuong      TuongLinh? @relation("QuanDoanPhoTuong", fields: [phoTuongId], references: [id], onDelete: SetNull)
+  quanSu        NhanTai?   @relation(fields: [quanSuId], references: [id], onDelete: SetNull)
+  bienChe       BienCheQuanDoan[]
+  hanhQuan      HanhQuan[]
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([thanhId, ten])
+  @@unique([thanhId, maHieu])
+  @@index([thanhId, trangThai])
+  @@index([chuTuongId])
+}
+
+model BienCheQuanDoan {
+  id          Int      @id @default(autoincrement())
+  quanDoanId  Int
+  daoQuanId   Int
+  soLuong     Int
+  viTri       String   @default("TRUNG_QUAN") @db.VarChar(40)
+  uuTien      Int      @default(50)
+  quanDoan    QuanDoan @relation(fields: [quanDoanId], references: [id], onDelete: Cascade)
+  daoQuan     DaoQuan  @relation(fields: [daoQuanId], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([quanDoanId, daoQuanId])
+  @@index([daoQuanId])
+}
+
+model TuyenDuong {
+  id          Int                 @id @default(autoincrement())
+  thanhAId    Int
+  thanhBId    Int
+  ten         String              @db.VarChar(180)
+  capDo       Int                 @default(1)
+  trangThai   TrangThaiTuyenDuong @default(DANG_XAY)
+  khoangCach  Float
+  tocDoBonus  Float               @default(0.12)
+  chiPhi      Int
+  loaiDuong   String              @default("QUAN_DAO") @db.VarChar(40)
+  diaHinh     String?             @db.VarChar(40)
+  mucNguyHiem Int                 @default(20)
+  phienBanLoTrinh Int             @default(1)
+  khuVucAnhHuong String?          @db.VarChar(40)
+  lyDoThayDoi String?             @db.VarChar(240)
+  namMoLai    Int?
+  hoanThanhAt DateTime?
+  thanhA      Thanh               @relation("TuyenDuongA", fields: [thanhAId], references: [id], onDelete: Cascade)
+  thanhB      Thanh               @relation("TuyenDuongB", fields: [thanhBId], references: [id], onDelete: Cascade)
+  traiQuan    TraiQuanDuong[]
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@unique([thanhAId, thanhBId])
+  @@index([trangThai, hoanThanhAt])
+}
+
+model TraiQuanDuong {
+  id            Int       @id @default(autoincrement())
+  tuyenDuongId  Int
+  thanhChuQuanId Int
+  tuongLinhId   Int?
+  ten           String    @db.VarChar(180)
+  loai          String    @default("MAI_PHUC") @db.VarChar(40)
+  quanSo        Json
+  quanNhu       Json
+  siKhi         Int       @default(72)
+  sucKhoe       Int       @default(90)
+  tiLeBenh      Float     @default(0)
+  trangThai     String    @default("HOAT_DONG") @db.VarChar(40)
+  batDauAt      DateTime  @default(now())
+  ketThucAt     DateTime?
+  metadata      Json?
+  tuyenDuong    TuyenDuong @relation(fields: [tuyenDuongId], references: [id], onDelete: Cascade)
+  thanhChuQuan  Thanh      @relation(fields: [thanhChuQuanId], references: [id], onDelete: Cascade)
+  tuongLinh     TuongLinh? @relation(fields: [tuongLinhId], references: [id], onDelete: SetNull)
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  @@index([tuyenDuongId, trangThai])
+  @@index([thanhChuQuanId, trangThai])
+}
+
+model KhoQuanKhi {
+  id          Int      @id @default(autoincrement())
+  thanhId     Int
+  ma          String   @db.VarChar(60)
+  ten         String   @db.VarChar(120)
+  nhom        String   @db.VarChar(40)
+  soLuong     Int      @default(0)
+  chatLuong   Int      @default(1)
+  doHiem      String   @default("THUONG") @db.VarChar(30)
+  hieuUng     Json?
+  khuVuc      String?  @db.VarChar(40)
+  phienBan    Int?
+  namHetHan   Int?
+  thanh       Thanh    @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  capPhat     CapPhatQuanKhi[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([thanhId, ma])
+  @@index([thanhId, nhom])
+  @@index([khuVuc, phienBan, namHetHan])
+}
+
+model CapPhatQuanKhi {
+  id          Int        @id @default(autoincrement())
+  daoQuanId   Int
+  khoQuanKhiId Int
+  soLuong     Int        @default(0)
+  daoQuan     DaoQuan    @relation(fields: [daoQuanId], references: [id], onDelete: Cascade)
+  khoQuanKhi  KhoQuanKhi @relation(fields: [khoQuanKhiId], references: [id], onDelete: Cascade)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  @@unique([daoQuanId, khoQuanKhiId])
+  @@index([daoQuanId])
+}
+
+model BaoCaoDoTham {
+  id              Int      @id @default(autoincrement())
+  thanhXuatPhatId Int
+  thanhMucTieuId  Int
+  doChinhXac      Int
+  noiDung         Json
+  phatHien        Boolean  @default(false)
+  hetHanAt        DateTime
+  sanSangAt       DateTime @default(now())
+  thanhXuatPhat   Thanh    @relation("DoThamXuatPhat", fields: [thanhXuatPhatId], references: [id], onDelete: Cascade)
+  thanhMucTieu    Thanh    @relation("DoThamMucTieu", fields: [thanhMucTieuId], references: [id], onDelete: Cascade)
+  createdAt       DateTime @default(now())
+
+  @@index([thanhXuatPhatId, createdAt])
+}
+
+model TranDanh {
+  id                  Int               @id @default(autoincrement())
+  ten                 String            @db.VarChar(180)
+  thanhTanCongId      Int?
+  thanhPhongThuId     Int?
+  lyDo                String            @db.VarChar(500)
+  diaHinh             LoaiDiaHinh
+  thoiTiet            String            @default("QUANG_DANG") @db.VarChar(40)
+  tranDiaTanCong      String            @default("CAN_THAN") @db.VarChar(40)
+  tranDiaPhongThu     String            @default("CO_THU") @db.VarChar(40)
+  trangThai           TrangThaiTranDanh @default(DU_KIEN)
+  cheDo               CheDoPhanXu       @default(NGAU_NHIEN)
+  lucLuongTanCong     Json
+  lucLuongPhongThu    Json
+  vienTroTanCong      Json?
+  vienTroPhongThu     Json?
+  luongThaoTanCong    Int
+  luongThaoPhongThu   Int
+  tiLeTanCong         Float             @default(50)
+  diemTanCong         Float             @default(0)
+  diemPhongThu        Float             @default(0)
+  ketQua              String?           @db.VarChar(40)
+  pheThang            String?           @db.VarChar(160)
+  cuonNgauNhien       Float?
+  baoCao              Json?
+  adminCanThiep       Boolean           @default(false)
+  nguoiPhanXu         String?           @db.VarChar(120)
+  giaiDoan            String            @default("CHUAN_BI") @db.VarChar(40)
+  congKichAt          DateTime?
+  thoiGianChuanBiGio  Float             @default(0.25)
+  thoiGianHanhQuanGio Float             @default(0)
+  lucLuongDaXuatPhat  Boolean           @default(false)
+  hanhQuanTanCongId   Int?
+  loiKeuGoiVienTro    String?           @db.VarChar(500)
+  daGuiCauVien        Boolean           @default(false)
+  hiepHienTai         Int               @default(0)
+  hiepToiDa           Int               @default(24)
+  hiepKetThucAt       DateTime?
+  phuongAnTanCong     Json?
+  phuongAnPhongThu    Json?
+  tinhTrangCongThanh  Json?
+  tieuHaoTichLuy      Json?
+  tinhTrangDoanhTrai  Json?
+  ketThucLyDo         String?           @db.VarChar(120)
+  batDauAt            DateTime          @default(now())
+  ketThucAt           DateTime?
+  thanhTanCong        Thanh?            @relation("ThanhTanCong", fields: [thanhTanCongId], references: [id], onDelete: SetNull)
+  thanhPhongThu       Thanh?            @relation("ThanhPhongThu", fields: [thanhPhongThuId], references: [id], onDelete: SetNull)
+  cacHiep             HiepTranDanh[]
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+
+  @@index([trangThai, batDauAt])
+  @@index([giaiDoan, congKichAt])
+  @@index([trangThai, hiepKetThucAt])
+  @@index([hanhQuanTanCongId])
+  @@index([trangThai, daGuiCauVien])
+}
+
+model HiepTranDanh {
+  id                  Int       @id @default(autoincrement())
+  tranDanhId          Int
+  soHiep              Int
+  thoiTiet            String    @db.VarChar(40)
+  tranPhapTanCong     String    @db.VarChar(40)
+  tranPhapPhongThu    String    @db.VarChar(40)
+  chienThuatTanCong   String    @db.VarChar(40)
+  chienThuatPhongThu  String    @db.VarChar(40)
+  tiLeTanCong         Float
+  cuonNgauNhien       Float
+  tonThat             Json
+  luongTieuHao        Json
+  satThuongTuongThanh Int       @default(0)
+  tinhTrangSauHiep    Json
+  baoCao              Json
+  batDauAt            DateTime
+  ketThucAt           DateTime
+  tranDanh            TranDanh  @relation(fields: [tranDanhId], references: [id], onDelete: Cascade)
+  createdAt           DateTime  @default(now())
+
+  @@unique([tranDanhId, soHiep])
+  @@index([tranDanhId, createdAt])
+}
+
+model TranPhapThanh {
+  id        Int      @id @default(autoincrement())
+  thanhId   Int
+  ma        String   @db.VarChar(40)
+  ten       String   @db.VarChar(120)
+  maCoSo    String   @db.VarChar(40)
+  moTa      String?  @db.VarChar(500)
+  yeuCau    Json
+  capDo     Int      @default(1)
+  thanh     Thanh    @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([thanhId, ma])
+  @@index([thanhId, capDo])
+}
+
+model VatTuThuThanh {
+  id        Int      @id @default(autoincrement())
+  thanhId   Int
+  loai      String   @db.VarChar(40)
+  soLuong   Int      @default(0)
+  daSuDung  Int      @default(0)
+  thanh     Thanh    @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([thanhId, loai])
+  @@index([thanhId, soLuong])
+}
+
+model NhanTai {
+  id         Int         @id @default(autoincrement())
+  thanhId    Int
+  ten        String      @db.VarChar(120)
+  loai       LoaiNhanTai
+  tuoi       Int         @default(22)
+  nangLuc    Int         @default(50)
+  kinhNghiem Int         @default(0)
+  trungThanh Int         @default(65)
+  danhTieng  Int         @default(5)
+  nhiemVu    String?     @db.VarChar(160)
+  soTruong   String      @db.VarChar(160)
+  dangSong   Boolean     @default(true)
+  ngayMat    DateTime?
+  metadata   Json?
+  thanh      Thanh       @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  quanDoanQuanSu QuanDoan[]
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@index([thanhId, loai, dangSong])
+  @@index([nangLuc, danhTieng])
+}
+
+model ThuongVu {
+  id               Int               @id @default(autoincrement())
+  thanhGuiId       Int
+  thanhNhanId      Int
+  nguoiDeXuatId    String?
+  loai             LoaiThuongVu      @default(TRAO_DOI)
+  trangThai        TrangThaiThuongVu @default(CHO_PHAN_HOI)
+  hanhDongHoangGia HanhDongHoangGia?
+  hangGui          Json
+  hangNhan         Json
+  tienGui          Int               @default(0)
+  tienNhan         Int               @default(0)
+  tiLeHeThong      Float             @default(1)
+  tiLeDeXuat       Float             @default(1)
+  soQuanHoTong     Int               @default(0)
+  soQuanGoiY       Int               @default(0)
+  ruiRo            Float             @default(0)
+  khoangCach       Float             @default(0)
+  tuyenDuong       String?           @db.VarChar(240)
+  ghiChu           String?           @db.VarChar(500)
+  khoiHanhAt       DateTime?
+  denNoiAt         DateTime?
+  ketQua           Json?
+  thanhGui         Thanh             @relation("ThuongVuGui", fields: [thanhGuiId], references: [id], onDelete: Cascade)
+  thanhNhan        Thanh             @relation("ThuongVuNhan", fields: [thanhNhanId], references: [id], onDelete: Cascade)
+  nguoiDeXuat      User?             @relation("NguoiDeXuatThuongVu", fields: [nguoiDeXuatId], references: [id], onDelete: SetNull)
+  lichSuQuocKho    LichSuQuocKho?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([thanhGuiId, trangThai, createdAt])
+  @@index([thanhNhanId, trangThai, createdAt])
+  @@index([trangThai, denNoiAt])
+}
+
+model MatHangCho {
+  id              Int       @id @default(autoincrement())
+  ma              String    @unique @db.VarChar(80)
+  ten             String    @db.VarChar(160)
+  nhom            String    @db.VarChar(50)
+  loaiKho         String    @db.VarChar(40)
+  phamCap         String    @default("TRANG") @db.VarChar(30)
+  soLuong         Int       @default(0)
+  tonKhoMucTieu   Int       @default(10000)
+  giaGocBac       Int
+  giaHienTaiBac   Int
+  giaTruocBac     Int
+  giaHienTaiVang  Int       @default(0)
+  luotMua         Int       @default(0)
+  luotBan         Int       @default(0)
+  nhuCau          Float     @default(1)
+  chiCho          Boolean   @default(false)
+  dangChayHang    Boolean   @default(false)
+  moTa            String?   @db.VarChar(500)
+  congDung        Json?
+  bieuTuong       String    @default("◆") @db.VarChar(12)
+  mau             String    @default("#e5e7eb") @db.VarChar(20)
+  lastPriceAt     DateTime  @default(now())
+  lenhCho         LenhCho[]
+  dauGia          DauGiaCho[]
+  lichSuGia       LichSuGiaCho[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([nhom, phamCap])
+  @@index([soLuong, luotMua])
+}
+
+model LenhCho {
+  id            Int       @id @default(autoincrement())
+  thanhId       Int
+  matHangId     Int
+  loaiLenh      String    @db.VarChar(30)
+  soLuong       Int
+  donViTien     String    @default("BAC") @db.VarChar(20)
+  donGia        Int
+  tongTien      Int
+  chietKhau     Float     @default(0)
+  phi           Int       @default(0)
+  trangThai     String    @default("CHO_XU_LY") @db.VarChar(40)
+  giaoAt        DateTime?
+  hoanTatAt     DateTime?
+  metadata      Json?
+  thanh         Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  matHang       MatHangCho @relation(fields: [matHangId], references: [id], onDelete: Cascade)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([thanhId, trangThai, createdAt])
+  @@index([matHangId, loaiLenh, createdAt])
+  @@index([trangThai, giaoAt])
+}
+
+model DauGiaCho {
+  id              Int       @id @default(autoincrement())
+  matHangId       Int
+  thanhBanId      Int?
+  thanhDanDauId   Int?
+  soLuong         Int       @default(1)
+  donViTien       String    @default("VANG") @db.VarChar(20)
+  giaKhoiDiem     Int
+  giaHienTai      Int
+  buocGia         Int
+  trangThai       String    @default("DANG_DAU_GIA") @db.VarChar(40)
+  ketThucAt       DateTime
+  metadata        Json?
+  matHang         MatHangCho @relation(fields: [matHangId], references: [id], onDelete: Cascade)
+  thanhBan        Thanh?    @relation("ThanhBanDauGia", fields: [thanhBanId], references: [id], onDelete: SetNull)
+  thanhDanDau     Thanh?    @relation("ThanhDanDauGia", fields: [thanhDanDauId], references: [id], onDelete: SetNull)
+  traGia          TraGiaCho[]
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([trangThai, ketThucAt])
+  @@index([matHangId, trangThai])
+}
+
+model TraGiaCho {
+  id          Int       @id @default(autoincrement())
+  dauGiaId    Int
+  thanhId     Int
+  gia         Int
+  donViTien   String    @db.VarChar(20)
+  daHoanTien  Boolean   @default(false)
+  dauGia      DauGiaCho @relation(fields: [dauGiaId], references: [id], onDelete: Cascade)
+  thanh       Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@index([dauGiaId, gia])
+  @@index([thanhId, createdAt])
+}
+
+model LichSuGiaCho {
+  id          Int       @id @default(autoincrement())
+  matHangId   Int
+  giaBac      Int
+  giaVang     Int
+  tonKho      Int
+  nhuCau      Float
+  matHang     MatHangCho @relation(fields: [matHangId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@index([matHangId, createdAt])
+}
+
+model AdminAuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     String
+  hanhDong   String   @db.VarChar(100)
+  doiTuong   String   @db.VarChar(120)
+  doiTuongId String?  @db.VarChar(80)
+  chiTiet    Json?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([hanhDong, createdAt])
+}
+
+model ThanhTaiNguyen {
+  thanhId   Int
+  loai      LoaiTaiNguyen
+  soLuong   Int           @default(0)
+  tongDaTao Int           @default(0)
+  updatedAt DateTime      @updatedAt
+  thanh     Thanh         @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+
+  @@id([thanhId, loai])
+  @@index([loai, soLuong])
+}
+
+model CongTrinh {
+  id        Int           @id @default(autoincrement())
+  thanhId   Int
+  loai      LoaiCongTrinh
+  capDo     Int           @default(1)
+  tongDauTu Int           @default(0)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  thanh     Thanh         @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+
+  @@unique([thanhId, loai])
+  @@index([thanhId, capDo])
+}
+
+model ThueNam {
+  id              Int              @id @default(autoincrement())
+  thanhId         Int
+  nam             Int
+  thuNhapTinhThue Int
+  thuePhaiNop     Int
+  thueDaNop       Int              @default(0)
+  trangThai       TrangThaiThueNam @default(CHO_THU)
+  danhGiaAt       DateTime         @default(now())
+  thuAt           DateTime?
+  thanh           Thanh            @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+
+  @@unique([thanhId, nam])
+  @@index([nam, trangThai])
+}
+
+model ChinhSachThueHoangGia {
+  id              Int      @id @default(1)
+  tyLeDoanhThu    Decimal  @default(0.1800) @db.Decimal(5, 4)
+  tyLeTaiNguyen   Decimal  @default(0.0800) @db.Decimal(5, 4)
+  aiTuDieuChinh   Boolean  @default(true)
+  nguoiCapNhatId  String?
+  lyDoCapNhat     String?  @db.VarChar(500)
+  lanDieuChinhNam Int?
+  nguoiCapNhat    User?    @relation("NguoiCapNhatChinhSachThue", fields: [nguoiCapNhatId], references: [id], onDelete: SetNull)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([aiTuDieuChinh])
+}
+
+model QuocKhoTaiNguyen {
+  loai      LoaiTaiNguyen @id
+  soLuong   Int           @default(0)
+  tongDaThu Int           @default(0)
+  tongDaChi Int           @default(0)
+  updatedAt DateTime      @updatedAt
+
+  @@index([soLuong])
+}
+
+model ThueTaiNguyenNam {
+  id               Int                    @id @default(autoincrement())
+  thanhId          Int
+  nam              Int
+  loai             LoaiTaiNguyen
+  sanLuongTinhThue Int
+  tyLeApDung       Decimal                @db.Decimal(5, 4)
+  thuePhaiNop      Int
+  thueDaNop        Int                    @default(0)
+  trangThai        TrangThaiThueTaiNguyen @default(DA_THU)
+  danhGiaAt        DateTime               @default(now())
+  thuAt            DateTime?
+  thanh            Thanh                  @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+
+  @@unique([thanhId, nam, loai])
+  @@index([nam, trangThai])
+  @@index([loai, nam])
+}
+
+model LichSuQuocKho {
+  id           Int       @id @default(autoincrement())
+  userId       String?
+  thanhId      Int?
+  thuongVuId   Int?      @unique
+  hanhDong     String    @db.VarChar(80)
+  bienDongBac  Int       @default(0)
+  bienDongVang Int       @default(0)
+  taiNguyen    Json?
+  noiDung      String    @db.VarChar(500)
+  ngayTheGioi  Int
+  user         User?     @relation("NguoiThucHienQuocKho", fields: [userId], references: [id], onDelete: SetNull)
+  thanh        Thanh?    @relation(fields: [thanhId], references: [id], onDelete: SetNull)
+  thuongVu     ThuongVu? @relation(fields: [thuongVuId], references: [id], onDelete: SetNull)
+  createdAt    DateTime  @default(now())
+
+  @@index([createdAt])
+  @@index([hanhDong, createdAt])
+  @@index([thanhId, createdAt])
+}
+
+model NhatKyTaiNguyen {
+  id          Int      @id @default(autoincrement())
+  thanhId     Int
+  mocGio      DateTime
+  mua         Int
+  nam         Int
+  sanLuong    Json
+  thuNhap     Int
+  bacDuc      Int      @default(0)
+  vangLuyen   Int      @default(0)
+  nguyenLieuTienTe Json?
+  tangDanSo   Int
+  vatPhamHiem Json?
+  createdAt   DateTime @default(now())
+  thanh       Thanh    @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+
+  @@unique([thanhId, mocGio])
+  @@index([mocGio])
+}
+
+model ThanhAssignment {
+  userId    String
+  thanhId   Int
+  role      ThanhRole @default(GOVERNOR)
+  active    Boolean   @default(true)
+  claimedAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  thanh     Thanh     @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+
+  @@id([userId, thanhId, role])
+  @@index([thanhId, active])
+}
+
+model TauChuong {
+  id               Int             @id @default(autoincrement())
+  thanhId          Int
+  authorId         String
+  reviewerId       String?
+  tieuDe           String          @db.VarChar(180)
+  noiDung          String          @db.Text
+  mucDo            MucDoTauChuong  @default(THUONG)
+  trangThai        TauChuongStatus @default(CHO_XU_LY)
+  duKienXuLy       DateTime
+  phanHoiTrieuDinh String?         @db.Text
+  submittedAt      DateTime        @default(now())
+  reviewedAt       DateTime?
+  thanh            Thanh           @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  author           User            @relation("TauChuongAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  reviewer         User?           @relation("TauChuongReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([trangThai, duKienXuLy])
+  @@index([thanhId, submittedAt])
+}
+
+model EventLog {
+  id          Int             @id @default(autoincrement())
+  thanhId     Int?
+  loai        String          @db.VarChar(80)
+  tieuDe      String          @db.VarChar(180)
+  noiDung     String          @db.Text
+  mucDo       String          @default("info") @db.VarChar(20)
+  visibility  EventVisibility @default(PUBLIC)
+  metadata    Json?
+  ngayTheGioi Int
+  createdAt   DateTime        @default(now())
+  thanh       Thanh?          @relation(fields: [thanhId], references: [id], onDelete: SetNull)
+
+  @@index([thanhId, createdAt])
+  @@index([visibility, createdAt])
+  @@index([loai, ngayTheGioi])
+  @@index([loai, createdAt])
+}
+
+model DailySnapshot {
+  id          Int      @id @default(autoincrement())
+  thanhId     Int
+  ngayTheGioi Int
+  danSo       Int
+  khoLuong    Int
+  nganKho     Int
+  danY        Int
+  thueSuat    Decimal  @db.Decimal(5, 4)
+  createdAt   DateTime @default(now())
+  thanh       Thanh    @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+
+  @@unique([thanhId, ngayTheGioi])
+  @@index([createdAt])
+}
+
+model WorldState {
+  id                Int       @id @default(1)
+  ngayHienTai       Int       @default(1)
+  lastTickAt        DateTime?
+  nextTickAt        DateTime?
+  isTickRunning     Boolean   @default(false)
+  tickLockAt        DateTime?
+  kinhTeBatDauAt    DateTime  @default(now())
+  kinhTeLastAt      DateTime?
+  kinhTeDangChay    Boolean   @default(false)
+  kinhTeLockAt      DateTime?
+  namKinhTe         Int       @default(1)
+  muaKinhTe         Int       @default(1)
+  quocKho           Int       @default(0)
+  quocKhoVang       Int       @default(2500)
+  tienTeDaChuanHoa  Boolean   @default(false)
+  vatPhamHoangGia   Json?
+  mauSacChau        Json?
+  phienBanDiaDo     Json?
+  timeSkipRunning   Boolean   @default(false)
+  timeSkipStartedAt DateTime?
+  timeSkipProgress  Int       @default(0)
+  timeSkipError     String?   @db.VarChar(500)
+  totalSkippedHours Int       @default(0)
+  lastSkippedAt     DateTime?
+  namThueHoangGia   Int       @default(1)
+  muaThueHoangGia   Int       @default(1)
+  namNhanTai        Int       @default(1)
+  updatedAt         DateTime  @updatedAt
+}
+
+model DiemChienLuoc {
+  id              Int                    @id @default(autoincrement())
+  slug            String                 @unique @db.VarChar(120)
+  ten             String                 @db.VarChar(160)
+  loai            LoaiDiemChienLuoc
+  chau            String                 @db.VarChar(40)
+  toaDoX          Float
+  toaDoY          Float
+  sanLuongCoBan   Int                    @default(120)
+  truLuong        Int                    @default(100000)
+  doHiem          Int                    @default(1)
+  vungSoHuu       String?                @db.VarChar(40)
+  thanhQuanLyId   Int?
+  mauCo           String?                @db.VarChar(20)
+  kyHieuCo        String?                @db.VarChar(12)
+  phongThu        Int                    @default(0)
+  trangThai       TrangThaiDiemChienLuoc @default(VO_CHU)
+  tranhChap       Int                    @default(0)
+  khaiThacLanCuoi DateTime?
+  metadata        Json?
+  thanhQuanLy     Thanh?                 @relation("ThanhQuanLyDiem", fields: [thanhQuanLyId], references: [id], onDelete: SetNull)
+  thanhKhaiThac   KhaiThacDiem[]
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@index([chau, loai])
+  @@index([vungSoHuu, trangThai])
+  @@index([thanhQuanLyId])
+}
+
+model KhaiThacDiem {
+  diemId       Int
+  thanhId      Int
+  tyLeChia     Int           @default(100)
+  quanBaoVe    Int           @default(0)
+  dangKhaiThac Boolean       @default(true)
+  tongThuHoach Int           @default(0)
+  thamGiaAt    DateTime      @default(now())
+  diem         DiemChienLuoc @relation(fields: [diemId], references: [id], onDelete: Cascade)
+  thanh        Thanh         @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  updatedAt    DateTime      @updatedAt
+
+  @@id([diemId, thanhId])
+  @@index([thanhId, dangKhaiThac])
+}
+
+model QuanChuc {
+  id              Int               @id @default(autoincrement())
+  ma              String            @unique @db.VarChar(80)
+  ten             String            @db.VarChar(160)
+  phamCap         Int
+  nganh           String            @db.VarChar(80)
+  capTrenId       Int?
+  userId          String?
+  thanhId         Int?
+  tenNguoiGiu     String?           @db.VarChar(120)
+  giaToc          String?           @db.VarChar(120)
+  chaTruyenConNoi Boolean           @default(false)
+  quyenHan        Json
+  hanMucQuan      Int               @default(0)
+  bongLoc         Int               @default(0)
+  quyenLuc        Int               @default(10)
+  taiSanRieng     Int               @default(0)
+  thanhTich       Int               @default(0)
+  thamNhung       Int               @default(0)
+  trangThai       TrangThaiQuanChuc @default(KHUYET)
+  nhiemKyBatDau   DateTime?
+  nhiemKyKetThuc  DateTime?
+  metadata        Json?
+  capTren         QuanChuc?         @relation("HeThongCapBac", fields: [capTrenId], references: [id], onDelete: SetNull)
+  capDuoi         QuanChuc[]        @relation("HeThongCapBac")
+  user            User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  thanh           Thanh?            @relation(fields: [thanhId], references: [id], onDelete: SetNull)
+  lichSu          NhiemKyQuanChuc[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([phamCap, trangThai])
+  @@index([nganh, phamCap])
+  @@index([userId, trangThai])
+  @@index([thanhId])
+}
+
+model NhiemKyQuanChuc {
+  id         Int       @id @default(autoincrement())
+  quanChucId Int
+  tenNguoi   String    @db.VarChar(120)
+  userId     String?
+  lyDoNhan   String    @db.VarChar(120)
+  lyDoRoi    String?   @db.VarChar(120)
+  giaMuaBan  Int       @default(0)
+  batDauAt   DateTime  @default(now())
+  ketThucAt  DateTime?
+  metadata   Json?
+  quanChuc   QuanChuc  @relation(fields: [quanChucId], references: [id], onDelete: Cascade)
+
+  @@index([quanChucId, batDauAt])
+  @@index([userId])
+}
+
+model KhaiBaoXepHang {
+  id             Int      @id @default(autoincrement())
+  thanhId        Int
+  nguoiKhaiBaoId String
+  chiSo          String   @db.VarChar(60)
+  taiNguyen      String   @default("") @db.VarChar(40)
+  giaTriKhaiBao  Int
+  giaTriThucLuc  Int
+  ghiChuCongKhai String?  @db.VarChar(300)
+  khaiBaoAt      DateTime @default(now())
+  thanh          Thanh    @relation(fields: [thanhId], references: [id], onDelete: Cascade)
+  nguoiKhaiBao   User     @relation("NguoiKhaiBao", fields: [nguoiKhaiBaoId], references: [id], onDelete: Cascade)
+  updatedAt      DateTime @updatedAt
+
+  @@unique([thanhId, chiSo, taiNguyen])
+  @@index([chiSo, taiNguyen, giaTriKhaiBao])
+}

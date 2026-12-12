@@ -1,0 +1,213 @@
+import { defineStore } from 'pinia';
+import api, { resolveWsUrl } from '../api/axios.js';
+import { playArenaSfx } from '../data/arenaEngine.js';
+
+let ws = null;
+let reconnectTimer = null;
+let pingTimer = null;
+const packetListeners = new Set();
+
+export const useMultiplayerStore = defineStore('multiplayer', {
+  state: () => ({
+    connected: false,
+    pingMs: null,
+    invites: [],
+    toastInvite: null,
+    rooms: [],
+    governors: [],
+    activeRoom: null,
+    onlineUserIds: [],
+  }),
+  getters: {
+    inviteCount: (state) => state.invites.length,
+  },
+  actions: {
+    connect() {
+      const token = localStorage.getItem('tts_token');
+      if (!token) return;
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+
+      clearTimeout(reconnectTimer);
+      try {
+        ws = new WebSocket(resolveWsUrl(token));
+      } catch {
+        return;
+      }
+
+      ws.onopen = () => {
+        this.connected = true;
+        this.fetchInvites();
+        clearInterval(pingTimer);
+        pingTimer = window.setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'PING', payload: { clientTs: Date.now() } }));
+          }
+        }, 12_000);
+        ws.send(JSON.stringify({ type: 'PING', payload: { clientTs: Date.now() } }));
+      };
+
+      ws.onmessage = (evt) => {
+        let msg;
+        try { msg = JSON.parse(evt.data); } catch { return; }
+        const { type, payload } = msg || {};
+
+        if (type === 'PONG') {
+          if (payload?.clientTs) this.pingMs = Math.max(1, Date.now() - Number(payload.clientTs));
+          return;
+        }
+        if (type === 'WS_READY') {
+          this.onlineUserIds = payload?.onlineUserIds || [];
+          return;
+        }
+        if (type === 'MP_INVITE' && payload?.invite) {
+          const inv = payload.invite;
+          this.invites = [inv, ...this.invites.filter((i) => i.id !== inv.id)];
+          this.toastInvite = inv;
+          playArenaSfx('drum', false);
+          return;
+        }
+        if (type === 'MP_ROOM_UPDATE' && payload?.room) {
+          if (this.activeRoom?.id === payload.room.id) this.activeRoom = payload.room;
+          return;
+        }
+        if (type === 'MP_MATCH_START' && payload?.room) {
+          this.activeRoom = payload.room;
+          for (const fn of packetListeners) fn({ type, payload });
+          return;
+        }
+        if (type === 'MP_CHAT' && payload?.roomId && payload?.entry) {
+          if (this.activeRoom?.id === payload.roomId) {
+            this.activeRoom = {
+              ...this.activeRoom,
+              chat: [...(this.activeRoom.chat || []).slice(-29), payload.entry],
+            };
+          }
+          return;
+        }
+        if (type?.startsWith('MP_')) {
+          for (const fn of packetListeners) fn({ type, payload });
+        }
+      };
+
+      ws.onclose = () => {
+        this.connected = false;
+        clearInterval(pingTimer);
+        ws = null;
+        if (localStorage.getItem('tts_token')) {
+          reconnectTimer = window.setTimeout(() => this.connect(), 3500);
+        }
+      };
+
+      ws.onerror = () => {
+        try { ws?.close(); } catch { /* ignore */ }
+      };
+    },
+
+    disconnect() {
+      clearTimeout(reconnectTimer);
+      clearInterval(pingTimer);
+      if (ws) {
+        try { ws.close(); } catch { /* ignore */ }
+        ws = null;
+      }
+      this.connected = false;
+      this.activeRoom = null;
+      this.invites = [];
+      this.toastInvite = null;
+    },
+
+    sendPacket(type, payload) {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      try {
+        ws.send(JSON.stringify({ type, payload }));
+        return true;
+      } catch {
+        return false;
+      }
+    },
+
+    onPacket(listener) {
+      packetListeners.add(listener);
+      return () => packetListeners.delete(listener);
+    },
+
+    async fetchInvites() {
+      try {
+        const { data } = await api.get('/multiplayer/invites');
+        this.invites = data.invites || [];
+      } catch { /* ignore */ }
+    },
+
+    async fetchRooms() {
+      const { data } = await api.get('/multiplayer/rooms');
+      this.rooms = data.rooms || [];
+      return this.rooms;
+    },
+
+    async fetchGovernors() {
+      const { data } = await api.get('/multiplayer/governors');
+      this.governors = data.governors || [];
+      return this.governors;
+    },
+
+    async createRoom({ gameType, maxSlots = 2, title = '' }) {
+      const { data } = await api.post('/multiplayer/rooms', { gameType, maxSlots, title });
+      this.activeRoom = data.room;
+      return data.room;
+    },
+
+    async fetchRoom(roomId) {
+      const { data } = await api.get(`/multiplayer/rooms/${roomId}`);
+      this.activeRoom = data.room;
+      return data.room;
+    },
+
+    async joinRoom(roomId) {
+      const { data } = await api.post(`/multiplayer/rooms/${roomId}/join`);
+      this.activeRoom = data.room;
+      this.invites = this.invites.filter((i) => i.roomId !== data.room.id);
+      if (this.toastInvite?.roomId === data.room.id) this.toastInvite = null;
+      return data.room;
+    },
+
+    async updateSlots(roomId, payload) {
+      const { data } = await api.post(`/multiplayer/rooms/${roomId}/slots`, payload);
+      this.activeRoom = data.room;
+      return data.room;
+    },
+
+    async inviteGovernor(roomId, toUserId, note = '') {
+      const { data } = await api.post(`/multiplayer/rooms/${roomId}/invite`, { toUserId, note });
+      return data;
+    },
+
+    async toggleReady(roomId) {
+      const { data } = await api.post(`/multiplayer/rooms/${roomId}/ready`);
+      this.activeRoom = data.room;
+      return data.room;
+    },
+
+    async startMatch(roomId) {
+      const { data } = await api.post(`/multiplayer/rooms/${roomId}/start`);
+      this.activeRoom = data.room;
+      return data.room;
+    },
+
+    async leaveRoom(roomId) {
+      try {
+        await api.post(`/multiplayer/rooms/${roomId}/leave`);
+      } catch { /* ignore */ }
+      if (this.activeRoom?.id === roomId) this.activeRoom = null;
+    },
+
+    async declineInvite(inviteId) {
+      this.invites = this.invites.filter((i) => i.id !== inviteId);
+      if (this.toastInvite?.id === inviteId) this.toastInvite = null;
+      try { await api.post(`/multiplayer/invites/${inviteId}/decline`); } catch { /* ignore */ }
+    },
+
+    dismissToast() {
+      this.toastInvite = null;
+    },
+  },
+});

@@ -1,0 +1,47 @@
+const pairKey = (a, b) => `${a}:${b}`;
+const controlledRegion = (city) => city?.vungKiemSoat || city?.chau;
+
+export function passageDecision(sourceRegion, city, targetId, relations, access = {}) {
+  const region = controlledRegion(city);
+  if (region === sourceRegion || city.id === targetId) return { allowed: true, kind: region === sourceRegion ? 'LANH_THO' : 'MUC_TIEU', color: region === sourceRegion ? 'XANH' : 'DO', action: city.id === targetId ? 'DEN_MUC_TIEU' : 'TU_DO_QUA_LAI' };
+  const relation = relations.get(pairKey(sourceRegion, region));
+  const targetRelation = access.targetRegion ? relations.get(pairKey(region, access.targetRegion)) : null;
+  const policy = access.passagePolicy || 'AN_TOAN';
+  const toll = (kind) => {
+    const troops = Math.max(0, Number(access.troopCount || 0));
+    const influence = Math.max(1, Number(city.capDoThanh || 1)) * 35 + Math.max(0, Number(city.doPhonVinh || 50) - 45) * 8;
+    const silver = Math.ceil((kind === 'KE_THU_CHUNG' ? 220 : 360) + troops * (kind === 'KE_THU_CHUNG' ? .34 : .58) + influence);
+    return { silver, gold: Math.max(1, Math.ceil(silver / 950)) };
+  };
+  if (relation?.quanHe === 'DONG_MINH') return { allowed: true, kind: 'DONG_MINH', color: 'XANH', region, action: 'TU_DO_QUA_LAI', note: relation.choMuonQuan ? 'Hiệp ước đã mở quyền điều quân.' : 'Đồng minh cho quân chính quy đi qua; việc đóng quân lâu dài vẫn cần xin phép.' };
+  if (access.mapRegions?.has(region)) return { allowed: true, kind: 'DIA_DO_BI_MAT', color: 'XANH', region, action: 'DI_LOI_BI_MAT' };
+  if (relation?.quanHe === 'THU_DICH' && targetRelation?.quanHe === 'THU_DICH' && ['THOA_THUAN', 'GIAO_CHIEN'].includes(policy)) return { allowed: true, kind: 'KE_THU_CHUNG', color: 'TRANG', region, action: 'THOA_THUAN_LOI_ICH_CHUNG', toll: toll('KE_THU_CHUNG'), note: `Có thể thỏa thuận vì ${region} cũng thù địch với vùng mục tiêu.` };
+  if (relation?.quanHe === 'THU_DICH' && policy === 'GIAO_CHIEN') return { allowed: true, kind: 'LANH_THO_DICH', color: 'DO', region, action: 'CO_THE_DANH_DOC_DUONG', encounterCityId: city.id, note: 'Quân đi công khai qua đất địch; thành trên tuyến có thể chặn đánh.' };
+  if (relation?.quanHe !== 'THU_DICH' && (access.neutralPassage || ['THOA_THUAN', 'GIAO_CHIEN'].includes(policy))) return { allowed: true, kind: access.neutralPassage ? 'QUAN_AN_THONG_HANH' : 'TRUNG_LAP_THOA_THUAN', color: 'VANG', region, action: access.neutralPassage ? 'DUNG_QUAN_AN' : 'HOI_LO_QUA_DUONG', toll: access.neutralPassage ? { silver: 0, gold: 0 } : toll('TRUNG_LAP') };
+  return { allowed: false, kind: relation?.quanHe === 'THU_DICH' ? 'LANH_THO_DICH_CHAN' : 'TRUNG_LAP_CHUA_THOA_THUAN', color: relation?.quanHe === 'THU_DICH' ? 'DO' : 'VANG', region, action: relation?.quanHe === 'THU_DICH' ? 'CHON_DUONG_KHAC_HOAC_GIAO_CHIEN' : 'THOA_THUAN_BANG_BAC_HOAC_VANG' };
+}
+
+export function findRouteGraph({ cities, roads, relations = [], originId, targetId, strategy = 'NHANH_NHAT', access = {} }) {
+  const cityById = new Map(cities.map((city) => [city.id, city])); const origin = cityById.get(originId); const target = cityById.get(targetId);
+  if (!origin || !target) return null;
+  const relationMap = new Map(relations.map((row) => [pairKey(row.vungNguon, row.vungDich), row])); const sourceRegion = controlledRegion(origin); const targetRegion = controlledRegion(target); const routeAccess = { ...access, targetRegion };
+  const graph = new Map(cities.map((city) => [city.id, []]));
+  for (const road of roads.filter((row) => row.trangThai === 'MO')) { graph.get(road.thanhAId)?.push({ cityId: road.thanhBId, road }); graph.get(road.thanhBId)?.push({ cityId: road.thanhAId, road }); }
+  const cost = (road, mapped = false) => { const danger = Math.max(0, Number(road.mucNguyHiem || 20) - Number(access.routeDangerReduction || 0) - (mapped ? 18 : 0) + Number(access.routeDangerPenalty || 0)) / 100; const speed = Math.max(.55, 1 + Number(road.tocDoBonus || 0) + Number(access.routeSpeed || 0) / 100 - Number(access.routeSpeedPenalty || 0) / 100 + (mapped ? .12 : 0)); if (strategy === 'AN_TOAN') return Number(road.khoangCach) * (1 + danger * 1.8) / speed; if (strategy === 'PHUC_KICH') return Number(road.khoangCach) * (1 + Math.abs(danger - .55)) / speed; return Number(road.khoangCach) / speed; };
+  const distances = new Map([[originId, 0]]); const previous = new Map(); const open = new Set([originId]); const blocked = [];
+  while (open.size) { const current = [...open].sort((a, b) => distances.get(a) - distances.get(b))[0]; open.delete(current); if (current === targetId) break; for (const edge of graph.get(current) || []) { const nextCity = cityById.get(edge.cityId); const passage = passageDecision(sourceRegion, nextCity, targetId, relationMap, routeAccess); if (!passage.allowed) { blocked.push({ cityId: nextCity.id, city: nextCity.ten, ...passage }); continue; } const mapped = passage.kind === 'DIA_DO_BI_MAT'; const politicalCost = passage.kind === 'LANH_THO_DICH' ? Number(edge.road.khoangCach) * .8 : Number(passage.toll?.silver || 0) / 90; const nextDistance = distances.get(current) + cost(edge.road, mapped) + politicalCost; if (nextDistance >= (distances.get(edge.cityId) ?? Infinity)) continue; distances.set(edge.cityId, nextDistance); previous.set(edge.cityId, { cityId: current, road: edge.road, passage }); open.add(edge.cityId); } }
+  if (!previous.has(targetId)) return { reachable: false, blocked: blocked.slice(0, 8), sourceRegion };
+  const segments = []; let cursor = targetId; while (cursor !== originId) { const step = previous.get(cursor); segments.unshift({ road: step.road, fromId: step.cityId, toId: cursor, passage: step.passage }); cursor = step.cityId; }
+  const cityIds = [originId, ...segments.map((row) => row.toId)]; const distance = segments.reduce((sum, row) => sum + Number(row.road.khoangCach), 0); const danger = Math.max(0, Math.round(segments.reduce((sum, row) => sum + Math.max(0, Number(row.road.mucNguyHiem || 20) - Number(access.routeDangerReduction || 0) - (row.passage.kind === 'DIA_DO_BI_MAT' ? 18 : 0) + Number(access.routeDangerPenalty || 0)) * Number(row.road.khoangCach), 0) / Math.max(1, distance)));
+  const corridor = cityIds.map((id, index) => { const city = cityById.get(id); const passage = index ? segments[index - 1]?.passage : { kind: 'XUAT_PHAT', color: 'XANH', action: 'XUAT_PHAT' }; return { id, ten: index > 0 && index < cityIds.length - 1 && passage.kind === 'DIA_DO_BI_MAT' ? `Ngoại vi ${controlledRegion(city).replaceAll('_', ' ')}` : city.ten, vung: controlledRegion(city), loai: passage.kind, mau: passage.color || 'XANH', hanhDong: passage.action, phi: passage.toll || { silver: 0, gold: 0 }, ghiChu: passage.note || '', coTheDanh: passage.kind === 'LANH_THO_DICH' || id === targetId }; });
+  const feeEntries = corridor.filter((row) => row.phi.silver || row.phi.gold); const passageFees = { silver: feeEntries.reduce((sum, row) => sum + Number(row.phi.silver || 0), 0), gold: feeEntries.reduce((sum, row) => sum + Number(row.phi.gold || 0), 0), entries: feeEntries.map((row) => ({ cityId: row.id, city: row.ten, region: row.vung, ...row.phi, kind: row.loai })) };
+  return { reachable: true, sourceRegion, targetRegion, strategy, passagePolicy: access.passagePolicy || 'AN_TOAN', cityIds, cities: corridor.map(({ id, ten, vung }) => ({ id, ten, vung })), corridor, passageFees, hostileEncounters: corridor.filter((row) => row.loai === 'LANH_THO_DICH').map((row) => ({ cityId: row.id, city: row.ten, region: row.vung, action: row.hanhDong })), segments: segments.map((row) => ({ id: row.road.id, ten: row.road.ten, fromId: row.fromId, toId: row.toId, khoangCach: row.road.khoangCach, tocDoBonus: Number(row.road.tocDoBonus || 0) + Number(access.routeSpeed || 0) / 100 - Number(access.routeSpeedPenalty || 0) / 100 + (row.passage.kind === 'DIA_DO_BI_MAT' ? .12 : 0), mucNguyHiem: Math.max(0, Number(row.road.mucNguyHiem || 20) - Number(access.routeDangerReduction || 0) - (row.passage.kind === 'DIA_DO_BI_MAT' ? 18 : 0) + Number(access.routeDangerPenalty || 0)), phienBanLoTrinh: row.road.phienBanLoTrinh, quyenQuaDuong: row.passage.kind, mau: row.passage.color, hanhDong: row.passage.action })), distance: Math.round(distance * 10) / 10, danger, borrowedRegions: [...new Set(segments.filter((row) => row.passage.kind === 'DONG_MINH').map((row) => controlledRegion(cityById.get(row.toId))))], mapsUsed: [...new Set(segments.filter((row) => row.passage.kind === 'DIA_DO_BI_MAT').map((row) => controlledRegion(cityById.get(row.toId))))], strategicEffects: access.summary || [] };
+}
+
+export function campaignLogistics(army, hours, reserveRate = 1.2) {
+  const byType = aggregateArmyByType(army); const troops = Object.values(army || {}).reduce((sum, amount) => sum + Number(amount || 0), 0); const cavalry = Number(byType.KY_BINH || 0) + Number(byType.KY_XA || 0); const days = Math.max(1, Math.ceil(Number(hours || 24) / 24)); const base = Math.ceil(troops * days);
+  return { troops, days, recommended: { LUA_GAO: Math.ceil(base * 1.25 * reserveRate), MUOI: Math.ceil(troops * days * .035 * reserveRate), GIA_SUC: Math.ceil((troops / 90 + cavalry / 28) * reserveRate), DUOC_LIEU: Math.ceil(troops * days * .018 * reserveRate), DUNG_CU: Math.ceil((troops / 45 + days * 2) * reserveRate), LEU_BAT: Math.ceil(troops / 12) }, warnings: ['Thiếu lương làm giảm sĩ khí và buộc hồi quân.', 'Thiếu dược liệu làm tăng bệnh tật.', 'Đoàn vận lương có thể bị mai phục và cướp quân nhu.'] };
+}
+
+export { pairKey };
+import { aggregateArmyByType } from './armyStack.rules.js';

@@ -1,0 +1,21 @@
+{
+  "name": "thai-thu-so",
+  "version": "1.33.2",
+  "private": true,
+  "description": "Hệ thống quản lý thành trì lấy bối cảnh thời Tam Quốc - MySQL",
+  "scripts": {
+    "dev": "concurrently -k -n API,TICK,WEB -c blue,magenta,green \"npm run dev --prefix backend\" \"npm run world-tick --prefix backend\" \"npm run dev --prefix frontend\"",
+    "build": "npm run build --prefix frontend",
+    "build:prod": "npm ci --prefix backend && npm run db:generate --prefix backend && npm ci --prefix frontend && npm run build --prefix frontend",
+    "start:prod": "node backend/src/server.js",
+    "test": "npm run test --prefix backend && node scripts/verify-project.mjs",
+    "db:push": "npm run db:push --prefix backend",
+    "db:seed": "npm run db:seed --prefix backend"
+  },
+  "devDependencies": {
+    "concurrently": "9.2.0"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

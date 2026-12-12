@@ -1,0 +1,817 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue';
+import {
+  Award,
+  BookOpen,
+  Bot,
+  Crown,
+  Dices,
+  Gamepad2,
+  Heart,
+  History,
+  Map as MapIcon,
+  RotateCcw,
+  ScrollText,
+  Sliders,
+  Swords,
+  Users,
+  X,
+} from '@lucide/vue';
+import api from '../api/axios.js';
+import LoadingState from '../components/LoadingState.vue';
+import ConquestBattleCanvas from '../components/ConquestBattleCanvas.vue';
+import ConquestControlModal from '../components/ConquestControlModal.vue';
+import {
+  CONTROL_PRESETS,
+  applyPresetToProfile,
+  loadControlProfiles,
+  saveControlProfiles,
+} from '../data/conquestControls.js';
+import { outerTerritories, provinceMap } from '../data/threeKingdomsMap.js';
+import { evaluateAiExperience, recoverGeneralsAfterBattle } from '../data/arenaEngine.js';
+import { deepClone } from '../utils/activityManager.js';
+import {
+  CITY_TIER_RULES,
+  CONQUEST_CONSTANTS,
+  CONQUEST_HUNT_BUFFS,
+  CONQUEST_TACTICAL_ITEMS,
+  GENERAL_GARRISON_BUFFS,
+  REGION_LEGACY_MILESTONES,
+  classifyCityTier,
+  evaluateRegionLegacyBuffs,
+} from '../data/conquestEngine.js';
+
+const STORAGE_KEY = 'tts_conquest_campaign_v2';
+const FACTION_PALETTE = ['#d94d42', '#3a88d4', '#3aa86f', '#c99330', '#9d5bd2', '#29a8b8'];
+const loading = ref(true);
+const error = ref('');
+const notice = ref('');
+const showGuide = ref(false);
+const showControlSetup = ref(false);
+const bootstrap = ref(null);
+
+const factionCount = ref(2); // 2 đến 6 vùng giao chiến trên bản đồ thành trì thật!
+const selectedCodes = ref(['TU_LE', 'KINH_CHAU', 'DUONG_CHAU', 'KY_CHAU', 'ICH_CHAU', 'LUONG_CHAU']);
+const activeSlot = ref(0);
+const controlMode = ref('PVE_1P'); // PVP_2P | PVE_1P | AI_VS_AI
+const controlProfiles = ref(loadControlProfiles('PVE_1P'));
+const stage = ref('LOBBY'); // LOBBY | BATTLE | RESULT
+
+function updateControlProfiles(next) {
+  controlProfiles.value = next;
+  saveControlProfiles(next);
+}
+
+function setQuickPreset(fid, presetId) {
+  const next = {
+    F1: { ...controlProfiles.value.F1, bindings: { ...(controlProfiles.value.F1?.bindings || {}) } },
+    F2: { ...controlProfiles.value.F2, bindings: { ...(controlProfiles.value.F2?.bindings || {}) } },
+  };
+  next[fid] = applyPresetToProfile(presetId);
+  updateControlProfiles(next);
+}
+
+const regionRecords = ref({}); // map[regionCode] => { code, name, short, color, ownerCode, militaryScore, wins, losses, citiesCaptured, carryoverReserve, aiExp, generals }
+const lastResult = ref(null);
+const matchHistory = ref([]);
+
+const allMapPolys = [...outerTerritories, ...provinceMap];
+
+const regionsList = computed(() => bootstrap.value?.regions || []);
+const regionsByCode = computed(() => Object.fromEntries(regionsList.value.map((r) => [r.code, r])));
+
+const activeRegionCodes = computed(() => selectedCodes.value.slice(0, Number(factionCount.value) || 2));
+
+const selectedParticipants = computed(() => activeRegionCodes.value.map((code, idx) => {
+  const dbReg = regionsByCode.value[code];
+  const rec = regionRecords.value[code];
+  const color = FACTION_PALETTE[idx % FACTION_PALETTE.length];
+  const rawCities = (dbReg?.cities || []).slice(0, 6);
+  const citiesPreview = rawCities.map((c, ci) => ({
+    ...c,
+    tierInfo: classifyCityTier(c, ci),
+  }));
+  const legacy = evaluateRegionLegacyBuffs(rec?.militaryScore || 0);
+  const nextMilestone = REGION_LEGACY_MILESTONES.find((m) => m.minScore > legacy.score) || null;
+  return {
+    slotIdx: idx,
+    id: `F${idx + 1}`,
+    regionCode: code,
+    regionName: dbReg?.name || code,
+    short: dbReg?.short || code,
+    color,
+    record: rec,
+    citiesPreview,
+    legacy,
+    nextMilestone,
+    isAi: controlMode.value === 'AI_VS_AI' ? true : controlMode.value === 'PVE_1P' ? idx > 0 : idx >= 2,
+    roleTag: controlMode.value === 'PVP_2P'
+      ? (idx === 0 ? 'Người chơi P1' : idx === 1 ? 'Người chơi P2' : `AI · ${evaluateAiExperience(rec?.aiExp || 0).rank}`)
+      : controlMode.value === 'PVE_1P'
+        ? (idx === 0 ? 'Người chơi P1' : `AI · ${evaluateAiExperience(rec?.aiExp || 0).rank}`)
+        : `AI · ${evaluateAiExperience(rec?.aiExp || 0).rank}`,
+  };
+}));
+
+const battleConfig = computed(() => {
+  if (!bootstrap.value || selectedParticipants.value.length < 2) return null;
+  const factions = selectedParticipants.value.map((p, idx) => ({
+    id: p.id,
+    regionCode: p.regionCode,
+    regionName: p.regionName,
+    baseName: p.regionName,
+    name: controlMode.value === 'PVP_2P'
+      ? (idx === 0 ? `${p.regionName} (P1)` : idx === 1 ? `${p.regionName} (P2)` : `${p.regionName} (AI)`)
+      : controlMode.value === 'PVE_1P'
+        ? (idx === 0 ? `${p.regionName} (P1)` : `${p.regionName} (AI)`)
+        : `${p.regionName} (AI)`,
+    color: p.color,
+    isAi: p.isAi,
+    militaryScore: Number(p.record?.militaryScore || 0),
+    carryoverReserve: Number(p.record?.carryoverReserve || 0),
+    aiExp: Number(p.record?.aiExp || 0),
+    generals: deepClone(p.record?.generals || []),
+  }));
+  return {
+    controlMode: controlMode.value,
+    regions: bootstrap.value.regions,
+    factions,
+  };
+});
+
+const ownershipStats = computed(() => {
+  const counts = {};
+  for (const rec of Object.values(regionRecords.value)) {
+    const owner = rec.ownerCode || rec.code;
+    counts[owner] = (counts[owner] || 0) + 1;
+  }
+  return Object.entries(counts)
+    .map(([code, count]) => ({ code, name: regionsByCode.value[code]?.name || code, color: regionRecords.value[code]?.color || '#b8944f', count, score: regionRecords.value[code]?.militaryScore || 0 }))
+    .sort((a, b) => b.count - a.count || b.score - a.score)
+    .slice(0, 6);
+});
+
+function pointsAttr(points) {
+  return (points || []).map(([x, y]) => `${x},${100 - y}`).join(' ');
+}
+
+function ownerColorOf(code) {
+  const rec = regionRecords.value[code];
+  const owner = rec?.ownerCode || code;
+  return regionRecords.value[owner]?.color || allMapPolys.find((p) => p.code === code)?.color || '#5e5342';
+}
+
+function buildFreshRecords(dbRegions) {
+  const out = {};
+  for (const r of dbRegions) {
+    const poly = allMapPolys.find((p) => p.code === r.code);
+    out[r.code] = {
+      code: r.code,
+      name: r.name,
+      short: r.short,
+      color: poly?.color || '#b8863e',
+      ownerCode: r.code,
+      militaryScore: 0,
+      wins: 0,
+      losses: 0,
+      citiesCaptured: 0,
+      carryoverReserve: 0,
+      aiExp: 0,
+      generals: (r.generals || []).map((g) => ({ ...g, stationedCode: null })),
+    };
+  }
+  return out;
+}
+
+function saveState() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      regionRecords: regionRecords.value,
+      history: matchHistory.value.slice(0, 30),
+    }));
+  } catch { /* ignore */ }
+}
+
+async function loadBootstrap(forceReset = false) {
+  loading.value = true;
+  error.value = '';
+  try {
+    const { data } = await api.get('/arena/bootstrap');
+    bootstrap.value = data;
+    const fresh = buildFreshRecords(data.regions);
+    if (!forceReset) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+        if (saved?.regionRecords && Object.keys(saved.regionRecords).length >= 15) {
+          for (const [code, rec] of Object.entries(fresh)) {
+            if (saved.regionRecords[code]) {
+              fresh[code] = { ...rec, ...saved.regionRecords[code], name: rec.name, short: rec.short };
+            }
+          }
+          regionRecords.value = fresh;
+          matchHistory.value = saved.history || [];
+          loading.value = false;
+          return;
+        }
+      } catch { /* ignore */ }
+    }
+    regionRecords.value = fresh;
+    matchHistory.value = [];
+    saveState();
+    if (forceReset) notice.value = 'Đã đặt lại bản đồ 22 vùng, điểm quân đội, buff lịch sử và võ tướng về xuất phát điểm cân bằng!';
+  } catch (err) {
+    error.value = err?.response?.data?.message || 'Không thể tải dữ liệu vùng & thành trì từ máy chủ.';
+  } finally {
+    loading.value = false;
+  }
+}
+
+function resetAll() {
+  if (!window.confirm('Đặt lại toàn bộ 22 vùng đất, điểm quân đội, buff lịch sử và lịch sử giao chiến?')) return;
+  stage.value = 'LOBBY';
+  loadBootstrap(true);
+}
+
+function setSlotRegion(slotIdx, code) {
+  const next = [...selectedCodes.value];
+  const existingIdx = next.slice(0, factionCount.value).indexOf(code);
+  if (existingIdx >= 0 && existingIdx !== slotIdx) {
+    // Hoán đổi vị trí nếu người dùng chọn vùng đang nằm ở ô khác
+    const old = next[slotIdx];
+    next[slotIdx] = code;
+    next[existingIdx] = old;
+  } else {
+    next[slotIdx] = code;
+  }
+  selectedCodes.value = next;
+}
+
+function onMapRegionClick(code) {
+  setSlotRegion(activeSlot.value, code);
+  activeSlot.value = (activeSlot.value + 1) % factionCount.value;
+}
+
+function applyPreset(count, codes) {
+  factionCount.value = count;
+  const next = [...selectedCodes.value];
+  codes.forEach((c, i) => { next[i] = c; });
+  selectedCodes.value = next;
+  activeSlot.value = 0;
+}
+
+function drawRandomBorderMatchup() {
+  const list = bootstrap.value?.matchups || [];
+  if (!list.length) return;
+  const pick = list[Math.floor(Math.random() * list.length)];
+  factionCount.value = 2;
+  setSlotRegion(0, pick.a);
+  setSlotRegion(1, pick.b);
+  notice.value = `🎲 Gieo xăm giáp biên: ${regionsByCode.value[pick.a]?.name} đối đầu ${regionsByCode.value[pick.b]?.name}!`;
+}
+
+function startBattle() {
+  const unique = new Set(activeRegionCodes.value);
+  if (unique.size < factionCount.value) {
+    notice.value = 'Hãy chọn các vùng khác nhau cho mỗi thế lực tham chiến!';
+    return;
+  }
+  for (const code of activeRegionCodes.value) {
+    const rec = regionRecords.value[code];
+    if (rec) rec.generals = recoverGeneralsAfterBattle(rec.generals);
+  }
+  stage.value = 'BATTLE';
+}
+
+function ransomGeneral(code, role) {
+  const rec = regionRecords.value[code];
+  if (!rec) return;
+  const idx = rec.generals.findIndex((g) => g.role === role && g.status === 'BAT_SONG');
+  if (idx < 0) return;
+  if (Number(rec.carryoverReserve || 0) < CONQUEST_CONSTANTS.RANSOM_COST) {
+    notice.value = `Cần ${CONQUEST_CONSTANTS.RANSOM_COST} lính trong Kho Tích Dư của ${rec.name} để chuộc tướng!`;
+    return;
+  }
+  rec.carryoverReserve -= CONQUEST_CONSTANTS.RANSOM_COST;
+  rec.generals[idx] = { ...rec.generals[idx], status: 'SAN_SANG', lives: Math.max(1, rec.generals[idx].lives || 1) };
+  notice.value = `Đã xuất ${CONQUEST_CONSTANTS.RANSOM_COST} lính dự bị chuộc ${rec.generals[idx].name} về ${rec.name}!`;
+  saveState();
+}
+
+function onMatchEnd(result) {
+  const winnerCode = result.winnerRegionCode;
+  const newlyUnlocked = [];
+
+  for (const resF of result.factions) {
+    const rec = regionRecords.value[resF.regionCode];
+    if (!rec) continue;
+    const prevBuffCount = evaluateRegionLegacyBuffs(rec.militaryScore || 0).active.length;
+
+    rec.militaryScore = Number(rec.militaryScore || 0) + Number(resF.militaryScoreGain || 0);
+    rec.carryoverReserve = resF.nextReserve;
+    rec.citiesCaptured = Number(rec.citiesCaptured || 0) + Number(resF.citiesCaptured || 0);
+    rec.generals = (resF.generals || []).map((g) => ({ ...g, stationedCode: null }));
+
+    const nextLegacy = evaluateRegionLegacyBuffs(rec.militaryScore);
+    if (nextLegacy.active.length > prevBuffCount) {
+      const unlocked = nextLegacy.active.slice(prevBuffCount);
+      for (const u of unlocked) newlyUnlocked.push(`${rec.name} mở khóa ${u.icon} ${u.name} (${u.desc})`);
+    }
+
+    if (resF.won) {
+      rec.wins += 1;
+      rec.ownerCode = winnerCode;
+      if (resF.isAi) rec.aiExp = Number(rec.aiExp || 0) + 1;
+    } else {
+      rec.losses += 1;
+      // Vùng bại trận được ghi nhận bị sáp nhập vào bản đồ vùng chiếm được của phe thắng!
+      if (winnerCode && !resF.surrendered) rec.ownerCode = winnerCode;
+    }
+  }
+
+  lastResult.value = { ...result, newlyUnlocked };
+  const fightersLabel = result.factions.map((f) => f.regionName).join(' vs ');
+  matchHistory.value.unshift({
+    id: Date.now(),
+    at: new Date().toLocaleTimeString('vi-VN'),
+    fighters: fightersLabel,
+    winnerName: result.winnerName,
+    duration: `${Math.floor(result.elapsed / 60)}p${result.elapsed % 60}s`,
+    scores: result.factions.map((f) => `${f.regionName} +${f.militaryScoreGain}đ`).join(' · '),
+    unlocked: newlyUnlocked,
+  });
+  saveState();
+  stage.value = 'RESULT';
+}
+
+async function recordToChronicle() {
+  if (!lastResult.value) return;
+  try {
+    const fighters = lastResult.value.factions.map((f) => f.regionName).join(' vs ');
+    await api.post('/arena/record', {
+      title: `Chiến Thế Lực (${fighters}): ${lastResult.value.winnerName} đại thắng`,
+      content: `${lastResult.value.winnerName} công phá toàn bộ ${lastResult.value.totalCities} thành trì trong chiến dịch ${fighters} sau ${Math.floor(lastResult.value.elapsed / 60)}p${lastResult.value.elapsed % 60}s.`,
+      metadata: { mode: 'CONQUEST_CITIES', winner: lastResult.value.winnerName, fighters, elapsed: lastResult.value.elapsed },
+    });
+    notice.value = 'Đã khắc chiến tích Chiến Thế Lực vào Sử Ký Thế Giới!';
+  } catch {
+    notice.value = 'Không thể ghi sử ký lúc này (điểm quân đội & bản đồ vùng chiếm đã lưu tự động).';
+  }
+}
+
+onMounted(() => loadBootstrap(false));
+</script>
+
+<template>
+  <LoadingState v-if="loading" />
+  <section v-else-if="error" class="panel err-box">
+    <Swords :size="38" />
+    <h2>Không thể mở Chiến Thế Lực</h2>
+    <p>{{ error }}</p>
+    <button class="button button-primary" @click="loadBootstrap(false)">Thử lại</button>
+  </section>
+
+  <div v-else class="conquest-page">
+    <header class="cq-hero panel">
+      <div>
+        <span class="eyebrow">Đại Sa Bàn 3200×1800 · 6 Sinh Cảnh Tam Quốc · Tự Mở Đường &amp; Lập Doanh Trại Tạm (Dùng chung 2 chế độ!)</span>
+        <h1>Chiến Thế Lực · Công Thành Đoạt Địa</h1>
+        <p>Chọn <b>2–4 vùng đất</b> giao chiến: mỗi vùng mang <b>địa hình sinh cảnh &amp; thời tiết thật</b> (Trung Nguyên, Giang Nam, Ba Thục, Thảo Nguyên, Bắc Cương Tuyết Lĩnh, Nam Man Rừng Rậm). Cử công binh <b>🛤️ Mở Đường Mới (C / Num1)</b>, <b>🏕️ Lập Doanh Trại Dã Chiến Tạm 95s (V / Num3)</b>, dẹp <b>🏴 Trại Sơn Tặc</b> săn <b>🚧 Cự Mã Chặn Đường</b> và tích <b>♾️ Quân Vô Hạn</b>!</p>
+      </div>
+      <div class="hero-btns">
+        <RouterLink to="/dau-online" class="button button-primary">🌐 Mời Thái Thú Đấu Online (2–6 Vùng)</RouterLink>
+        <button class="button button-secondary" @click="showControlSetup = true"><Sliders :size="16" /> Cài đặt Phím &amp; Chuột</button>
+        <button class="button button-secondary" @click="showGuide = true"><BookOpen :size="16" /> Luật &amp; Phím bấm</button>
+        <button class="button button-secondary" @click="resetAll"><RotateCcw :size="16" /> Reset chiến dịch</button>
+      </div>
+    </header>
+
+    <div v-if="notice" class="alert alert-success">{{ notice }}</div>
+
+    <!-- MODAL CÀI ĐẶT 3 KIỂU ĐIỀU KHIỂN & TÙY CHỈNH NÚT -->
+    <ConquestControlModal
+      v-if="showControlSetup"
+      :profiles="controlProfiles"
+      :show-p2="controlMode === 'PVP_2P'"
+      @update="updateControlProfiles"
+      @close="showControlSetup = false"
+    />
+
+    <!-- HỘP LUẬT CHƠI CHI TIẾT -->
+    <div v-if="showGuide" class="guide-backdrop" @click.self="showGuide = false">
+      <section class="guide-modal panel">
+        <header>
+          <div><span class="eyebrow">Cẩm Nang Chiến Thuật</span><h2>Công Thành · Chặn Đánh Dọc Đường · Điểm Quân Đội &amp; Buff Lịch Sử</h2></div>
+          <button class="icon-close" @click="showGuide = false"><X :size="20" /></button>
+        </header>
+        <div class="guide-body">
+          <article>
+            <h3>🏛️ 1. Các Cấp Thành Trì &amp; Địa Điểm Dọc Đường (Quân Tối Đa = Vô Hạn ♾️)</h3>
+            <div class="trait-grid">
+              <span v-for="(t, k) in CITY_TIER_RULES" :key="k"><b>{{ t.icon }} {{ t.name }}:</b> {{ t.summary }}</span>
+            </div>
+          </article>
+          <article>
+            <h3>🚧 2. Vật Phẩm Chiến Thuật (Nhặt khi dẹp 🏴 Trại Sơn Tặc hoặc Rương Buff — Bấm T / Num8!)</h3>
+            <div class="trait-grid">
+              <span v-for="(it, k) in CONQUEST_TACTICAL_ITEMS" :key="k"><b>{{ it.icon }} {{ it.name }}:</b> {{ it.desc }}</span>
+            </div>
+          </article>
+          <article>
+            <h3>⚔️ 2. Chiến Thuật Quan Đạo &amp; Chặn Đánh Dọc Đường</h3>
+            <ul>
+              <li><b>Toàn lực hai bên ngay từ giây đầu:</b> Mỗi vùng tham chiến sở hữu đầy đủ các thành của vùng mình; bạn phải chủ động dồn quân, dương đông kích tây hoặc đánh úp Đô Thành địch.</li>
+              <li><b>Chặn đánh dọc đường:</b> Bản đồ rộng (di chuyển 5–11s giữa 2 thành). Khi thành A đánh thành B mà thành B xuất quân ngược về A, hai đạo quân đụng độ giữa đường — phe đông &amp; công cao hơn thắng rồi tiếp tục tiến công!</li>
+              <li><b>Nhiều thành đi chung 1 tuyến:</b> Bạn có thể điều quân nối đuôi từ nhiều thành hậu phương lên cùng 1 trục quan đạo, hoặc bấm <b>G / Num6</b> để phát lệnh <b>Tổng Lực</b> từ mọi thành kề.</li>
+              <li><b>Săn Buff chiến trường:</b> {{ CONQUEST_HUNT_BUFFS.map((b) => `${b.icon} ${b.name} (${b.desc})`).join(' · ') }}</li>
+            </ul>
+          </article>
+          <article>
+            <h3>🏅 3. Điểm Quân Đội &amp; Buff Lịch Sử Vùng (Hiện trực tiếp trong trận!)</h3>
+            <div class="trait-grid">
+              <span v-for="m in REGION_LEGACY_MILESTONES" :key="m.code"><b>{{ m.icon }} {{ m.name }} (≥ {{ m.minScore }}đ):</b> {{ m.desc }}</span>
+            </div>
+          </article>
+          <article>
+            <h3>🎖️ 4. 6 Vị Trí Tướng Trấn Thủ Thành (Bấm R / Num5 / Chuột phải)</h3>
+            <div class="trait-grid">
+              <span v-for="(info, role) in bootstrap.generalsCatalog" :key="role"><b>{{ info.badge }} {{ info.title }}:</b> {{ GENERAL_GARRISON_BUFFS[role]?.summary }}</span>
+            </div>
+          </article>
+        </div>
+      </section>
+    </div>
+
+    <!-- LOBBY -->
+    <template v-if="stage === 'LOBBY'">
+      <section class="lobby-top-grid">
+        <!-- BẢN ĐỒ 22 VÙNG CHIẾM ĐƯỢC & ĐIỂM QUÂN ĐỘI -->
+        <article class="panel map-card">
+          <header>
+            <div>
+              <span class="eyebrow">Bản đồ thế cục 22 vùng · Bấm vào vùng để chọn cho Ô {{ activeSlot + 1 }}</span>
+              <h2><MapIcon :size="18" /> Bản Đồ Vùng Chiếm Được &amp; Điểm Quân Đội</h2>
+            </div>
+            <div class="slot-indicator">
+              <button
+                v-for="i in factionCount"
+                :key="i"
+                :class="{ active: activeSlot === i - 1 }"
+                :style="{ '--sc': FACTION_PALETTE[(i - 1) % FACTION_PALETTE.length] }"
+                @click="activeSlot = i - 1"
+              >
+                Phe {{ i }}: {{ regionsByCode[activeRegionCodes[i - 1]]?.short || '?' }}
+              </button>
+            </div>
+          </header>
+
+          <div class="svg-map-wrap">
+            <svg viewBox="-12 -14 126 128" class="territory-svg">
+              <g v-for="poly in allMapPolys" :key="poly.code" class="map-region" @click="onMapRegionClick(poly.code)">
+                <polygon
+                  :points="pointsAttr(poly.points)"
+                  :fill="ownerColorOf(poly.code)"
+                  :fill-opacity="activeRegionCodes.includes(poly.code) ? 0.72 : 0.34"
+                  :stroke="activeRegionCodes.includes(poly.code) ? '#ffe680' : '#d6be8c'"
+                  :stroke-width="activeRegionCodes.includes(poly.code) ? 1.15 : 0.45"
+                />
+                <text :x="poly.label[0]" :y="100 - poly.label[1]" text-anchor="middle" class="map-lbl">
+                  {{ poly.short || poly.name }}
+                </text>
+                <text
+                  v-if="(regionRecords[poly.code]?.militaryScore || 0) > 0"
+                  :x="poly.label[0]"
+                  :y="100 - poly.label[1] + 3.2"
+                  text-anchor="middle"
+                  class="map-score-lbl"
+                >
+                  ★{{ regionRecords[poly.code].militaryScore }}{{ evaluateRegionLegacyBuffs(regionRecords[poly.code].militaryScore).active.map((m) => m.icon).join('') }}
+                </text>
+              </g>
+            </svg>
+          </div>
+
+          <div class="ownership-strip">
+            <span v-for="o in ownershipStats" :key="o.code" :style="{ '--oc': o.color }">
+              <i /><b>{{ o.name }}</b>: {{ o.count }} vùng <small v-if="o.score > 0">(★{{ o.score }})</small>
+            </span>
+          </div>
+        </article>
+
+        <!-- THIẾT LẬP MẶT TRẬN -->
+        <article class="panel config-card">
+          <header>
+            <div><span class="eyebrow">Mở mặt trận toàn màn hình 100%</span><h2>Chọn Các Vùng Giao Chiến</h2></div>
+            <Gamepad2 :size="20" />
+          </header>
+
+          <div class="quick-presets">
+            <button @click="applyPreset(2, ['TU_LE', 'KINH_CHAU'])">⚔️ Tư Lệ vs Kinh Châu</button>
+            <button @click="applyPreset(3, ['TU_LE', 'ICH_CHAU', 'DUONG_CHAU'])">👑 Tam Quốc (3 Vùng)</button>
+            <button @click="applyPreset(4, ['TU_LE', 'KY_CHAU', 'KINH_CHAU', 'DUONG_CHAU'])">🔥 Tứ Hùng (4 Vùng)</button>
+            <button @click="drawRandomBorderMatchup"><Dices :size="14" /> Gieo xăm giáp biên</button>
+          </div>
+
+          <div class="selector-group">
+            <label>Số thế lực giao chiến (2–6 vùng):</label>
+            <div class="btn-row">
+              <button v-for="n in [2, 3, 4, 5, 6]" :key="n" :class="{ active: factionCount === n }" @click="factionCount = n">
+                <b>{{ n }} Vùng</b>
+                <small>{{ n === 2 ? 'Đôi Công' : n === 3 ? 'Tam Phân' : n === 4 ? 'Tứ Hùng' : n === 5 ? 'Ngũ Bá' : 'Lục Quốc' }}</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="selector-group">
+            <label>Chọn từng vùng tham chiến (hoặc bấm trực tiếp trên bản đồ bên trái):</label>
+            <div class="slot-selects">
+              <div v-for="i in factionCount" :key="i" class="slot-select-item" :style="{ '--fc': FACTION_PALETTE[(i - 1) % FACTION_PALETTE.length] }">
+                <span>Phe {{ i }}</span>
+                <select :value="selectedCodes[i - 1]" @change="setSlotRegion(i - 1, $event.target.value)">
+                  <option v-for="r in regionsList" :key="r.code" :value="r.code">
+                    {{ r.name }} ({{ (r.cities || []).length }} thành · ★{{ regionRecords[r.code]?.militaryScore || 0 }})
+                  </option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="selector-group">
+            <label>Chế độ đấu:</label>
+            <div class="btn-row">
+              <button :class="{ active: controlMode === 'PVP_2P' }" @click="controlMode = 'PVP_2P'">
+                <Users :size="15" /><b>2P + {{ Math.max(0, factionCount - 2) }} AI</b>
+                <small>2 người tùy chọn Phím/Chuột</small>
+              </button>
+              <button :class="{ active: controlMode === 'PVE_1P' }" @click="controlMode = 'PVE_1P'">
+                <Swords :size="15" /><b>1P vs {{ factionCount - 1 }} AI</b>
+                <small>Chọn Chuột hoặc Phím Trái/Phải</small>
+              </button>
+              <button :class="{ active: controlMode === 'AI_VS_AI' }" @click="controlMode = 'AI_VS_AI'">
+                <Bot :size="15" /><b>{{ factionCount }} AI Đấu</b>
+                <small>Treo máy luyện XP</small>
+              </button>
+            </div>
+          </div>
+
+          <!-- CHỌN 3 KIỂU ĐIỀU KHIỂN (BÀN TRÁI / BÀN PHẢI / CHUỘT) & TÙY CHỈNH NÚT RIÊNG -->
+          <div v-if="controlMode !== 'AI_VS_AI'" class="selector-group ctrl-quick-box">
+            <div class="ctrl-quick-head">
+              <label>Kiểu điều khiển (3 bộ chuẩn + tự gán từng nút):</label>
+              <button class="tiny-cfg-btn" @click="showControlSetup = true"><Sliders :size="12" /> Tùy chỉnh từng nút</button>
+            </div>
+            <div class="ctrl-player-row">
+              <span>🔴 P1:</span>
+              <div class="preset-pills">
+                <button
+                  v-for="p in Object.values(CONTROL_PRESETS)"
+                  :key="p.id"
+                  :class="{ active: controlProfiles.F1?.preset === p.id }"
+                  @click="setQuickPreset('F1', p.id)"
+                >{{ p.short }}</button>
+                <span v-if="controlProfiles.F1?.preset === 'CUSTOM'" class="custom-tag">⚙️ Tùy chỉnh</span>
+              </div>
+            </div>
+            <div v-if="controlMode === 'PVP_2P'" class="ctrl-player-row">
+              <span>🔵 P2:</span>
+              <div class="preset-pills">
+                <button
+                  v-for="p in Object.values(CONTROL_PRESETS)"
+                  :key="p.id"
+                  :class="{ active: controlProfiles.F2?.preset === p.id }"
+                  @click="setQuickPreset('F2', p.id)"
+                >{{ p.short }}</button>
+                <span v-if="controlProfiles.F2?.preset === 'CUSTOM'" class="custom-tag">⚙️ Tùy chỉnh</span>
+              </div>
+            </div>
+          </div>
+
+          <button class="button button-primary button-full start-btn" @click="startBattle">
+            <Swords :size="19" /> KHAI CHIẾN TOÀN MÀN HÌNH ({{ selectedParticipants.map((p) => p.short).join(' ⚔ ') }})
+          </button>
+        </article>
+      </section>
+
+      <!-- XEM TRƯỚC CÁC THÀNH TRÌ THẬT, BUFF LỊCH SỬ & VÕ TƯỚNG CỦA CÁC VÙNG THAM CHIẾN -->
+      <section class="participants-grid">
+        <article v-for="p in selectedParticipants" :key="p.regionCode" class="panel faction-box" :style="{ '--fc': p.color }">
+          <header>
+            <span>
+              <i />
+              <b>{{ p.regionName }}</b>
+              <em class="ctrl-tag">{{ p.roleTag }}</em>
+            </span>
+            <small>Thắng {{ p.record?.wins || 0 }} · Điểm QĐ: <b class="gold-num">★{{ p.legacy.score }}</b> · Dự bị: <b>+{{ p.record?.carryoverReserve || 0 }}</b></small>
+          </header>
+
+          <!-- BUFF LỊCH SỬ ĐANG HIỆU LỰC -->
+          <div class="legacy-row">
+            <span class="legacy-lbl"><Award :size="13" /> Buff lịch sử vùng:</span>
+            <template v-if="p.legacy.active.length">
+              <span v-for="m in p.legacy.active" :key="m.code" class="legacy-pill" :title="m.desc">{{ m.icon }} {{ m.name }} ({{ m.desc }})</span>
+            </template>
+            <span v-else class="legacy-none">Chưa mở khóa (đạt {{ REGION_LEGACY_MILESTONES[0].minScore }}đ để mở {{ REGION_LEGACY_MILESTONES[0].icon }} {{ REGION_LEGACY_MILESTONES[0].name }})</span>
+            <small v-if="p.nextMilestone" class="next-ms">Mốc kế: {{ p.nextMilestone.icon }} {{ p.nextMilestone.minScore }}đ</small>
+          </div>
+
+          <!-- DANH SÁCH THÀNH TRÌ THẬT SẼ RA TRẬN -->
+          <div class="cities-preview">
+            <span v-for="c in p.citiesPreview" :key="c.code || c.id" class="city-tag" :data-tier="c.tierInfo.tier">
+              {{ c.tierInfo.icon }} {{ c.ten }} <small>{{ c.tierInfo.defaultTroops }} quân · +{{ c.tierInfo.regenPerSec }}/s</small>
+            </span>
+          </div>
+
+          <!-- 6 VÕ TƯỚNG -->
+          <div class="mini-gens">
+            <span v-for="g in p.record?.generals || []" :key="g.role" :data-status="g.status.toLowerCase()" :title="`${g.name}: ${GENERAL_GARRISON_BUFFS[g.role]?.summary}`">
+              {{ bootstrap.generalsCatalog[g.role]?.badge }} {{ g.title }}
+              <em class="h-row"><Heart v-for="n in 2" :key="n" :size="9" :class="{ lost: n > g.lives }" /></em>
+              <button v-if="g.status === 'BAT_SONG'" class="ransom-mini" @click="ransomGeneral(p.regionCode, g.role)">Chuộc 5</button>
+            </span>
+          </div>
+        </article>
+      </section>
+
+      <!-- LỊCH SỬ GIAO CHIẾN -->
+      <section class="panel history-panel">
+        <header>
+          <h3><History :size="17" /> Lịch Sử Giao Chiến &amp; Tích Lũy Điểm Quân Đội</h3>
+          <small>{{ matchHistory.length }} trận đã ghi nhận</small>
+        </header>
+        <div v-if="matchHistory.length" class="history-list">
+          <article v-for="h in matchHistory.slice(0, 10)" :key="h.id" class="history-item">
+            <div>
+              <small>{{ h.at }}</small>
+              <b>{{ h.fighters }}</b> → <span class="win-txt">👑 {{ h.winnerName }}</span> ({{ h.duration }})
+            </div>
+            <p class="score-line">📊 {{ h.scores }}</p>
+            <p v-if="h.unlocked?.length" class="unlock-line">✨ {{ h.unlocked.join(' · ') }}</p>
+          </article>
+        </div>
+        <p v-else class="empty-hist">Chưa có trận giao chiến nào. Hãy chọn vùng (ví dụ Tư Lệ vs Kinh Châu) và bấm Khai chiến để bắt đầu ghi điểm quân đội &amp; mở khóa Buff Lịch Sử cho vùng!</p>
+      </section>
+    </template>
+
+    <!-- FULLSCREEN REAL-TIME BATTLE -->
+    <template v-else-if="stage === 'BATTLE' && battleConfig">
+      <ConquestBattleCanvas
+        :config="battleConfig"
+        :generals-catalog="bootstrap.generalsCatalog"
+        :control-profiles="controlProfiles"
+        @update-controls="updateControlProfiles"
+        @match-end="onMatchEnd"
+        @exit="stage = 'LOBBY'"
+      />
+    </template>
+
+    <!-- RESULT -->
+    <template v-else-if="stage === 'RESULT' && lastResult">
+      <section class="panel result-card">
+        <Crown :size="46" class="gold-crown" />
+        <span class="eyebrow">Chiến Dịch Hoàn Tất · {{ lastResult.totalCities }} Thành Trì · Thời gian {{ Math.floor(lastResult.elapsed / 60) }}p{{ lastResult.elapsed % 60 }}s</span>
+        <h2>{{ lastResult.winnerName }} Đại Thắng!</h2>
+
+        <div v-if="lastResult.newlyUnlocked?.length" class="unlocked-banner">
+          ✨ MỞ KHÓA BUFF LỊCH SỬ MỚI: {{ lastResult.newlyUnlocked.join(' · ') }}
+        </div>
+
+        <div class="res-grid">
+          <article v-for="f in lastResult.factions" :key="f.id" :style="{ '--fc': f.color }">
+            <h4>{{ f.name }} <small v-if="f.won">👑 Toàn thắng</small><small v-else-if="f.surrendered">🏳️ Đầu hàng bảo toàn</small></h4>
+            <p>Hạ <b>{{ f.citiesCaptured }}</b> điểm · Dẹp <b>{{ f.banditsCleared || 0 }}</b> trại sơn tặc · Tiêu diệt <b>{{ f.enemyTroopsDefeated }}</b> địch · Đô Thành: <b>{{ f.bigCitiesHeld }}</b></p>
+            <p class="score-gain">⭐ Điểm Quân Đội vùng: <b>{{ f.prevScore }} → {{ f.nextScore }} (+{{ f.militaryScoreGain }}đ)</b></p>
+            <small>Quân tích dư trận sau: <b>+{{ f.nextReserve }} lính</b></small>
+          </article>
+        </div>
+
+        <div class="res-actions">
+          <button class="button button-primary" @click="stage = 'LOBBY'">Về Bản Đồ 22 Vùng &amp; Đánh Trận Kế</button>
+          <button class="button button-secondary" @click="recordToChronicle"><ScrollText :size="16" /> Khắc vào Sử Ký Thế Giới</button>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.conquest-page{display:grid;gap:14px}
+.cq-hero{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:20px 22px;border-top:3px solid #63b582;background:radial-gradient(circle at 86% 14%,#2d8c5a2b,transparent 38%),linear-gradient(145deg,#151d17,#100e0b)}
+.cq-hero h1{margin:4px 0 8px;color:#f4e2b8;font:800 clamp(22px,2.6vw,32px) Georgia,serif}
+.cq-hero p{margin:0;max-width:800px;color:#c2cbbd;line-height:1.52;font-size:.88rem}
+.hero-btns{display:flex;gap:8px;flex-wrap:wrap}
+
+.guide-backdrop{position:fixed;inset:0;z-index:130;background:#070604dd;display:grid;place-items:center;padding:16px}
+.guide-modal{width:min(980px,100%);max-height:92vh;overflow:auto;padding:22px;border:1px solid #a88747;display:grid;gap:14px}
+.guide-modal>header{display:flex;justify-content:space-between;align-items:center}
+.guide-modal h2{margin:3px 0 0;color:#f5e1b6;font:700 1.3rem Georgia,serif}
+.icon-close{border:1px solid #63533a;background:#241d15;color:#f5e1b8;border-radius:9px;padding:7px;cursor:pointer;display:grid}
+.guide-body{display:grid;gap:12px}
+.guide-body article{padding:14px;border:1px solid #4c402d;border-radius:12px;background:#14110d;display:grid;gap:8px}
+.guide-body h3{margin:0;color:#f0d696;font-size:.98rem}
+.guide-body ul{margin:0;padding-left:18px;display:grid;gap:5px;color:#d6c8ad;font-size:.82rem;line-height:1.45}
+.trait-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:.77rem;color:#e2d4b8}
+.trait-grid span{padding:8px 10px;border-radius:9px;background:#1d1711;border:1px solid #493d2b;line-height:1.4}
+
+.lobby-top-grid{display:grid;grid-template-columns:1.18fr 1fr;gap:14px;align-items:start}
+.map-card,.config-card{padding:18px;display:grid;gap:12px}
+.map-card>header,.config-card>header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.map-card h2,.config-card h2{margin:2px 0 0;color:#f4e0b5;font:700 1.18rem Georgia,serif;display:inline-flex;align-items:center;gap:7px}
+
+.slot-indicator{display:flex;gap:5px;flex-wrap:wrap}
+.slot-indicator button{padding:4px 9px;border-radius:8px;border:1px solid #594c36;border-left:3px solid var(--sc);background:#1b1610;color:#ded0b4;font-size:.73rem;cursor:pointer}
+.slot-indicator button.active{border-color:#f0ca68;background:#352812;color:#fff2c2;font-weight:700}
+
+.svg-map-wrap{border-radius:12px;border:1px solid #524530;background:radial-gradient(circle at 50% 45%,#221c14,#110e0a);padding:8px}
+.territory-svg{width:100%;height:auto;max-height:360px;display:block}
+.map-region{cursor:pointer}
+.map-region polygon{transition:fill-opacity .15s ease,stroke-width .15s ease}
+.map-region:hover polygon{fill-opacity:.85;stroke:#fff1b8}
+.map-lbl{fill:#fff5de;font:700 2.7px sans-serif;pointer-events:none;paint-order:stroke;stroke:#000000cc;stroke-width:.6px}
+.map-score-lbl{fill:#ffe580;font:700 2.3px sans-serif;pointer-events:none;paint-order:stroke;stroke:#000000cc;stroke-width:.5px}
+
+.ownership-strip{display:flex;flex-wrap:wrap;gap:6px}
+.ownership-strip span{display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:7px;background:#191510;border:1px solid #443a29;font-size:.73rem;color:#ddd0b4}
+.ownership-strip i{width:8px;height:8px;border-radius:50%;background:var(--oc)}
+.ownership-strip small{color:#ffd878}
+
+.quick-presets{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.quick-presets button{display:inline-flex;justify-content:center;align-items:center;gap:5px;padding:8px;border-radius:9px;border:1px solid #5d4f38;background:#1e1811;color:#f1dfb6;font-size:.77rem;font-weight:700;cursor:pointer}
+.quick-presets button:hover{border-color:#e5bd57;background:#2f2412}
+
+.selector-group{display:grid;gap:6px}
+.selector-group>label{color:#d2c5ab;font-size:.8rem;font-weight:700}
+.btn-row{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.btn-row button{display:grid;justify-items:center;gap:2px;padding:9px 6px;border:1px solid #594b34;border-radius:10px;background:#191510;color:#ded0b4;cursor:pointer}
+.btn-row button.active{border-color:#e5bd57;background:#352710;color:#fff0bc}
+.btn-row button small{color:#a89b84;font-size:.69rem}
+
+.slot-selects{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.slot-select-item{display:grid;gap:3px;padding:6px 8px;border-radius:9px;background:#18140f;border:1px solid #483d2c;border-left:3px solid var(--fc)}
+.slot-select-item span{font-size:.7rem;color:#c9b898;font-weight:700}
+.slot-select-item select{background:#231c14;color:#f6e6c2;border:1px solid #5c4e36;border-radius:6px;padding:5px 7px;font-size:.76rem}
+.start-btn{padding:12px;font-size:.96rem}
+
+.participants-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px}
+.faction-box{display:grid;gap:9px;padding:14px 16px;border:1px solid color-mix(in srgb,var(--fc) 50%,#453a2a);border-left:4px solid var(--fc);background:#17130e}
+.faction-box>header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}
+.faction-box>header>span{display:flex;align-items:center;gap:7px}
+.faction-box i{width:10px;height:10px;border-radius:50%;background:var(--fc)}
+.faction-box b{color:#f6e2b6}
+.gold-num{color:#ffd970}
+.ctrl-tag{padding:2px 8px;border-radius:999px;background:#ffffff12;color:#d6c8ad;font-size:.7rem;font-style:normal}
+.faction-box>header>small{color:#c9b898;font-size:.75rem}
+
+.legacy-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:7px 9px;border-radius:9px;background:#13181e;border:1px solid #354c61;font-size:.74rem}
+.legacy-lbl{display:inline-flex;align-items:center;gap:4px;color:#9cd4ff;font-weight:700}
+.legacy-pill{padding:2px 7px;border-radius:6px;background:#1f3345;border:1px solid #5284ad;color:#d8f0ff;font-weight:700}
+.legacy-none{color:#95a3ad;font-style:italic}
+.next-ms{margin-left:auto;color:#f0ce7d;font-weight:700}
+
+.cities-preview{display:flex;flex-wrap:wrap;gap:6px}
+.city-tag{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:8px;background:#211a12;border:1px solid #524531;font-size:.74rem;color:#f3e2be}
+.city-tag[data-tier=DO_THANH]{border-color:#e3b952;background:#332610;font-weight:700}
+.city-tag[data-tier=TRONG_TRAN]{border-color:#a38853;background:#261e13}
+.city-tag small{color:#bcae92;font-size:.67rem}
+
+.mini-gens{display:flex;flex-wrap:wrap;gap:5px}
+.mini-gens span{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:8px;background:#211b13;border:1px solid #473c2a;font-size:.71rem;color:#e5d7ba}
+.mini-gens span[data-status=bat_song]{border-color:#b35644;background:#2e1612}
+.mini-gens span[data-status=hy_sinh]{opacity:.45}
+.h-row{display:inline-flex;gap:1px;color:#e8645a;font-style:normal}
+.h-row .lost{opacity:.2}
+.ransom-mini{padding:1px 6px;border:1px solid #d4a650;border-radius:5px;background:#3a2b11;color:#ffe69e;font-size:.65rem;cursor:pointer}
+
+.history-panel{padding:16px 18px;display:grid;gap:10px}
+.history-panel>header{display:flex;justify-content:space-between;align-items:center}
+.history-panel h3{margin:0;display:inline-flex;align-items:center;gap:7px;color:#f2dca8;font:700 1.05rem Georgia,serif}
+.history-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px}
+.history-item{padding:10px 12px;border-radius:10px;background:#17130e;border:1px solid #463a28;border-left:3px solid #d4aa5a;display:grid;gap:4px;font-size:.78rem;color:#e6d7b8}
+.history-item small{color:#9a8d77;margin-right:6px}
+.win-txt{color:#ffe082;font-weight:700}
+.score-line{margin:0;color:#b8d7f0;font-size:.74rem}
+.unlock-line{margin:0;color:#9df2b8;font-size:.74rem;font-weight:700}
+.empty-hist{margin:0;color:#a3957d;font-size:.82rem}
+
+.result-card{display:grid;justify-items:center;text-align:center;gap:12px;padding:28px 22px;border-top:3px solid #e8c363}
+.gold-crown{color:#f0c457}
+.result-card h2{margin:0;color:#f7e4b9;font:800 1.8rem Georgia,serif}
+.unlocked-banner{padding:9px 16px;border-radius:10px;background:#1b3324;border:1px solid #57b57a;color:#b2f7cb;font-weight:700;font-size:.86rem}
+.res-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;width:min(960px,100%)}
+.res-grid article{padding:13px;border:1px solid color-mix(in srgb,var(--fc) 55%,#4a3e2c);border-left:4px solid var(--fc);border-radius:11px;background:#19140f;text-align:left;display:grid;gap:4px}
+.res-grid h4{margin:0;color:#f5e1b6}
+.res-grid p{margin:0;color:#ded0b4;font-size:.82rem}
+.score-gain{color:#ffd878 !important}
+.res-grid small{color:#9ad4aa;font-size:.75rem}
+.res-actions{display:flex;gap:10px;flex-wrap:wrap}
+
+.ctrl-quick-box{padding:10px 11px;border-radius:10px;background:#16120d;border:1px solid #4c402c;display:grid;gap:7px}
+.ctrl-quick-head{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.tiny-cfg-btn{display:inline-flex;align-items:center;gap:4px;padding:4px 9px;border-radius:7px;border:1px solid #c9a14a;background:#32240e;color:#ffeba6;font-size:.72rem;font-weight:700;cursor:pointer}
+.tiny-cfg-btn:hover{border-color:#ffe078;background:#453112}
+.ctrl-player-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.76rem;color:#f3dfb6;font-weight:700}
+.preset-pills{display:flex;gap:5px;flex-wrap:wrap;flex:1}
+.preset-pills button{padding:5px 9px;border-radius:7px;border:1px solid #594b34;background:#201a13;color:#d6c8ad;font-size:.72rem;font-weight:700;cursor:pointer}
+.preset-pills button.active{border-color:#f0c457;background:#3a2b10;color:#fff2bd}
+.custom-tag{padding:4px 8px;border-radius:7px;border:1px solid #75b8ff;background:#152c40;color:#bfe4ff;font-size:.7rem;font-weight:700}
+
+@media(max-width:1050px){.lobby-top-grid,.trait-grid,.participants-grid{grid-template-columns:1fr}.slot-selects,.quick-presets{grid-template-columns:1fr}}
+</style>
