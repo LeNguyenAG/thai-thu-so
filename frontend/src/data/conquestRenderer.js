@@ -1073,7 +1073,10 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
 }
 
 /**
- * Vẽ Bờ Biển & Quần Đảo Thủy Chiến + Sông Đổi Dòng (Thủy Triều Nước Lớn / Nước Ròng!) + Dãy Núi Hiểm Yếu!
+ * Vẽ Địa Hình Cố Định Đồng Bộ Bản Đồ Chính:
+ * - Đa giác lãnh thổ từng vùng & vùng trực thuộc (ghi rõ VD: "KÝ CHÂU · TRỰC THUỘC KHƯƠNG")
+ * - Miền sinh thái bản đồ chính (Sa mạc, Sơn lâm, Bình nguyên, Gò đồi)
+ * - Bờ Biển & Quần Đảo Thủy Chiến + Hệ thống Sông Thật Đổi Dòng (Hoàng Hà, Trường Giang, Hán Thủy...) + Hồ Lớn + Dãy Núi Hiểm Yếu!
  */
 export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapsed = 0, W = 3200, H = 1800) {
   if (!terrainFeatures) return;
@@ -1081,7 +1084,66 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
   const isLowTide = weather?.code === 'NUOC_RONG';
   const isSnow = weather?.code === 'BAO_TUYET';
 
-  // 0. VÙNG BIỂN ĐÔNG / HẢI ĐẢO (cho các vùng sát biển & hải đảo -> Thủy chiến 100%!)
+  // 0a. Miền sinh thái cố định chiếu từ bản đồ chính (Sa mạc, Rừng, Bình nguyên, Gò đồi)
+  if (terrainFeatures.terrainPolys?.length) {
+    ctx.save();
+    for (const tz of terrainFeatures.terrainPolys) {
+      if (!tz.points?.length) continue;
+      ctx.beginPath();
+      ctx.moveTo(tz.points[0].x, tz.points[0].y);
+      for (let i = 1; i < tz.points.length; i += 1) ctx.lineTo(tz.points[i].x, tz.points[i].y);
+      ctx.closePath();
+      ctx.fillStyle = tz.type === 'SA_MAC'
+        ? 'rgba(196, 152, 74, 0.14)'
+        : tz.type === 'RUNG'
+          ? 'rgba(38, 92, 46, 0.14)'
+          : tz.type === 'DOI'
+            ? 'rgba(128, 108, 66, 0.12)'
+            : 'rgba(116, 148, 72, 0.08)';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 0b. Đường biên giới & vùng lãnh thổ cố định từng Châu (kèm nhãn vùng TRỰC THUỘC!)
+  if (terrainFeatures.territoryPolygons?.length) {
+    ctx.save();
+    for (const tp of terrainFeatures.territoryPolygons) {
+      if (!tp.points?.length) continue;
+      ctx.beginPath();
+      ctx.moveTo(tp.points[0].x, tp.points[0].y);
+      for (let i = 1; i < tp.points.length; i += 1) ctx.lineTo(tp.points[i].x, tp.points[i].y);
+      ctx.closePath();
+
+      ctx.globalAlpha = tp.isSubordinate ? 0.095 : 0.075;
+      ctx.fillStyle = tp.ownerColor || '#c9a65a';
+      ctx.fill();
+
+      ctx.globalAlpha = tp.isSubordinate ? 0.52 : 0.42;
+      ctx.strokeStyle = tp.ownerColor || '#e2c47a';
+      ctx.lineWidth = tp.isSubordinate ? 4.5 : 3.5;
+      if (tp.isSubordinate) ctx.setLineDash([18, 10]);
+      else ctx.setLineDash([10, 6]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Nhãn địa danh vùng đất cố định (chìm thanh lịch trên bản đồ)
+      if (tp.labelX >= 80 && tp.labelX <= W - 80 && tp.labelY >= 80 && tp.labelY <= H - 80) {
+        ctx.globalAlpha = tp.isSubordinate ? 0.56 : 0.44;
+        ctx.font = tp.isSubordinate ? '900 32px system-ui, sans-serif' : '900 38px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(10, 8, 5, 0.85)';
+        ctx.strokeText(tp.bannerText || tp.regionName.toUpperCase(), tp.labelX, tp.labelY);
+        ctx.fillStyle = tp.isSubordinate ? '#ffe999' : '#f5e4b8';
+        ctx.fillText(tp.bannerText || tp.regionName.toUpperCase(), tp.labelX, tp.labelY);
+      }
+    }
+    ctx.restore();
+  }
+
+  // 0c. VÙNG BIỂN ĐÔNG / HẢI ĐẢO (cho các vùng sát biển & hải đảo -> Thủy chiến 100%!)
   const sea = terrainFeatures.sea;
   if (sea?.coastPoints?.length >= 2) {
     ctx.save();
@@ -1140,11 +1202,15 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     ctx.restore();
   }
 
-  // 1. SÔNG CHẮN NGANG ĐỔI DÒNG + THỦY TRIỀU NƯỚC LỚN / NƯỚC RÒNG!
-  const river = terrainFeatures.river;
-  if (river?.points?.length >= 2) {
-    const naturalTide = 1 + Math.sin(elapsed * 0.13) * 0.22;
-    const tideScale = Math.max(0.52, Math.min(1.65, (weather?.riverWidthScale || 1) * naturalTide));
+  // 1. HỆ THỐNG SÔNG THẬT TỪ BẢN ĐỒ CHÍNH (Hoàng Hà, Trường Giang, Hán Thủy, Hoài Hà, Vị Thủy) + THỦY TRIỀU!
+  const riverList = Array.isArray(terrainFeatures.rivers) && terrainFeatures.rivers.length
+    ? terrainFeatures.rivers
+    : (terrainFeatures.river ? [terrainFeatures.river] : []);
+  const naturalTide = 1 + Math.sin(elapsed * 0.13) * 0.22;
+  const tideScale = Math.max(0.52, Math.min(1.65, (weather?.riverWidthScale || 1) * naturalTide));
+
+  for (const river of riverList) {
+    if (!river?.points?.length || river.points.length < 2) continue;
     const effW = (river.baseWidth || 82) * tideScale;
     ctx.save();
     ctx.lineCap = 'round';
@@ -1160,7 +1226,6 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
       const last = river.points[river.points.length - 1];
       ctx.lineTo(last.x, last.y);
     };
-    // Bờ phù sa / bãi cát nổi rõ khi Nước Ròng!
     traceRiver();
     ctx.strokeStyle = isLowTide ? 'rgba(196, 168, 112, 0.72)' : isFlood ? 'rgba(54, 130, 170, 0.45)' : 'rgba(92, 76, 48, 0.55)';
     ctx.lineWidth = Math.max((river.baseWidth || 82) * 1.25, effW + 28);
@@ -1176,6 +1241,43 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     ctx.lineDashOffset = -elapsed * (isFlood ? 120 : isLowTide ? 28 : 52);
     ctx.stroke();
     ctx.setLineDash([]);
+
+    // Ghi tên dòng sông lịch sử ở điểm nằm giữa khung nhìn
+    const visiblePts = river.points.filter((p) => p.x >= 160 && p.x <= W - 160 && p.y >= 120 && p.y <= H - 120);
+    const labelPt = visiblePts[Math.floor(visiblePts.length / 2)] || river.points[Math.floor(river.points.length / 2)];
+    if (river.name && labelPt && labelPt.x >= 60 && labelPt.x <= W - 60 && labelPt.y >= 60 && labelPt.y <= H - 60) {
+      ctx.font = '800 20px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = 'rgba(6, 16, 26, 0.9)';
+      ctx.strokeText(`🌊 ${river.name}`, labelPt.x, labelPt.y - 6);
+      ctx.fillStyle = '#c4f0ff';
+      ctx.fillText(`🌊 ${river.name}`, labelPt.x, labelPt.y - 6);
+    }
+    ctx.restore();
+  }
+
+  // 1b. HỒ LỚN LỊCH SỬ (Động Đình Hồ, Bành Lễ Trạch, Sào Hồ)
+  if (terrainFeatures.lakes?.length) {
+    ctx.save();
+    for (const lk of terrainFeatures.lakes) {
+      const rx = lk.rx * tideScale;
+      const ry = lk.ry * tideScale;
+      ctx.fillStyle = isLowTide ? 'rgba(196, 168, 112, 0.56)' : 'rgba(84, 72, 48, 0.48)';
+      ctx.beginPath(); ctx.ellipse(lk.x, lk.y, rx + 12, ry + 10, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = isFlood ? 'rgba(18, 92, 146, 0.88)' : 'rgba(22, 86, 124, 0.82)';
+      ctx.beginPath(); ctx.ellipse(lk.x, lk.y, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(176, 232, 255, 0.45)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.ellipse(lk.x, lk.y, rx * 0.72 + Math.sin(elapsed * 2 + lk.x) * 4, ry * 0.65, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.font = '800 19px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(6, 16, 26, 0.9)';
+      ctx.strokeText(`🌊 ${lk.name}`, lk.x, lk.y + 4);
+      ctx.fillStyle = '#d4f4ff';
+      ctx.fillText(`🌊 ${lk.name}`, lk.x, lk.y + 4);
+    }
     ctx.restore();
   }
 
@@ -1290,9 +1392,9 @@ export function drawDynamicWeatherOverlay(ctx, W, H, weather, elapsed = 0, isMob
 }
 
 /**
- * Vẽ Đạo Quân Mai Phục ven đường (ẩn trong bụi cây/đá; chỉ hiện với phe ta & đồng minh, nhấp nháy cam khi địch đi ngang!)
+ * Vẽ Đạo Quân Mai Phục ven đường (ẩn trong bụi cây/đá; chỉ hiện với phe ta & đồng minh, HOẶC Người Quan Sát thấy 100% kèm tên phe!)
  */
-export function drawAmbushSquad(ctx, am, elapsed = 0, isSelected = false, hasNearbyEnemy = false) {
+export function drawAmbushSquad(ctx, am, elapsed = 0, isSelected = false, hasNearbyEnemy = false, ownerLabel = '') {
   const x = am.x;
   const y = am.y;
   const isHidden = am.status === 'HIDDEN';
@@ -1327,13 +1429,16 @@ export function drawAmbushSquad(ctx, am, elapsed = 0, isSelected = false, hasNea
   ctx.textBaseline = 'middle';
   ctx.fillText('🥷', x, y - 2);
 
-  const label = isHidden ? `🥷 ${Math.floor(am.troops)}` : `🏃 ${Math.floor(am.troops)}`;
-  ctx.font = '900 22px system-ui, sans-serif';
+  const label = ownerLabel
+    ? `${isHidden ? '🥷' : '🏃'} ${ownerLabel} · ${Math.floor(am.troops)}`
+    : (isHidden ? `🥷 ${Math.floor(am.troops)}` : `🏃 ${Math.floor(am.troops)}`);
+  ctx.font = '900 20px system-ui, sans-serif';
+  const boxW = Math.max(108, Math.ceil(ctx.measureText(label).width + 24));
   ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
-  ctx.strokeStyle = hasNearbyEnemy ? '#ff7c36' : isSelected ? '#ffe878' : '#74f5a8';
+  ctx.strokeStyle = hasNearbyEnemy ? '#ff7c36' : isSelected ? '#ffe878' : (ownerLabel ? am.color : '#74f5a8');
   ctx.lineWidth = 2.4;
-  ctx.fillRect(x - 52, y - 60, 104, 30);
-  ctx.strokeRect(x - 52, y - 60, 104, 30);
+  ctx.fillRect(x - boxW / 2, y - 60, boxW, 30);
+  ctx.strokeRect(x - boxW / 2, y - 60, boxW, 30);
   ctx.fillStyle = '#fff5cf';
   ctx.fillText(label, x, y - 45);
 

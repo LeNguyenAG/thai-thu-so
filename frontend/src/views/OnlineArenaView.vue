@@ -609,6 +609,7 @@ onMounted(() => {
   unsubPackets = mp.onPacket(({ type, payload }) => {
     if (type === 'MP_MATCH_START' && payload?.room && activeRoom.value?.id === payload.room.id) {
       matchSummary.value = null;
+      mp.isSpectating = !isMySeatedRoom(payload.room);
       playingRoom.value = payload.room;
     } else if (type === 'MP_ROOM_CLOSED' && (!playingRoom.value || playingRoom.value.id === payload?.roomId)) {
       playingRoom.value = null;
@@ -815,10 +816,13 @@ onBeforeUnmount(() => {
             <button v-if="mySlot" class="button ready-btn" :class="mySlot.ready ? 'button-secondary' : 'button-primary'" @click="handleToggleReady">
               <CheckCircle2 :size="18" /> {{ mySlot.ready ? 'Hủy Sẵn Sàng' : '✅ BẤM SẴN SÀNG!' }}
             </button>
+            <button v-if="mySlot && !isHost" class="button button-spectate" title="Nhả ghế chiến đấu để xem trận ở góc nhìn Người Quan Sát (Thấy 100% không ẩn)" @click="handleSpectateRoom(activeRoom.id)">
+              <Eye :size="16" /> Chuyển sang Quan Sát
+            </button>
             <button v-if="isHost" class="button button-primary start-go" :disabled="!allHumansReady" @click="handleStartMatch">
               <Swords :size="18" /> {{ allHumansReady ? 'KHAI CHIẾN NGAY!' : 'Đợi mọi người Sẵn Sàng...' }}
             </button>
-            <span v-else-if="mp.isSpectating" class="wait-host-note">👁️ Bạn đang ở chế độ Khán giả — chờ Chủ phòng bấm Khai Chiến để xem trực tiếp!</span>
+            <span v-else-if="mp.isSpectating" class="wait-host-note">👁️ Bạn đang ở góc nhìn Người Quan Sát (Thấy 100% không ẩn) — chờ Chủ phòng bấm Khai Chiến!</span>
             <span v-else class="wait-host-note">
               {{ mySlot?.ready ? `Bạn đã Sẵn Sàng! Chờ ${activeRoom.hostName} bấm Khai Chiến...` : 'Bấm nút Sẵn Sàng màu vàng bên trái để bắt đầu!' }}
             </span>
@@ -1001,11 +1005,11 @@ onBeforeUnmount(() => {
                 <button v-else-if="r.status === 'WAITING'" class="button button-primary" @click="handleJoinRoom(r.id)">
                   ⚔️ Tham chiến
                 </button>
-                <button v-else class="button button-spectate" @click="handleSpectateRoom(r.id)">
-                  <Eye :size="15" /> Vào Xem Trận
+                <button v-else class="button button-spectate" title="Góc nhìn Người Quan Sát: thấy 100% toàn bản đồ không bị ẩn" @click="handleSpectateRoom(r.id)">
+                  <Eye :size="15" /> Quan Sát (Thấy hết)
                 </button>
-                <button v-if="r.status === 'WAITING'" class="tiny-btn" title="Vào xem phòng chờ" @click="handleSpectateRoom(r.id)">
-                  <Eye :size="13" /> Xem
+                <button v-if="r.status === 'WAITING'" class="tiny-btn" title="Vào vai Người Quan Sát (không chơi, thấy 100% mọi thành & phục binh)" @click="handleSpectateRoom(r.id)">
+                  <Eye :size="13" /> Quan Sát
                 </button>
                 <button v-if="isAdmin || String(r.hostUserId) === myUserId" class="tiny-btn danger" title="Xóa phòng" @click="handleDeleteRoom(r)">
                   <Trash2 :size="13" />

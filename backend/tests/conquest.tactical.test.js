@@ -7,6 +7,7 @@ import {
   CONQUEST_CONSTANTS,
   CONQUEST_WEATHER_EVENTS,
   FOG_OF_WAR_RULES,
+  buildCityTheaterGraph,
   buildTacticalTerrainFeatures,
   canDeployAmbushSquad,
   computeBattleCalendar,
@@ -133,4 +134,110 @@ test('Lịch Năm & 4 Mùa (Xuân/Hạ/Thu/Đông), 8 thời tiết, Sông đổ
   assert.equal(mods.scoutRangeBonus, 190);
   assert.equal(mods.generalHealMult, 2.0);
   assert.ok(mods.attackBonus >= 0.16);
+});
+
+test('Địa hình cố định đồng bộ bản đồ chính, tên thành nguyên bản DB, vùng trực thuộc đi kèm & Góc nhìn Người Quan Sát thấy 100%', () => {
+  const regionsByCode = {
+    KY_CHAU: {
+      code: 'KY_CHAU',
+      name: 'Ký Châu',
+      short: 'KÝ',
+      cities: [
+        { id: 1, code: 'NGHIEP', ten: 'Nghiệp Thành', toaDoX: 66, toaDoY: 57, capDoThanh: 6, danSo: 22000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+        { id: 2, code: 'CU_LOC', ten: 'Cự Lộc', toaDoX: 70, toaDoY: 63, capDoThanh: 4, danSo: 14000, loaiDiaHinh: 'DONG_BANG', isCapital: false },
+        { id: 3, code: 'NAM_BI', ten: 'Nam Bì', toaDoX: 74, toaDoY: 66, capDoThanh: 4, danSo: 13000, loaiDiaHinh: 'SONG', isCapital: false },
+      ],
+    },
+    TU_LE: {
+      code: 'TU_LE',
+      name: 'Tư Lệ',
+      short: 'TƯ LỆ',
+      cities: [
+        { id: 4, code: 'LAC_DUONG', ten: 'Lạc Dương', toaDoX: 55, toaDoY: 54, capDoThanh: 7, danSo: 28000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+        { id: 5, code: 'TRUONG_AN', ten: 'Trường An', toaDoX: 43, toaDoY: 54, capDoThanh: 6, danSo: 24000, loaiDiaHinh: 'NUI', isCapital: false },
+      ],
+    },
+    U_CHAU: {
+      code: 'U_CHAU',
+      name: 'U Châu',
+      short: 'U',
+      cities: [
+        { id: 6, code: 'KE_THANH', ten: 'Kế Thành', toaDoX: 84, toaDoY: 74, capDoThanh: 5, danSo: 16000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+      ],
+    },
+    KHUONG: {
+      code: 'KHUONG',
+      name: 'Khương',
+      short: 'KHƯƠNG',
+      cities: [
+        { id: 7, code: 'TAY_KHUONG', ten: 'Tây Khương Doanh', toaDoX: 40, toaDoY: 6, capDoThanh: 5, danSo: 15000, loaiDiaHinh: 'NUI', isCapital: true },
+      ],
+    },
+  };
+
+  // 1. Ký Châu đánh Tư Lệ vs Ký Châu đánh U Châu -> tương quan Đông-Tây / Nam-Bắc của Nghiệp Thành < Cự Lộc < Nam Bì LUÔN CỐ ĐỊNH!
+  const vsTuLe = buildCityTheaterGraph(
+    [
+      { id: 'F1', regionCode: 'KY_CHAU', regionName: 'Ký Châu', name: 'Ký Châu', color: '#864fc4' },
+      { id: 'F2', regionCode: 'TU_LE', regionName: 'Tư Lệ', name: 'Tư Lệ', color: '#b23f83' },
+    ],
+    regionsByCode
+  );
+  const vsUChau = buildCityTheaterGraph(
+    [
+      { id: 'F1', regionCode: 'KY_CHAU', regionName: 'Ký Châu', name: 'Ký Châu', color: '#864fc4' },
+      { id: 'F2', regionCode: 'U_CHAU', regionName: 'U Châu', name: 'U Châu', color: '#258aa5' },
+    ],
+    regionsByCode
+  );
+
+  for (const g of [vsTuLe, vsUChau]) {
+    const nghiep = g.nodes.find((n) => n.name === 'Nghiệp Thành');
+    const cuLoc = g.nodes.find((n) => n.name === 'Cự Lộc');
+    const namBi = g.nodes.find((n) => n.name === 'Nam Bì');
+    assert.ok(nghiep && cuLoc && namBi, 'Phải giữ nguyên 100% tên thành thật trong DB');
+    // Trong map chính: toaDoX tăng dần (Tây -> Đông), toaDoY tăng dần (Nam -> Bắc, tức canvas Y giảm dần)
+    assert.ok(nghiep.x < cuLoc.x && cuLoc.x < namBi.x);
+    assert.ok(nghiep.y > cuLoc.y && cuLoc.y > namBi.y);
+  }
+
+  // Địa hình thật từ bản đồ chính phải hiện Hoàng Hà & Thái Hành Sơn tại vùng Ký Châu - Tư Lệ!
+  const tfReal = buildTacticalTerrainFeatures(3200, 1800, { id: 'TRUNG_NGUYEN' }, vsTuLe.nodes, ['KY_CHAU', 'TU_LE'], vsTuLe.geoProjection, vsTuLe.territoryPolygons);
+  assert.ok(tfReal.rivers.some((r) => r.name === 'Hoàng Hà'));
+  assert.ok(tfReal.mountains.some((m) => m.name === 'Thái Hành Sơn'));
+  assert.equal(tfReal.territoryPolygons.length, 2);
+
+  // 2. Vùng trực thuộc đi kèm: Khương đã chiếm Ký Châu (share 100%) -> khi đánh Tư Lệ tự động mang theo đất & thành thật Ký Châu!
+  const annexGraph = buildCityTheaterGraph(
+    [
+      {
+        id: 'F1',
+        regionCode: 'KHUONG',
+        regionName: 'Khương',
+        name: 'Khương',
+        color: '#4f64b8',
+        extraRegionShares: [{ regionCode: 'KY_CHAU', share: 100 }],
+      },
+      { id: 'F2', regionCode: 'TU_LE', regionName: 'Tư Lệ', name: 'Tư Lệ', color: '#b23f83' },
+    ],
+    regionsByCode
+  );
+  const subPoly = annexGraph.territoryPolygons.find((p) => p.regionCode === 'KY_CHAU');
+  assert.ok(subPoly && subPoly.isSubordinate === true);
+  assert.ok(subPoly.bannerText.includes('TRỰC THUỘC'));
+  // Thành trực thuộc giữ NGUYÊN tên thật DB (Nghiệp Thành, không thêm ngoặc giả!) và thuộc phe Khương (F1)
+  const subCity = annexGraph.nodes.find((n) => n.name === 'Nghiệp Thành');
+  assert.ok(subCity && subCity.ownerId === 'F1' && subCity.isSubordinateCity === true);
+
+  // 3. Góc nhìn Người Quan Sát (viewerFactionId: null) thấy 100% mọi thành không bị sương mù che!
+  const obsVis = evaluateNodeVisibility({
+    node: annexGraph.nodes.find((n) => n.ownerId === 'F2'),
+    viewerFactionId: null,
+    factionById: { F1: { id: 'F1' }, F2: { id: 'F2' } },
+    nodes: annexGraph.nodes,
+    adjacency: annexGraph.adjacency,
+    elapsed: 10,
+  });
+  assert.equal(obsVis.visible, true);
+  assert.equal(obsVis.reason, 'SPECTATOR');
 });

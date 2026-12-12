@@ -343,7 +343,16 @@ export function spectateMultiplayerRoom({ roomId, user }) {
   const identity = extractUserIdentity(user);
   const existingPlayer = room.slots.find((s) => s.kind === 'HUMAN' && uidStr(s.userId) === identity.userId);
   if (existingPlayer) {
-    return { room: sanitizeRoom(room), spectator: false, lastSnapshot: room.lastSnapshot || null };
+    // Nếu đang ở phòng chờ WAITING và KHÔNG phải Chủ phòng -> cho phép nhả ghế chuyển sang vai Người Quan Sát!
+    if (room.status === 'WAITING' && uidStr(room.hostUserId) !== identity.userId) {
+      existingPlayer.kind = 'OPEN';
+      existingPlayer.userId = null;
+      existingPlayer.displayName = 'Đang chờ Thái Thú...';
+      existingPlayer.cityName = '';
+      existingPlayer.ready = false;
+    } else {
+      return { room: sanitizeRoom(room), spectator: false, lastSnapshot: room.lastSnapshot || null };
+    }
   }
 
   room.spectators = room.spectators || [];
@@ -356,12 +365,13 @@ export function spectateMultiplayerRoom({ roomId, user }) {
     room.chat.push({
       id: crypto.randomUUID(),
       sender: 'Hệ thống',
-      text: `👁️ ${identity.displayName} đã vào theo dõi trận đấu với tư cách Khán giả.`,
+      text: `👁️ ${identity.displayName} đã vào vai Người Quan Sát (Thấy toàn cảnh 100%, không bị sương mù che).`,
       at: Date.now(),
     });
   }
   room.updatedAt = Date.now();
   broadcastRoomUpdate(room);
+  notifyLobbyChanged();
   return { room: sanitizeRoom(room), spectator: true, lastSnapshot: room.lastSnapshot || null };
 }
 

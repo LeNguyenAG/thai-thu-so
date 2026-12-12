@@ -66,13 +66,25 @@ const canAdvanceSeason = computed(() => ['ADMIN', 'KING'].includes(auth.user?.sy
 
 function resolveSeasonEmpire(regionCode) {
   const terr = mp.season?.territories?.[regionCode];
-  const empireCode = terr?.dominantEmpireCode || terr?.shares?.[0]?.empireCode || regionCode;
+  const localRec = regionRecords.value?.[regionCode];
+  const empireCode = terr?.dominantEmpireCode || terr?.shares?.[0]?.empireCode || localRec?.ownerCode || regionCode;
   const extraRegionShares = [];
+  const seenExtra = new Set([regionCode]);
   if (mp.season?.territories) {
     for (const [rCode, t] of Object.entries(mp.season.territories)) {
-      if (rCode === regionCode) continue;
+      if (seenExtra.has(rCode)) continue;
       const sh = t.shares?.find((s) => s.empireCode === empireCode);
-      if (sh && sh.share >= 30) extraRegionShares.push({ regionCode: rCode, share: sh.share });
+      if (sh && sh.share >= 30) {
+        seenExtra.add(rCode);
+        extraRegionShares.push({ regionCode: rCode, share: sh.share });
+      }
+    }
+  }
+  for (const [rCode, rec] of Object.entries(regionRecords.value || {})) {
+    if (seenExtra.has(rCode)) continue;
+    if (rec?.ownerCode === empireCode) {
+      seenExtra.add(rCode);
+      extraRegionShares.push({ regionCode: rCode, share: 100 });
     }
   }
   return {
@@ -198,6 +210,7 @@ const battleConfig = computed(() => {
   });
   return {
     controlMode: controlMode.value,
+    observerMode: controlMode.value === 'AI_VS_AI',
     regions: bootstrap.value.regions,
     factions,
   };
@@ -631,8 +644,8 @@ onMounted(() => {
                 <small>Chọn Chuột hoặc Phím Trái/Phải</small>
               </button>
               <button :class="{ active: controlMode === 'AI_VS_AI' }" @click="controlMode = 'AI_VS_AI'">
-                <Bot :size="15" /><b>{{ factionCount }} AI Đấu</b>
-                <small>Treo máy luyện XP</small>
+                <Bot :size="15" /><b>👁️ Quan Sát ({{ factionCount }} AI)</b>
+                <small>Không chơi · Thấy 100% không ẩn</small>
               </button>
             </div>
           </div>

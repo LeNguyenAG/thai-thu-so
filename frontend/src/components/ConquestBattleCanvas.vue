@@ -188,12 +188,12 @@ function showCmdToast(msg) {
 
 const isOnline = computed(() => Boolean(props.onlineCtx?.roomId));
 const isSpectator = computed(() => Boolean(props.onlineCtx?.spectator));
-const isOnlineGuest = computed(() => Boolean(props.onlineCtx?.roomId && (!props.onlineCtx?.isHost || props.onlineCtx?.spectator)));
+const isObserver = computed(() => Boolean(isSpectator.value || props.config?.observerMode || props.config?.controlMode === 'AI_VS_AI'));
+const isOnlineGuest = computed(() => Boolean(props.onlineCtx?.roomId && !props.onlineCtx?.isHost));
 const is2P = computed(() => !isOnline.value && props.config.controlMode === 'PVP_2P');
 const activeHumanFids = computed(() => {
-  if (isSpectator.value) return [];
+  if (isObserver.value) return [];
   if (isOnline.value) return [props.onlineCtx.myFactionId || 'F1'];
-  if (props.config.controlMode === 'AI_VS_AI') return [];
   return is2P.value ? ['F1', 'F2'] : ['F1'];
 });
 const primaryMobileFid = computed(() => activeHumanFids.value[0] || null);
@@ -286,7 +286,7 @@ function initGame() {
   const factionById = Object.fromEntries(factions.map((f) => [f.id, f]));
 
   const biome = resolveTheaterBiome(factions.map((f) => f.regionCode));
-  const { nodes, adjacency, edges } = buildCityTheaterGraph(factions, regionsByCode, W, H);
+  const { nodes, adjacency, edges, geoProjection, territoryPolygons } = buildCityTheaterGraph(factions, regionsByCode, W, H);
   const nodeByCode = Object.fromEntries(nodes.map((n) => [n.code, n]));
   const edgeMeta = edges.map(([a, b]) => ({ a, b, key: edgeKeyOf(a, b) }));
 
@@ -338,7 +338,15 @@ function initGame() {
     };
   }
 
-  const terrainFeatures = buildTacticalTerrainFeatures(W, H, biome, nodes, factions.map((f) => f.regionCode));
+  const terrainFeatures = buildTacticalTerrainFeatures(
+    W,
+    H,
+    biome,
+    nodes,
+    factions.map((f) => f.regionCode),
+    geoProjection,
+    territoryPolygons
+  );
 
   state = {
     elapsed: 0,
@@ -388,6 +396,17 @@ function initGame() {
   setTimeout(() => { if (bannerText.value.includes(biome.name.toUpperCase())) bannerText.value = ''; }, 2600);
   refreshCachedRegen();
   syncHud();
+}
+
+function shiftAllRivers(phase) {
+  const tf = state?.terrainFeatures;
+  if (!tf) return;
+  if (Array.isArray(tf.rivers) && tf.rivers.length) {
+    for (const rv of tf.rivers) rv.points = computeShiftedRiverPoints(rv, W, H, phase);
+    tf.river = tf.rivers[0];
+  } else if (tf.river) {
+    tf.river.points = computeShiftedRiverPoints(tf.river, W, H, phase);
+  }
 }
 
 function pushFeed(text) {
@@ -1971,9 +1990,7 @@ function applyOnlineSnapshot(snap) {
   }
   if (typeof snap.riverShiftPhase === 'number' && Math.abs(snap.riverShiftPhase - (state.riverShiftPhase || 0)) > 0.05) {
     state.riverShiftPhase = snap.riverShiftPhase;
-    if (state.terrainFeatures?.river) {
-      state.terrainFeatures.river.points = computeShiftedRiverPoints(state.terrainFeatures.river, W, H, state.riverShiftPhase);
-    }
+    shiftAllRivers(state.riverShiftPhase);
   }
   if (snap.weather?.code && CONQUEST_WEATHER_EVENTS[snap.weather.code]) {
     state.weather = CONQUEST_WEATHER_EVENTS[snap.weather.code];
@@ -2143,10 +2160,11 @@ function updateSimulation(dt) {
     spawnFloat(W * 0.5, 130, `📅 NĂM ${cal.year} · ${cal.season.icon} ${cal.season.name.toUpperCase()}!`, cal.season.color);
     playSyncSfx('drum');
     // Sang Năm mới -> Sông đổi dòng chảy tự nhiên theo mùa lũ!
-    if (cal.seasonIdx === 0 && cal.year > 1 && state.terrainFeatures?.river) {
+    if (cal.seasonIdx === 0 && cal.year > 1 && (state.terrainFeatures?.rivers?.length || state.terrainFeatures?.river)) {
       state.riverShiftPhase = (state.riverShiftPhase || 0) + 0.72;
-      state.terrainFeatures.river.points = computeShiftedRiverPoints(state.terrainFeatures.river, W, H, state.riverShiftPhase);
-      pushFeed(`🌊 ${state.terrainFeatures.river.name} ĐỔI DÒNG CHẢY bước sang Năm ${cal.year}!`);
+      shiftAllRivers(state.riverShiftPhase);
+      const rName = state.terrainFeatures.river?.name || 'Các dòng đại giang';
+      pushFeed(`🌊 ${rName} ĐỔI DÒNG CHẢY bước sang Năm ${cal.year}!`);
       spawnFloat(W * 0.5, 220, '🌊 SÔNG ĐỔI DÒNG CHẢY!', '#7ae8ff');
     }
   }
@@ -2159,10 +2177,10 @@ function updateSimulation(dt) {
     state.weatherTimer = nextW.durationSec;
     pushFeed(`${nextW.icon} THIÊN THỜI (${cal.shortLabel}): ${nextW.name} — ${nextW.summary}`);
     spawnFloat(W * 0.5, 190, `${nextW.icon} ${nextW.name.toUpperCase()}!`, nextW.color);
-    if (nextW.code === 'NUOC_LEN' && state.terrainFeatures?.river) {
+    if (nextW.code === 'NUOC_LEN' && (state.terrainFeatures?.rivers?.length || state.terrainFeatures?.river)) {
       // Lũ lớn làm khúc sông uốn lượn dịch dòng nhẹ!
       state.riverShiftPhase = (state.riverShiftPhase || 0) + 0.42;
-      state.terrainFeatures.river.points = computeShiftedRiverPoints(state.terrainFeatures.river, W, H, state.riverShiftPhase);
+      shiftAllRivers(state.riverShiftPhase);
     }
     if (nextW.code !== 'QUANG_DANG') playSyncSfx('drum');
   }
@@ -2949,7 +2967,7 @@ function updateSimulation(dt) {
 
 function syncHud() {
   if (!state) return;
-  const viewerFid = isSpectator.value ? null : primaryMobileFid.value;
+  const viewerFid = isObserver.value ? null : primaryMobileFid.value;
   const cal = computeBattleCalendar(state.elapsed);
   hud.value = {
     elapsed: Math.floor(state.elapsed),
@@ -3791,13 +3809,14 @@ function render() {
   // 6. Rào Cự Mã, Pháo Mai Phục & Đạo Quân Mai Phục Ẩn Mình Ven Đường (chỉ hiện với phe chủ & đồng minh!)
   for (let i = 0; i < state.barricades.length; i += 1) drawBarricade(ctx, state.barricades[i]);
   for (let i = 0; i < state.ambushCannons.length; i += 1) drawAmbushCannon(ctx, state.ambushCannons[i]);
-  const viewerFid = isSpectator.value ? null : primaryMobileFid.value;
+  const viewerFid = isObserver.value ? null : primaryMobileFid.value;
   for (let i = 0; i < (state.ambushes || []).length; i += 1) {
     const am = state.ambushes[i];
     const canSeeAmbush = !viewerFid || am.ownerId === viewerFid || isAllyOwner(am.ownerId, viewerFid) || am.status === 'MOVING';
     if (!canSeeAmbush) continue;
     const hasEnemy = state.convoys.some((cv) => !isAllyOwner(cv.ownerId, am.ownerId) && Math.hypot(cv.x - am.x, cv.y - am.y) <= (am.strikeRange || 265));
-    drawAmbushSquad(ctx, am, state.elapsed, selectedAmbushId.value === am.id, hasEnemy);
+    const ownerTag = isObserver.value ? (state.factionById[am.ownerId]?.regionName || am.ownerId) : '';
+    drawAmbushSquad(ctx, am, state.elapsed, selectedAmbushId.value === am.id, hasEnemy, ownerTag);
   }
 
   // 7. Các Thành Trì 3D thực thụ + Sương Mù Chiến Tranh (ẩn quân địch cho đến khi trinh sát hoặc địch áp đảo >= 1.5x lộ 7s!)
@@ -3816,7 +3835,7 @@ function render() {
       elapsed: state.elapsed,
       weather: state.weather,
     });
-    if (vis.justTriggered && !isSpectator.value) {
+    if (vis.justTriggered && !isObserver.value) {
       spawnFloat(node.x, node.y - 68, `👁️ THÁM BÁO: ${node.short} tích đại quân (${Math.floor(node.troops)}) · lộ 7s!`, '#ffbe4f', true);
       playArenaSfx('drum', muted.value);
     }
@@ -4297,8 +4316,8 @@ function onPointerDown(e) {
   const pt = canvasCoords(e);
   const hit = findNodeAt(pt.x, pt.y, isTouch, pt.drawW, pt.z);
 
-  // Khán giả chỉ soi thành / pan map
-  if (isSpectator.value) {
+  // Người Quan Sát (không phải người chơi): thấy 100% không ẩn, chỉ soi thành / zoom / pan bản đồ
+  if (isObserver.value) {
     if (hit) {
       inspectedCityCode.value = hit.code;
       syncHud();
@@ -4466,7 +4485,7 @@ function onPointerUp(e) {
     return;
   }
 
-  if (!dragFromCode || !dragOwnerId || isSpectator.value) return;
+  if (!dragFromCode || !dragOwnerId || isObserver.value) return;
   if (dragPointerId !== null && dragPointerId !== e.pointerId) return;
   const fid = dragOwnerId;
   const fromCode = dragFromCode;
@@ -4516,7 +4535,7 @@ function setTouchRatio(idx) {
 function triggerTouchCmd(cmd, itemIdx = 0) {
   unlockWarAudio();
   const fid = primaryMobileFid.value;
-  if (!fid || isSpectator.value) return;
+  if (!fid || isObserver.value) return;
   triggerControlAction(fid, cmd, itemIdx);
 }
 
@@ -4750,13 +4769,13 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="hud-controls">
-        <span v-if="isSpectator" class="spec-pill">👁️ KHÁN GIẢ</span>
+        <span v-if="isObserver" class="spec-pill" title="Góc nhìn Người Quan Sát: thấy 100% quân số, tường thành, võ tướng & phục binh của tất cả các phe!">👁️ QUAN SÁT · THẤY 100%</span>
         <span v-if="hud.biome" class="biome-pill" :title="hud.biome.summary">{{ hud.biome.icon }} {{ hud.biome.name }}</span>
         <span class="clock-pill"><Crown :size="13" /> {{ formatTime(hud.elapsed) }}</span>
-        <button v-if="!isSpectator" class="ctrl-btn gold" tabindex="-1" title="Đổi kiểu điều khiển (Bàn Trái / Bàn Phải / Chuột) & Gán từng nút" @click="showControls = true; showHelp = false; showHistory = false">
+        <button v-if="!isObserver" class="ctrl-btn gold" tabindex="-1" title="Đổi kiểu điều khiển (Bàn Trái / Bàn Phải / Chuột) & Gán từng nút" @click="showControls = true; showHelp = false; showHistory = false">
           <Sliders :size="13" /> <span class="hide-sm">Phím/Chuột</span>
         </button>
-        <button v-if="!isSpectator && !isOnline" class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
+        <button v-if="!isOnline" class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Chiến báo trận đánh" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Luật chơi & Phím đang dùng" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
         <button class="ctrl-btn zoom-btn" tabindex="-1" title="Phóng to / thu nhỏ bản đồ" @click="cycleZoom">
@@ -4764,10 +4783,10 @@ onBeforeUnmount(() => {
         </button>
         <button class="ctrl-btn gold" tabindex="-1" title="Toàn màn hình 100% (ẩn hết bảng chèn)" @click="toggleFullscreen"><component :is="(isBrowserFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
-        <button v-if="!isSpectator" class="ctrl-btn" tabindex="-1" :disabled="outgoingDrawPending" title="Cầu Hòa / Đình chiến chia đất theo thành đang nắm" @click="declareCeasefireDraw">
+        <button v-if="!isObserver" class="ctrl-btn" tabindex="-1" :disabled="outgoingDrawPending" title="Cầu Hòa / Đình chiến chia đất theo thành đang nắm" @click="declareCeasefireDraw">
           {{ outgoingDrawPending ? '⏳' : '🤝 Hòa' }}
         </button>
-        <button class="ctrl-btn danger" tabindex="-1" @click="$emit('exit')">{{ isOnline && !isSpectator ? 'Thu gọn' : 'Thoát' }}</button>
+        <button class="ctrl-btn danger" tabindex="-1" @click="$emit('exit')">{{ isOnline && !isObserver ? 'Thu gọn' : 'Thoát' }}</button>
       </div>
     </header>
 
@@ -4803,17 +4822,18 @@ onBeforeUnmount(() => {
           {{ hideFloatingChrome ? '☰' : '👁️' }}
         </button>
         <template v-if="!hideFloatingChrome">
+          <span v-if="isObserver" class="spec-pill">👁️ QUAN SÁT (100%)</span>
           <span class="fs-clock">{{ formatTime(hud.elapsed) }}</span>
           <button class="fs-chip gold" tabindex="-1" title="Mở/Đóng bảng thông tin các thế lực" @click="showFactionsDrawer = !showFactionsDrawer">
             📊 {{ hud.factions.filter((x) => !x.eliminated).length }}
           </button>
           <button class="fs-chip" tabindex="-1" title="Phóng to / Thu nhỏ bản đồ" @click="cycleZoom">🔍{{ Math.round(zoomLevel * 100) }}%</button>
-          <button v-if="!isSpectator" class="fs-chip" :class="{ gold: showTouchDock }" tabindex="-1" title="Ẩn/Hiện thanh lệnh nhanh" @click="showTouchDock = !showTouchDock">🎛️</button>
-          <button v-if="!isSpectator && !isOnline" class="fs-chip" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
+          <button v-if="!isObserver" class="fs-chip" :class="{ gold: showTouchDock }" tabindex="-1" title="Ẩn/Hiện thanh lệnh nhanh" @click="showTouchDock = !showTouchDock">🎛️</button>
+          <button v-if="!isOnline" class="fs-chip" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
           <button class="fs-chip" tabindex="-1" title="Chiến báo" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
           <button class="fs-chip" tabindex="-1" title="Luật & Nút" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
           <button class="fs-chip" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
-          <button v-if="!isSpectator" class="fs-chip" tabindex="-1" :disabled="outgoingDrawPending" @click="declareCeasefireDraw">🤝</button>
+          <button v-if="!isObserver" class="fs-chip" tabindex="-1" :disabled="outgoingDrawPending" @click="declareCeasefireDraw">🤝</button>
           <button v-if="!isMobileDevice" class="fs-chip" tabindex="-1" title="Thoát Full Map" @click="toggleFullscreen"><Minimize2 :size="13" /></button>
           <button class="fs-chip danger" tabindex="-1" @click="$emit('exit')">✕</button>
         </template>
@@ -4877,7 +4897,7 @@ onBeforeUnmount(() => {
       </aside>
 
       <!-- BẢNG LỆNH CHỦ ĐỘNG CHO ĐẠO QUÂN MAI PHỤC ĐANG CHỌN (TẬP KÍCH +35% HOẶC ĐÁNH ÚP / CHẶN ĐƯỜNG LUI!) -->
-      <aside v-if="hud.selectedAmbush && !isSpectator" class="ambush-cmd-card" @pointerdown.stop>
+      <aside v-if="hud.selectedAmbush && !isObserver" class="ambush-cmd-card" @pointerdown.stop>
         <div class="ac-head">
           <b>🥷 Phục Binh ({{ hud.selectedAmbush.troops }} quân · {{ hud.selectedAmbush.status === 'HIDDEN' ? 'Đang ẩn nấp' : 'Đang vào vị trí' }})</b>
           <button class="close-x-btn" @pointerdown.stop @click.stop.prevent="selectedAmbushId = null"><X :size="14" /></button>
@@ -4902,7 +4922,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- THANH ĐIỀU KHIỂN CẢM ỨNG ĐỘC LẬP NGOÀI CANVAS (Z-INDEX 40, KHÔNG BỊ CANVAS HAY SCROLL NUỐT CLICK TRÊN IPHONE!) -->
-    <div v-if="showTouchDock && !isSpectator && primaryMobileFid && !matchEnded && !hideFloatingChrome" class="touch-dock-float" @pointerdown.stop @touchstart.stop>
+    <div v-if="showTouchDock && !isObserver && primaryMobileFid && !matchEnded && !hideFloatingChrome" class="touch-dock-float" @pointerdown.stop @touchstart.stop>
       <div class="ratio-dock">
         <button
           v-for="(r, idx) in CONQUEST_CONSTANTS.SEND_RATIOS"
