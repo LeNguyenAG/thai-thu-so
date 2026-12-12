@@ -38,6 +38,8 @@ const turnSide = ref('SOUTH');
 const selectedId = ref(null);
 const hoveredAction = ref(null);
 const lastMove = ref(null);
+const impactCell = ref(null); // { r, c, kind: 'ATTACK'|'MOVE', seq }
+const boardShake = ref(false);
 const toast = ref('');
 const logs = ref([]);
 const history = ref({ SOUTH: [], NORTH: [] });
@@ -160,6 +162,15 @@ function applyMoveLocal(pieceId, action, fromRemote = false) {
   const res = applyChessAction(pieces.value, boardGrid.value, pieceId, action);
   pieces.value = res.pieces;
   lastMove.value = { fromR, fromC, toR: action.toRow, toC: action.toCol };
+  impactCell.value = { r: action.toRow, c: action.toCol, kind: action.kind, seq: Date.now() };
+  if (action.kind === 'ATTACK') {
+    boardShake.value = false;
+    window.requestAnimationFrame(() => { boardShake.value = true; });
+    window.setTimeout(() => { boardShake.value = false; }, 320);
+  }
+  window.setTimeout(() => {
+    if (impactCell.value && impactCell.value.r === action.toRow && impactCell.value.c === action.toCol) impactCell.value = null;
+  }, 460);
   toast.value = res.log;
   selectedId.value = null;
   hoveredAction.value = null;
@@ -343,7 +354,7 @@ onBeforeUnmount(() => {
 
     <div class="oc-body">
       <div class="oc-board-wrap">
-        <div class="oc-grid">
+        <div class="oc-grid" :class="{ 'is-shaking': boardShake }">
           <template v-for="(row, rIdx) in boardGrid" :key="rIdx">
             <div
               v-for="(tc, cIdx) in row"
@@ -355,6 +366,7 @@ onBeforeUnmount(() => {
                 'is-attack': legalByCell.get(`${rIdx},${cIdx}`)?.kind === 'ATTACK',
                 'is-boat': ['EMBARK', 'DISEMBARK'].includes(legalByCell.get(`${rIdx},${cIdx}`)?.kind),
                 'is-last': lastMove && ((lastMove.fromR === rIdx && lastMove.fromC === cIdx) || (lastMove.toR === rIdx && lastMove.toC === cIdx)),
+                'is-impact-atk': impactCell && impactCell.kind === 'ATTACK' && impactCell.r === rIdx && impactCell.c === cIdx,
               }"
               @click="onCellClick(rIdx, cIdx)"
               @mouseenter="hoveredAction = legalByCell.get(`${rIdx},${cIdx}`) || null"
@@ -409,16 +421,18 @@ onBeforeUnmount(() => {
 <style scoped>
 .online-chess-shell{position:fixed;inset:0;z-index:99999;width:100vw;width:100dvw;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr);background:#0c0a07;color:#f6e5c0;overflow:hidden}
 .online-chess-shell.pseudo-fs{z-index:99999;width:100dvw;height:100dvh}
-.oc-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:6px 10px;background:#16120d;border-bottom:1px solid #594930}
-.oc-side{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:2px 10px;border-radius:8px;background:#1d1711;border:1px solid #4c402d;font-size:.76rem;white-space:nowrap}
+.oc-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap;height:46px;padding:0 10px;background:linear-gradient(180deg,#1c160f,#120e09);border-bottom:1px solid #594930;overflow-x:auto;scrollbar-width:none;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+.oc-topbar::-webkit-scrollbar{display:none}
+.oc-side{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:8px;background:#1d1711;border:1px solid #4c402d;font-size:.76rem;white-space:nowrap;flex-shrink:0}
 .oc-side.north{border-left:4px solid #3c86d4}
 .oc-side.south{border-right:4px solid #d44d42}
-.oc-side.active{border-color:#f2c75c;background:#352710}
+.oc-side.active{border-color:#f2c75c;background:#352710;box-shadow:0 0 12px rgba(242,199,92,.25)}
 .chk{padding:1px 6px;border-radius:5px;background:#9e241b;color:#fff2a8;font-style:normal;font-size:.66rem;font-weight:800}
-.oc-mid{display:flex;align-items:center;gap:8px;font-size:.82rem;color:#ffe69e}
-.ping-dot{padding:2px 7px;border-radius:999px;background:#13301f;border:1px solid #4cc47c;color:#9df5bd;font-size:.68rem;font-weight:800}
+.oc-mid{display:flex;align-items:center;gap:8px;font-size:.82rem;color:#ffe69e;white-space:nowrap;flex-shrink:0}
+.oc-mid strong{min-width:168px;text-align:center;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.ping-dot{display:inline-flex;align-items:center;justify-content:center;min-width:110px;padding:2px 7px;border-radius:999px;background:#13301f;border:1px solid #4cc47c;color:#9df5bd;font-size:.68rem;font-weight:800;font-variant-numeric:tabular-nums}
 .spec-badge{padding:2px 8px;border-radius:999px;background:#1a2d45;border:1px solid #6bb6f5;color:#cfeaff;font-size:.7rem;font-weight:800}
-.oc-btns{display:flex;gap:5px;flex-wrap:wrap}
+.oc-btns{display:flex;gap:5px;flex-wrap:nowrap;flex-shrink:0}
 .oc-btns button{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 9px;border-radius:7px;border:1px solid #63533a;background:#241d15;color:#eddab4;font-size:.74rem;font-weight:700;cursor:pointer}
 .oc-btns button.danger{border-color:#8a443c;color:#f5a79e}
 .draw-bar{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;padding:8px 12px;background:#2b200e;border-bottom:2px solid #f0c254;color:#fff1b8;font-size:.84rem}
@@ -443,13 +457,17 @@ onBeforeUnmount(() => {
 .oc-cell.is-attack{box-shadow:inset 0 0 0 3px #ff5e52}
 .oc-cell.is-boat{box-shadow:inset 0 0 0 3px #4ef2ff}
 .oc-cell.is-last{box-shadow:inset 0 0 0 2.5px #ffe073}
+.oc-cell.is-impact-atk::after{content:'';position:absolute;inset:-4px;z-index:8;pointer-events:none;background:radial-gradient(circle,rgba(255,244,170,.95) 0%,rgba(255,112,42,.75) 45%,transparent 75%);animation:chess-hit .44s ease-out forwards}
+.oc-grid.is-shaking{animation:chess-shake .3s cubic-bezier(.36,.07,.19,.97)}
+@keyframes chess-shake{0%,100%{transform:translate3d(0,0,0)}20%{transform:translate3d(-5px,3px,0)}45%{transform:translate3d(5px,-3px,0)}70%{transform:translate3d(-3px,-2px,0)}85%{transform:translate3d(2px,2px,0)}}
+@keyframes chess-hit{0%{transform:scale(.45);opacity:1}60%{transform:scale(1.2);opacity:.9}100%{transform:scale(1.55);opacity:0}}
 .ico{position:absolute;top:1px;left:2px;font-size:clamp(8px,.85vw,12px);opacity:.7;pointer-events:none}
-.tok{position:relative;width:93%;height:93%;border-radius:50%;display:grid;justify-items:center;align-content:center;border:2.2px solid #f5dca0;z-index:2}
-.tok.south{background:radial-gradient(circle at 35% 28%,#db5246,#731a15);border-color:#ffd08a}
-.tok.north{background:radial-gradient(circle at 35% 28%,#3c88d6,#143a68);border-color:#9ed6ff}
-.tok.king{border-width:3px;border-color:#ffe46b}
+.tok{position:relative;width:93%;height:93%;border-radius:50%;display:grid;justify-items:center;align-content:center;border:2.4px solid #f5dca0;z-index:2;box-shadow:0 4px 8px rgba(0,0,0,.65),inset 0 2px 4px rgba(255,245,205,.32),inset 0 -3px 6px rgba(0,0,0,.45);transition:transform .14s ease,box-shadow .14s ease}
+.tok.south{background:radial-gradient(circle at 32% 24%,#eb6152,#6b1510 78%,#3b0907);border-color:#ffd08a}
+.tok.north{background:radial-gradient(circle at 32% 24%,#4b99eb,#143a68 78%,#0a1e38);border-color:#9ed6ff}
+.tok.king{border-width:3px;border-color:#ffe46b;box-shadow:0 4px 12px rgba(255,214,74,.4),inset 0 2px 5px rgba(255,250,210,.5)}
 .tok.ship{border-radius:12px;border-color:#7ce8ff}
-.tok.selected{transform:scale(1.09);box-shadow:0 0 0 3px #ffe878}
+.tok.selected{transform:scale(1.1) translateY(-2px);box-shadow:0 8px 16px rgba(0,0,0,.7),0 0 0 3px #ffe878}
 .lv{position:absolute;top:-3px;right:-3px;padding:0 3px;border-radius:999px;background:#1a130b;border:1px solid #d9b86c;color:#ffe68a;font:800 .55rem sans-serif}
 .pass{position:absolute;top:-4px;left:-4px;width:21px;height:21px;border-radius:50%;background:#0e384a;border:1.5px solid #7ef0ff;font-size:.8rem;display:grid;place-items:center}
 .emo{font-size:clamp(16px,2.1vw,28px);line-height:1}

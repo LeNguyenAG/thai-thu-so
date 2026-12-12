@@ -288,6 +288,11 @@ function initGame() {
     projectiles: [],
     particles: [],
     rings: [],
+    explosions: [],
+    slashes: [],
+    scorchMarks: [],
+    muzzleFlashes: [],
+    screenShake: 0,
     floats: [],
     feed: [],
     cursors,
@@ -310,35 +315,79 @@ function pushFeed(text) {
   if (state.feed.length > 45) state.feed.length = 45;
 }
 
-function spawnParticles(x, y, color, count = 10, speedScale = 1) {
-  if (state.particles.length > 85) return;
-  const allow = Math.min(count, 90 - state.particles.length);
+function addScreenShake(amount = 6) {
+  if (!state) return;
+  state.screenShake = Math.min(20, Math.max(state.screenShake || 0, amount));
+}
+
+function spawnParticles(x, y, color, count = 12, speedScale = 1, debris = false) {
+  if (state.particles.length > 130) return;
+  const allow = Math.min(count, 136 - state.particles.length);
   for (let i = 0; i < allow; i += 1) {
     const a = Math.random() * Math.PI * 2;
-    const s = (45 + Math.random() * 140) * speedScale;
+    const s = (65 + Math.random() * 190) * speedScale;
+    const isSpark = !debris && Math.random() < 0.55;
     state.particles.push({
-      x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
-      life: 0.35 + Math.random() * 0.35, maxLife: 0.7,
-      size: 3 + Math.random() * 3.5, color, smoke: false,
+      x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - (debris ? 55 : 0),
+      life: 0.28 + Math.random() * 0.42, maxLife: 0.7,
+      size: debris ? 5 + Math.random() * 6 : 3 + Math.random() * 4.5,
+      color: isSpark ? '#fff0a8' : color,
+      smoke: false,
+      spark: isSpark,
+      debris,
+      gravity: debris ? 340 : 0,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 14,
     });
   }
 }
 
-function spawnSmoke(x, y, count = 3) {
-  if (state.particles.length > 85) return;
+function spawnSmoke(x, y, count = 4, dark = false) {
+  if (state.particles.length > 130) return;
   for (let i = 0; i < count; i += 1) {
     state.particles.push({
-      x: x + (Math.random() - 0.5) * 24, y: y + (Math.random() - 0.5) * 18,
-      vx: (Math.random() - 0.5) * 22, vy: -22 - Math.random() * 30,
-      life: 0.45 + Math.random() * 0.35, maxLife: 0.8,
-      size: 9 + Math.random() * 9, color: '#5c5349', smoke: true,
+      x: x + (Math.random() - 0.5) * 28, y: y + (Math.random() - 0.5) * 20,
+      vx: (Math.random() - 0.5) * 28, vy: -26 - Math.random() * 38,
+      life: 0.55 + Math.random() * 0.5, maxLife: 1.05,
+      size: 11 + Math.random() * 12, color: dark ? '#261f1a' : '#574c41', smoke: true,
     });
   }
+}
+
+function spawnExplosion(x, y, maxR = 64, color = '#ff7b24', leaveScorch = true) {
+  if (state.explosions.length > 18) state.explosions.shift();
+  state.explosions.push({ x, y, r: 10, maxR, color, life: 0.42, maxLife: 0.42 });
+  spawnRing(x, y, '#ffd87a', maxR * 1.35);
+  spawnRing(x, y, color, maxR * 0.92);
+  if (leaveScorch) {
+    if (state.scorchMarks.length > 26) state.scorchMarks.shift();
+    state.scorchMarks.push({ x, y, r: maxR * 0.55, life: 18, maxLife: 18, seed: Math.random() * 6.28 });
+  }
+}
+
+function spawnClashSlashes(x, y, color = '#fff2c2', count = 2) {
+  for (let i = 0; i < count; i += 1) {
+    if (state.slashes.length > 22) state.slashes.shift();
+    state.slashes.push({
+      x: x + (Math.random() - 0.5) * 24,
+      y: y + (Math.random() - 0.5) * 24,
+      angle: Math.random() * Math.PI * 2,
+      radius: 26 + Math.random() * 20,
+      color: i === 0 ? '#ffffff' : color,
+      life: 0.24,
+      maxLife: 0.24,
+    });
+  }
+}
+
+function spawnMuzzleFlash(x, y, angle) {
+  if (state.muzzleFlashes.length > 16) state.muzzleFlashes.shift();
+  state.muzzleFlashes.push({ x, y, angle, life: 0.14, maxLife: 0.14 });
 }
 
 function spawnRing(x, y, color, maxR = 72) {
-  if (state.rings.length > 18) state.rings.shift();
-  state.rings.push({ x, y, r: 16, maxR, color, life: 0.45, maxLife: 0.45 });
+  if (state.rings.length > 24) state.rings.shift();
+  state.rings.push({ x, y, r: 14, maxR, color, life: 0.42, maxLife: 0.42 });
 }
 
 function spawnVolley(x1, y1, x2, y2, color = '#ffcf70', count = 3) {
@@ -1373,7 +1422,11 @@ function updateSimulation(dt) {
   for (let i = 0; i < state.nodes.length; i += 1) {
     const node = state.nodes[i];
     if (node.flash > 0) node.flash = Math.max(0, node.flash - dt);
-    if (node.siegeShake > 0) node.siegeShake = Math.max(0, node.siegeShake - dt * 3.5);
+    if (node.siegeShake > 0) node.siegeShake = Math.max(0, node.siegeShake - dt * 3.2);
+    if (node.burnTimer > 0) {
+      node.burnTimer = Math.max(0, node.burnTimer - dt);
+      if (Math.random() < dt * 4.5) spawnSmoke(node.x, node.y - 18, 1, true);
+    }
     if (node.cannonRecoil > 0) node.cannonRecoil = Math.max(0, node.cannonRecoil - dt * 4);
     if (node.huntBuff) node.pulse += dt * 4;
     if (!node.ownerId) continue;
@@ -1428,7 +1481,11 @@ function updateSimulation(dt) {
             });
           }
           if (isCannon) {
-            spawnSmoke(node.x + Math.cos(node.cannonAngle) * 32, node.y + Math.sin(node.cannonAngle) * 32, 2);
+            const mx = node.x + Math.cos(node.cannonAngle) * (CITY_TIER_RULES[node.tier]?.radius + 14 || 56);
+            const my = node.y + Math.sin(node.cannonAngle) * (CITY_TIER_RULES[node.tier]?.radius + 14 || 56);
+            spawnMuzzleFlash(mx, my, node.cannonAngle);
+            spawnSmoke(mx, my, 3, true);
+            addScreenShake(3.2);
             playArenaSfx('knock', muted.value);
           }
         } else {
@@ -1550,9 +1607,10 @@ function updateSimulation(dt) {
     if (blocker && Math.hypot(c.x - blocker.x, c.y - blocker.y) < 34) {
       const impact = resolveBarricadeImpact(c, blocker);
       blocker.hp = impact.remainingHp;
-      spawnParticles(blocker.x, blocker.y, '#e8a852', 12);
-      spawnSmoke(blocker.x, blocker.y, 3);
-      spawnRing(blocker.x, blocker.y, '#ff9c42', 52);
+      spawnExplosion(blocker.x, blocker.y, 46, '#ff8e36', true);
+      spawnParticles(blocker.x, blocker.y, '#a66b2e', 14, 1.15, true);
+      spawnSmoke(blocker.x, blocker.y, 4, true);
+      addScreenShake(6.5);
       playArenaSfx('knock', muted.value);
       if (impact.blocked) {
         spawnFloat(blocker.x, blocker.y - 26, `🚧 CỰ MÃ CHẶN ĐỨNG ${c.troops} ĐỊCH!`, '#ffcf6b');
@@ -1623,11 +1681,15 @@ function updateSimulation(dt) {
         spawnFloat(target.x, target.y - targetR - 8, res.alliedReinforce ? `+${c.troops} viện binh đồng minh 🤝` : `+${c.troops} viện quân`, '#9cf2b6');
         playArenaSfx('revive', muted.value);
       } else if (res.captured) {
-        target.siegeShake = 1.0;
-        spawnVolley(c.x, c.y, target.x, target.y, '#ff9843', 4);
-        spawnParticles(target.x, target.y, c.color, 16, 1.2);
-        spawnSmoke(target.x, target.y, 4);
-        spawnRing(target.x, target.y, c.color, targetR + 42);
+        target.siegeShake = 1.35;
+        target.burnTimer = 4.5;
+        addScreenShake(target.tier === 'DO_THANH' ? 16 : 11);
+        spawnVolley(c.x, c.y, target.x, target.y, '#ff9843', 5);
+        spawnExplosion(target.x, target.y, targetR + 34, c.color, true);
+        spawnClashSlashes(target.x, target.y, '#ffe48a', 3);
+        spawnParticles(target.x, target.y, c.color, 20, 1.45, true);
+        spawnParticles(target.x, target.y, '#ffbe55', 14, 1.2, false);
+        spawnSmoke(target.x, target.y, 6, true);
         playArenaSfx('capture', muted.value);
 
         if (attF) {
@@ -1691,10 +1753,14 @@ function updateSimulation(dt) {
         refreshCachedRegen();
         if (prevOwner !== res.nextOwnerId) checkVictory();
       } else {
-        target.siegeShake = 0.65;
-        spawnVolley(target.x, target.y, c.x, c.y, '#ffe49e', 3);
-        spawnParticles(target.x, target.y, '#ffbe55', 8);
-        spawnRing(target.x, target.y, '#a4d9f5', targetR + 20);
+        target.siegeShake = 0.85;
+        target.burnTimer = Math.max(target.burnTimer || 0, 2.2);
+        addScreenShake(5.5);
+        spawnVolley(target.x, target.y, c.x, c.y, '#ffe49e', 4);
+        spawnClashSlashes(target.x, target.y, '#ffe699', 2);
+        spawnParticles(target.x, target.y, '#ffbe55', 12, 1.15);
+        spawnSmoke(target.x, target.y, 3, true);
+        spawnRing(target.x, target.y, '#a4d9f5', targetR + 26);
         spawnFloat(target.x, target.y - targetR - 10, `🛡️ ${target.short} giữ vững!`, '#a4d9f5');
         playArenaSfx('knock', muted.value);
       }
@@ -1723,9 +1789,12 @@ function updateSimulation(dt) {
         if (fA) fA.enemyTroopsDefeated += Math.max(0, b.troops - clashRes.remainingB);
         if (fB) fB.enemyTroopsDefeated += Math.max(0, a.troops - clashRes.remainingA);
 
-        spawnVolley(a.x, a.y, b.x, b.y, '#ffbe55', 2);
-        spawnParticles(mx, my, '#ffd17a', 12, 1.1);
-        spawnRing(mx, my, '#ffbe55', 48);
+        spawnVolley(a.x, a.y, b.x, b.y, '#ffbe55', 3);
+        spawnClashSlashes(mx, my, '#ffe89e', 3);
+        spawnParticles(mx, my, '#ffd17a', 16, 1.25);
+        spawnSmoke(mx, my, 3, false);
+        spawnRing(mx, my, '#ffbe55', 56);
+        addScreenShake(5.2);
         playArenaSfx('shield', muted.value);
 
         if (!clashRes.winner) {
@@ -1752,9 +1821,11 @@ function updateSimulation(dt) {
       if (p.damage > 0 && p.ownerId) {
         const ownerF = state.factionById[p.ownerId];
         if (p.isCannon) {
-          spawnRing(p.tx, p.ty, '#ff8d36', p.splashRadius || 76);
-          spawnParticles(p.tx, p.ty, '#ff9436', 14, 1.15);
-          spawnSmoke(p.tx, p.ty, 3);
+          spawnExplosion(p.tx, p.ty, p.splashRadius || 76, '#ff6d1f', true);
+          spawnParticles(p.tx, p.ty, '#59422b', 14, 1.35, true);
+          spawnParticles(p.tx, p.ty, '#ff9436', 12, 1.25, false);
+          spawnSmoke(p.tx, p.ty, 5, true);
+          addScreenShake(8.5);
           let totalHit = 0;
           for (let k = state.convoys.length - 1; k >= 0; k -= 1) {
             const cv = state.convoys[k];
@@ -1791,17 +1862,39 @@ function updateSimulation(dt) {
       state.projectiles.splice(i, 1);
     }
   }
+  if (state.screenShake > 0) state.screenShake = Math.max(0, state.screenShake - dt * 28);
   for (let i = state.rings.length - 1; i >= 0; i -= 1) {
     const r = state.rings[i];
     r.life -= dt;
-    r.r += (r.maxR - r.r) * Math.min(1, dt * 8);
+    r.r += (r.maxR - r.r) * Math.min(1, dt * 9);
     if (r.life <= 0) state.rings.splice(i, 1);
+  }
+  for (let i = state.explosions.length - 1; i >= 0; i -= 1) {
+    const ex = state.explosions[i];
+    ex.life -= dt;
+    ex.r += (ex.maxR - ex.r) * Math.min(1, dt * 11);
+    if (ex.life <= 0) state.explosions.splice(i, 1);
+  }
+  for (let i = state.slashes.length - 1; i >= 0; i -= 1) {
+    state.slashes[i].life -= dt;
+    if (state.slashes[i].life <= 0) state.slashes.splice(i, 1);
+  }
+  for (let i = state.muzzleFlashes.length - 1; i >= 0; i -= 1) {
+    state.muzzleFlashes[i].life -= dt;
+    if (state.muzzleFlashes[i].life <= 0) state.muzzleFlashes.splice(i, 1);
+  }
+  for (let i = state.scorchMarks.length - 1; i >= 0; i -= 1) {
+    state.scorchMarks[i].life -= dt;
+    if (state.scorchMarks[i].life <= 0) state.scorchMarks.splice(i, 1);
   }
   for (let i = state.particles.length - 1; i >= 0; i -= 1) {
     const pt = state.particles[i];
     pt.x += pt.vx * dt; pt.y += pt.vy * dt;
-    pt.vx *= pt.smoke ? 0.96 : 0.92;
-    pt.vy *= pt.smoke ? 0.96 : 0.92;
+    if (pt.gravity) pt.vy += pt.gravity * dt;
+    if (pt.vrot) pt.rot = (pt.rot || 0) + pt.vrot * dt;
+    if (pt.smoke) pt.size += dt * 14;
+    pt.vx *= pt.smoke ? 0.95 : 0.91;
+    pt.vy *= pt.smoke ? 0.95 : 0.91;
     pt.life -= dt;
     if (pt.life <= 0) state.particles.splice(i, 1);
   }
@@ -1876,113 +1969,226 @@ function drawCitadel(ctx, node, faction) {
   const tierInfo = CITY_TIER_RULES[node.tier] || CITY_TIER_RULES.HUYEN_THANH;
   const r = tierInfo.radius;
   const isBandit = node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID;
-  const shakeX = node.siegeShake > 0 ? Math.sin(state.elapsed * 58) * node.siegeShake * 6 : 0;
-  const shakeY = node.siegeShake > 0 ? Math.cos(state.elapsed * 52) * node.siegeShake * 4 : 0;
+  const shakeX = node.siegeShake > 0 ? Math.sin(state.elapsed * 64) * node.siegeShake * 8 : 0;
+  const shakeY = node.siegeShake > 0 ? Math.cos(state.elapsed * 58) * node.siegeShake * 6 : 0;
   const x = node.x + shakeX;
   const y = node.y + shakeY;
 
   if (node.huntBuff) {
     ctx.strokeStyle = '#ffe675';
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.arc(x, y, r + 13 + Math.sin(node.pulse) * 4, 0, Math.PI * 2);
+    ctx.arc(x, y, r + 15 + Math.sin(node.pulse) * 5, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.font = 'bold 14px sans-serif';
+    ctx.font = '800 18px system-ui, sans-serif';
     ctx.textAlign = 'center';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#000c';
+    ctx.strokeText(`${node.huntBuff.icon} ${node.huntBuff.name}`, x, y - r - 28);
     ctx.fillStyle = '#fff09c';
-    ctx.fillText(`${node.huntBuff.icon} ${node.huntBuff.name}`, x, y - r - 24);
+    ctx.fillText(`${node.huntBuff.icon} ${node.huntBuff.name}`, x, y - r - 28);
   }
 
-  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  // Bóng đổ sâu + nền hào đá chân thành
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
   ctx.beginPath();
-  ctx.arc(x + 3, y + 5, r, 0, Math.PI * 2);
+  ctx.arc(x + 6, y + 9, r + 5, 0, Math.PI * 2);
   ctx.fill();
 
-  const fillCol = node.flash > 0 ? '#fff2c4' : isBandit ? '#8a5d22' : faction ? faction.color : '#4b453d';
+  // Viền cảnh báo giao tranh khi thành đang bị vây hãm
+  if (node.burnTimer > 0) {
+    const glow = 0.25 + Math.abs(Math.sin(state.elapsed * 12)) * 0.35;
+    ctx.strokeStyle = `rgba(255, 92, 34, ${glow})`;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 11, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const baseCol = node.flash > 0 ? '#fff2c4' : isBandit ? '#8a551c' : faction ? faction.color : '#4b453d';
 
   if (node.tier === 'DO_THANH') {
-    drawPolygon(ctx, x, y, r + 6, 8, Math.PI / 8);
-    ctx.fillStyle = '#2d2214';
+    // Tường đá ngoại thành 2 tầng + 8 chòi canh góc bát giác
+    drawPolygon(ctx, x, y, r + 10, 8, Math.PI / 8);
+    ctx.fillStyle = '#241b11';
     ctx.fill();
-    ctx.strokeStyle = '#ffd96b';
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#c99b44';
+    ctx.lineWidth = 4;
     ctx.stroke();
 
-    drawPolygon(ctx, x, y, r - 2, 8, Math.PI / 8);
-    ctx.fillStyle = fillCol;
+    for (let t = 0; t < 8; t += 1) {
+      const a = Math.PI / 8 + (t / 8) * Math.PI * 2;
+      const tx = x + Math.cos(a) * (r + 7);
+      const ty = y + Math.sin(a) * (r + 7);
+      ctx.fillStyle = '#3b2e1e';
+      ctx.strokeStyle = '#f2cc6c';
+      ctx.lineWidth = 2;
+      ctx.fillRect(tx - 6, ty - 6, 12, 12);
+      ctx.strokeRect(tx - 6, ty - 6, 12, 12);
+    }
+
+    // Lõi thành + vệt ánh sáng mái đồng 3D
+    drawPolygon(ctx, x, y, r - 1, 8, Math.PI / 8);
+    ctx.fillStyle = baseCol;
     ctx.fill();
-    ctx.strokeStyle = '#fff1c2';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#ffebb0';
+    ctx.lineWidth = 2.6;
     ctx.stroke();
+
+    // Tầng tối bán nguyệt dưới tạo độ sâu kim loại/đá khối
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.beginPath();
+    ctx.arc(x, y, r - 5, 0.15 * Math.PI, 0.92 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 245, 210, 0.18)';
+    ctx.beginPath();
+    ctx.arc(x - 6, y - 8, r * 0.56, Math.PI, Math.PI * 1.9);
+    ctx.closePath();
+    ctx.fill();
   } else if (node.tier === 'TRONG_TRAN' || node.tier === 'QUAN_AI_BIEN') {
-    drawPolygon(ctx, x, y, r + 3, 6, Math.PI / 6);
-    ctx.fillStyle = '#241e16';
+    // Tường đá lục giác + 6 tháp góc & lỗ châu mai
+    drawPolygon(ctx, x, y, r + 6, 6, Math.PI / 6);
+    ctx.fillStyle = '#241c13';
     ctx.fill();
-    ctx.strokeStyle = node.tier === 'QUAN_AI_BIEN' ? '#79d0eb' : '#e5c47c';
-    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = node.tier === 'QUAN_AI_BIEN' ? '#79d0eb' : '#d9b566';
+    ctx.lineWidth = 3.4;
     ctx.stroke();
+
+    for (let t = 0; t < 6; t += 1) {
+      const a = Math.PI / 6 + (t / 6) * Math.PI * 2;
+      const tx = x + Math.cos(a) * (r + 4);
+      const ty = y + Math.sin(a) * (r + 4);
+      ctx.fillStyle = '#3c3022';
+      ctx.strokeStyle = node.tier === 'QUAN_AI_BIEN' ? '#a6e5ff' : '#f2d085';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(tx, ty, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
 
     drawPolygon(ctx, x, y, r - 2, 6, Math.PI / 6);
-    ctx.fillStyle = fillCol;
+    ctx.fillStyle = baseCol;
+    ctx.fill();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.26)';
+    ctx.beginPath();
+    ctx.arc(x, y, r - 5, 0.12 * Math.PI, 0.95 * Math.PI);
+    ctx.closePath();
     ctx.fill();
   } else if (node.tier === 'KHO_LUONG') {
-    drawPolygon(ctx, x, y, r + 3, 4, Math.PI / 4);
-    ctx.fillStyle = fillCol;
+    // Mái kho lúa 2 lớp gỗ & viền xanh ngọc
+    drawPolygon(ctx, x, y, r + 6, 4, Math.PI / 4);
+    ctx.fillStyle = '#2b2012';
     ctx.fill();
     ctx.strokeStyle = '#8ef5a8';
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 3.2;
     ctx.stroke();
-  } else if (node.tier === 'DICH_TRAM') {
-    ctx.fillStyle = fillCol;
-    ctx.strokeStyle = '#7cd7ff';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    drawPolygon(ctx, x, y, r - 2, 4, Math.PI / 4);
+    ctx.fillStyle = baseCol;
     ctx.fill();
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(124, 215, 255, 0.35)';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(x, y, r + 6, 0, Math.PI * 2);
-    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,244,190,0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x - r * 0.55, y); ctx.lineTo(x + r * 0.55, y); ctx.stroke();
+  } else if (node.tier === 'DICH_TRAM') {
+    ctx.fillStyle = '#1f1c18';
+    ctx.strokeStyle = '#7cd7ff';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(x, y, r + 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = baseCol;
+    ctx.beginPath(); ctx.arc(x, y, r - 2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = 'rgba(124, 215, 255, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath(); ctx.arc(x, y, r + 10, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
   } else if (node.tier === 'TRAI_SON_TAC') {
-    drawPolygon(ctx, x, y, r + 2, 5, -Math.PI / 2);
-    ctx.fillStyle = fillCol;
+    // Hàng rào cọc gỗ nhọn quanh trại sơn tặc
+    ctx.strokeStyle = '#b87d3b';
+    ctx.lineWidth = 3.2;
+    for (let k = 0; k < 10; k += 1) {
+      const a = (k / 10) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.cos(a) * (r - 2), y + Math.sin(a) * (r - 2));
+      ctx.lineTo(x + Math.cos(a) * (r + 10), y + Math.sin(a) * (r + 10));
+      ctx.stroke();
+    }
+    drawPolygon(ctx, x, y, r + 1, 5, -Math.PI / 2);
+    ctx.fillStyle = baseCol;
     ctx.fill();
     ctx.strokeStyle = isBandit ? '#ff9d3b' : '#f0dba8';
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 3;
     ctx.stroke();
   } else if (node.tier === 'DOANH_TRAI_TAM') {
-    drawPolygon(ctx, x, y, r + 3, 3, -Math.PI / 2);
-    ctx.fillStyle = fillCol;
+    drawPolygon(ctx, x, y, r + 4, 3, -Math.PI / 2);
+    ctx.fillStyle = baseCol;
     ctx.fill();
     ctx.strokeStyle = '#ffe585';
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 3;
     ctx.stroke();
-
     if (typeof node.tempTimer === 'number' && node.tempMax) {
       const ratio = Math.max(0, node.tempTimer / node.tempMax);
       ctx.strokeStyle = '#9ef5bc';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.arc(x, y, r + 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+      ctx.arc(x, y, r + 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
       ctx.stroke();
     }
   } else {
-    ctx.fillStyle = fillCol;
-    ctx.strokeStyle = '#e7d5b0';
+    // Huyện Thành: tường đá cổ + lỗ châu mai 8 khía
+    ctx.fillStyle = '#251e16';
+    ctx.strokeStyle = '#cfb788';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath(); ctx.arc(x, y, r + 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = baseCol;
+    ctx.beginPath(); ctx.arc(x, y, r - 2, 0, Math.PI * 2); ctx.fill();
+
+    // Bóng khối dưới + ánh sáng trên trái
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.beginPath(); ctx.arc(x, y, r - 3, 0.1 * Math.PI, 0.9 * Math.PI); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 245, 215, 0.35)';
     ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(x, y, r - 4, Math.PI * 1.1, Math.PI * 1.85); ctx.stroke();
+  }
+
+  // Cờ Quân Kỳ bay phấp phới bên sườn thành (cho thành đã có chủ!)
+  if (faction || isBandit) {
+    const fx = x + r * 0.72;
+    const fy = y - r * 0.62;
+    const wv = Math.sin(state.elapsed * 8.5 + node.x * 0.03) * 4;
+    ctx.strokeStyle = '#e8cf8e';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(fx, fy + 16); ctx.lineTo(fx, fy - 24); ctx.stroke();
+    ctx.fillStyle = isBandit ? '#d9842b' : faction.color;
+    ctx.strokeStyle = '#fff0bd';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.moveTo(fx, fy - 24);
+    ctx.quadraticCurveTo(fx + 14, fy - 22 + wv, fx + 26, fy - 18 - wv * 0.5);
+    ctx.lineTo(fx + 21, fy - 12);
+    ctx.quadraticCurveTo(fx + 12, fy - 8 + wv * 0.6, fx, fy - 9);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  }
+
+  // Lửa cháy bập bùng trên tường thành khi đang bị công phá!
+  if (node.burnTimer > 0) {
+    const fl = Math.sin(state.elapsed * 22 + node.x) * 4;
+    ctx.fillStyle = '#ff5719';
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.65, y - r * 0.35);
+    ctx.quadraticCurveTo(x - r * 0.55 + fl, y - r * 0.95, x - r * 0.42, y - r * 0.35);
+    ctx.fill();
+    ctx.fillStyle = '#ffe066';
+    ctx.beginPath();
+    ctx.arc(x - r * 0.53, y - r * 0.46, 5.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = node.tier === 'DO_THANH' ? '900 48px system-ui, sans-serif' : '900 40px system-ui, sans-serif';
   ctx.lineWidth = 6.5;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.94)';
   ctx.strokeText(String(Math.floor(node.troops)), x, y - 8);
   ctx.fillStyle = '#ffffff';
   ctx.fillText(String(Math.floor(node.troops)), x, y - 8);
@@ -1990,7 +2196,7 @@ function drawCitadel(ctx, node, faction) {
   const regen = node.cachedRegen || 0;
   ctx.font = '800 21px system-ui, sans-serif';
   ctx.lineWidth = 4;
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.88)';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
   const subLabel = node.tier === 'DOANH_TRAI_TAM' && typeof node.tempTimer === 'number'
     ? `+${regen}/s · ${Math.ceil(node.tempTimer)}s`
     : (isBandit ? `🏴+${regen}/s` : faction ? `+${regen}/s` : 'Trung lập');
@@ -1998,12 +2204,12 @@ function drawCitadel(ctx, node, faction) {
   ctx.fillStyle = isBandit ? '#ffd285' : '#ffefad';
   ctx.fillText(subLabel, x, y + 23);
 
-  // Nhãn tên thành to, sắc nét, dễ đọc trên cả điện thoại và máy tính!
+  // Nhãn tên thành to, sắc nét, có đinh đồng hai đầu
   const tw = node.labelWidth || 150;
-  const tagY = y + r + 28;
-  ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
+  const tagY = y + r + 29;
+  ctx.fillStyle = 'rgba(12, 9, 6, 0.95)';
   ctx.strokeStyle = isBandit ? '#d98c2b' : faction ? `${faction.color}ff` : '#7d6f56';
-  ctx.lineWidth = 2.4;
+  ctx.lineWidth = 2.6;
   ctx.fillRect(x - tw / 2 - 14, tagY - 19, tw + 28, 38);
   ctx.strokeRect(x - tw / 2 - 14, tagY - 19, tw + 28, 38);
   ctx.font = node.tier === 'DO_THANH' ? '900 28px system-ui, sans-serif' : '800 25px system-ui, sans-serif';
@@ -2013,20 +2219,20 @@ function drawCitadel(ctx, node, faction) {
   if (node.wounded > 0) {
     ctx.font = '800 20px system-ui, sans-serif';
     ctx.fillStyle = '#8ef5b3';
-    ctx.fillText(`🏥+${node.wounded}`, x + r + 40, y);
+    ctx.fillText(`🏥+${node.wounded}`, x + r + 42, y);
   }
 
   if (node.stationedIcons) {
     ctx.font = '26px Segoe UI Emoji, sans-serif';
-    ctx.fillText(node.stationedIcons, x, y - r - 18);
+    ctx.fillText(node.stationedIcons, x, y - r - 20);
   }
 
-  // Vẽ nòng Đại Bác / Pháo Thạch xoay theo địch trên Đô Thành & Quan Ải + vòng tầm bắn khi trỏ vào!
+  // Nòng Đại Bác bằng gang đen viền đồng thau xoay theo địch + tầm bắn!
   if (tierInfo.turret && faction && Math.floor(node.troops) >= tierInfo.turret.minTroops) {
     const isFocused = hoveredCode === node.code || state.cursors.F1?.focusCode === node.code || state.cursors.F2?.focusCode === node.code;
     if (isFocused) {
-      ctx.strokeStyle = tierInfo.turret.kind === 'CANNON' ? 'rgba(255, 168, 76, 0.34)' : 'rgba(255, 232, 152, 0.22)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = tierInfo.turret.kind === 'CANNON' ? 'rgba(255, 168, 76, 0.36)' : 'rgba(255, 232, 152, 0.24)';
+      ctx.lineWidth = 2.2;
       ctx.setLineDash([10, 8]);
       ctx.beginPath();
       ctx.arc(x, y, tierInfo.turret.range, 0, Math.PI * 2);
@@ -2035,19 +2241,25 @@ function drawCitadel(ctx, node, faction) {
     }
     if (tierInfo.turret.kind === 'CANNON') {
       const ang = node.cannonAngle || 0;
-      const recoil = (node.cannonRecoil || 0) * 6;
-      const bx1 = x + Math.cos(ang) * (r - 12 - recoil);
-      const by1 = y + Math.sin(ang) * (r - 12 - recoil);
-      const bx2 = x + Math.cos(ang) * (r + 14 - recoil);
-      const by2 = y + Math.sin(ang) * (r + 14 - recoil);
-      ctx.strokeStyle = '#241b12';
-      ctx.lineWidth = 10;
-      ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.moveTo(bx1, by1); ctx.lineTo(bx2, by2); ctx.stroke();
+      const recoil = (node.cannonRecoil || 0) * 10;
+      ctx.save();
+      ctx.translate(x + Math.cos(ang) * (r - 6 - recoil), y + Math.sin(ang) * (r - 6 - recoil));
+      ctx.rotate(ang);
+      // Bệ bánh xe gỗ
+      ctx.fillStyle = '#5e3c1e';
       ctx.strokeStyle = '#d4a650';
-      ctx.lineWidth = 5.5;
-      ctx.beginPath(); ctx.moveTo(bx1, by1); ctx.lineTo(bx2, by2); ctx.stroke();
-      ctx.lineCap = 'butt';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(-10, -11, 14, 5);
+      ctx.fillRect(-10, 6, 14, 5);
+      // Thân pháo gang đen + vành đồng
+      ctx.fillStyle = '#1f1c19';
+      ctx.strokeStyle = '#e2b65b';
+      ctx.lineWidth = 2.2;
+      ctx.fillRect(-8, -6, 30, 12);
+      ctx.strokeRect(-8, -6, 30, 12);
+      ctx.fillStyle = '#d4a650';
+      ctx.fillRect(16, -7.5, 6, 15);
+      ctx.restore();
     }
   }
 }
@@ -2061,57 +2273,108 @@ function drawMarchingArmy(ctx, c) {
   const px = -uy;
   const py = ux;
 
-  const soldierCount = Math.min(5, Math.max(3, Math.ceil(c.troops / 14)));
-  const bob = Math.sin(state.elapsed * 11 + c.phase) * 1.2;
+  const soldierCount = Math.min(7, Math.max(3, Math.ceil(c.troops / 11)));
+  const stride = state.elapsed * 14 + c.phase;
 
-  ctx.fillStyle = c.color;
-  ctx.strokeStyle = '#fff2cc';
-  ctx.lineWidth = 1.1;
-  for (let s = 0; s < soldierCount; s += 1) {
-    const row = Math.floor((s + 1) / 2);
-    const side = s === 0 ? 0 : (s % 2 === 1 ? -1 : 1);
-    const lx = -row * 9 + (s % 2 === 0 ? bob : -bob);
-    const ly = side * (6 + row * 2.4);
-    const sx = c.x + ux * lx + px * ly;
-    const sy = c.y + uy * lx + py * ly;
-
+  // Khí thế xung phong cho đại quân hoặc đang bật Tốc Hành!
+  const boosted = !c.isBandit && (state.factionById[c.ownerId]?.speedBoostTimer || 0) > 0;
+  if (boosted || c.troops >= 35) {
+    ctx.strokeStyle = boosted ? 'rgba(255, 224, 110, 0.55)' : 'rgba(255, 240, 200, 0.28)';
+    ctx.lineWidth = boosted ? 3.5 : 2.2;
     ctx.beginPath();
-    ctx.arc(sx, sy, 6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(sx + ux * 3, sy + uy * 3);
-    ctx.lineTo(sx + ux * 13, sy + uy * 13);
+    ctx.moveTo(c.x + ux * 20 - px * 16, c.y + uy * 20 - py * 16);
+    ctx.lineTo(c.x + ux * 32, c.y + uy * 32);
+    ctx.lineTo(c.x + ux * 20 + px * 16, c.y + uy * 20 + py * 16);
     ctx.stroke();
   }
 
-  const wave = Math.sin(state.elapsed * 9 + c.phase) * 3;
-  ctx.strokeStyle = '#f5dc99';
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(c.x, c.y + 3); ctx.lineTo(c.x, c.y - 28); ctx.stroke();
+  for (let s = 0; s < soldierCount; s += 1) {
+    const row = Math.floor((s + 1) / 2);
+    const side = s === 0 ? 0 : (s % 2 === 1 ? -1 : 1);
+    const bob = Math.sin(stride + s * 1.4) * 2.4;
+    const lx = -row * 11 + bob;
+    const ly = side * (8 + row * 4.2);
+    const sx = c.x + ux * lx + px * ly;
+    const sy = c.y + uy * lx + py * ly;
+
+    // Bóng chạm đất
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(sx + 2, sy + 5, 7.5, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Giáo/Kích ánh thép chĩa thẳng hướng hành quân
+    ctx.strokeStyle = '#c4a168';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(sx - ux * 4, sy - uy * 4);
+    ctx.lineTo(sx + ux * 16, sy + uy * 16);
+    ctx.stroke();
+    ctx.strokeStyle = '#f5f8ff';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(sx + ux * 12, sy + uy * 12);
+    ctx.lineTo(sx + ux * 21, sy + uy * 21);
+    ctx.stroke();
+
+    // Thân giáp chiến binh + mũ thép sáng
+    ctx.fillStyle = c.color;
+    ctx.strokeStyle = '#201812';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 6.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Khiên tròn viền đồng phía trước
+    ctx.fillStyle = '#3b2d20';
+    ctx.strokeStyle = '#f0cf7b';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.arc(sx + ux * 4.5 + px * 3, sy + uy * 4.5 + py * 3, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Đỉnh mũ thép phản sáng
+    ctx.fillStyle = '#e5ebf2';
+    ctx.beginPath();
+    ctx.arc(sx - 1.5, sy - 1.8, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cờ Chiến Tam Quốc lượn sóng 2 nhịp + tua rua vàng
+  const w1 = Math.sin(state.elapsed * 11 + c.phase) * 4.5;
+  const w2 = Math.cos(state.elapsed * 11 + c.phase) * 3.5;
+  ctx.strokeStyle = '#f2d180';
+  ctx.lineWidth = 3.4;
+  ctx.beginPath(); ctx.moveTo(c.x, c.y + 4); ctx.lineTo(c.x, c.y - 34); ctx.stroke();
 
   ctx.fillStyle = c.color;
+  ctx.strokeStyle = '#fff0b8';
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(c.x, c.y - 28);
-  ctx.lineTo(c.x + 20, c.y - 22 + wave * 0.5);
-  ctx.lineTo(c.x, c.y - 14);
+  ctx.moveTo(c.x, c.y - 34);
+  ctx.quadraticCurveTo(c.x + 15, c.y - 32 + w1, c.x + 28, c.y - 26 + w2);
+  ctx.lineTo(c.x + 22, c.y - 20 + w1 * 0.4);
+  ctx.lineTo(c.x + 27, c.y - 14 + w2);
+  ctx.quadraticCurveTo(c.x + 14, c.y - 12 + w1 * 0.6, c.x, c.y - 14);
   ctx.closePath();
   ctx.fill();
+  ctx.stroke();
 
   const badgeTxt = c.isBandit ? `🏴${c.troops}` : String(c.troops);
-  const bw = Math.max(58, badgeTxt.length * 18 + 24);
-  ctx.fillStyle = 'rgba(10, 8, 6, 0.95)';
+  const bw = Math.max(60, badgeTxt.length * 18 + 24);
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.96)';
   ctx.strokeStyle = c.attackBonus > 0.18 ? '#ffd86b' : c.color;
   ctx.lineWidth = 2.8;
-  ctx.fillRect(c.x - bw / 2, c.y - 64, bw, 36);
-  ctx.strokeRect(c.x - bw / 2, c.y - 64, bw, 36);
+  ctx.fillRect(c.x - bw / 2, c.y - 72, bw, 36);
+  ctx.strokeRect(c.x - bw / 2, c.y - 72, bw, 36);
 
   ctx.font = '900 28px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(badgeTxt, c.x, c.y - 46);
+  ctx.fillText(badgeTxt, c.x, c.y - 54);
 }
 
 function drawBarricade(ctx, b) {
@@ -2148,10 +2411,27 @@ function render() {
   const ctx = cachedCtx;
   if (!ctx || !state) return;
 
-  // 1. Dán nền địa hình 1:1 pixel (ZERO downscaling, siêu nhanh 60fps!)
+  // 1. Dán nền địa hình 1:1 pixel + Rung chấn toàn chiến trường khi pháo nổ / hạ thành!
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
-  ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+  const camShakeX = state.screenShake > 0.2 ? (Math.random() - 0.5) * state.screenShake * 2.2 : 0;
+  const camShakeY = state.screenShake > 0.2 ? (Math.random() - 0.5) * state.screenShake * 1.8 : 0;
+  ctx.setTransform(pixelScale, 0, 0, pixelScale, camShakeX * pixelScale, camShakeY * pixelScale);
+
+  // 1b. Hố pháo & vết cháy xém tàn tích giao tranh trên mặt đất
+  for (let i = 0; i < state.scorchMarks.length; i += 1) {
+    const sm = state.scorchMarks[i];
+    ctx.globalAlpha = Math.min(0.42, (sm.life / sm.maxLife) * 0.48);
+    ctx.fillStyle = '#17110c';
+    ctx.beginPath();
+    ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#3a2212';
+    ctx.beginPath();
+    ctx.arc(sm.x, sm.y, sm.r * 0.48, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 
   // 2. Vầng lãnh thổ nhẹ
   for (let i = 0; i < state.nodes.length; i += 1) {
@@ -2319,37 +2599,129 @@ function render() {
   // 9. Đoàn quân hành quân
   for (let i = 0; i < state.convoys.length; i += 1) drawMarchingArmy(ctx, state.convoys[i]);
 
-  // 10. Đạn phòng thủ, mưa tên lửa & đạn Đại Bác Thành Lớn oanh tạc dọc đường!
+  // 10. Mũi tên lửa sắc lẹm & Đạn Đại Bác bốc cháy oanh tạc dọc đường!
   for (let i = 0; i < state.projectiles.length; i += 1) {
     const p = state.projectiles[i];
     if (p.t < 0 || p.t > 1) continue;
     const px = p.sx + (p.tx - p.sx) * p.t;
     const py = p.sy + (p.ty - p.sy) * p.t - Math.sin(p.t * Math.PI) * p.arc;
-    const prevT = Math.max(0, p.t - (p.isCannon ? 0.18 : 0.14));
+    const prevT = Math.max(0, p.t - (p.isCannon ? 0.22 : 0.16));
     const ox = p.sx + (p.tx - p.sx) * prevT;
     const oy = p.sy + (p.ty - p.sy) * prevT - Math.sin(prevT * Math.PI) * p.arc;
+    const ang = Math.atan2(py - oy, px - ox);
     if (p.isCannon) {
-      ctx.strokeStyle = 'rgba(255, 130, 42, 0.72)';
-      ctx.lineWidth = 5;
+      // Đuôi khói đen + vệt lửa rực
+      ctx.strokeStyle = 'rgba(30, 22, 16, 0.55)';
+      ctx.lineWidth = 11;
+      ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
-      ctx.fillStyle = '#2d1c10';
-      ctx.strokeStyle = '#ffbe55';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath(); ctx.arc(px, py, 7.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 130, 38, 0.9)';
+      ctx.lineWidth = 5.5;
+      ctx.beginPath(); ctx.moveTo((ox + px) * 0.5, (oy + py) * 0.5); ctx.lineTo(px, py); ctx.stroke();
+      ctx.lineCap = 'butt';
+      // Hào quang lửa & đạn gang nung đỏ
+      ctx.fillStyle = 'rgba(255, 118, 30, 0.42)';
+      ctx.beginPath(); ctx.arc(px, py, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#1e1612';
+      ctx.strokeStyle = '#ffcf5c';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath(); ctx.arc(px, py, 8.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#fff2ad';
+      ctx.beginPath(); ctx.arc(px - 2, py - 2, 3, 0, Math.PI * 2); ctx.fill();
     } else {
-      ctx.strokeStyle = p.fire ? '#ff9636' : p.color;
-      ctx.lineWidth = p.fire ? 3 : 2.2;
+      // Mũi tên chiến trận xoay đúng hướng bay + đầu thép + đuôi lửa
+      ctx.strokeStyle = p.fire ? '#ff7c24' : p.color;
+      ctx.lineWidth = p.fire ? 3.4 : 2.6;
       ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
+      ctx.fillStyle = p.fire ? '#fff2a6' : '#f2f7ff';
+      ctx.beginPath();
+      ctx.moveTo(px + Math.cos(ang) * 7, py + Math.sin(ang) * 7);
+      ctx.lineTo(px + Math.cos(ang + 2.4) * 5, py + Math.sin(ang + 2.4) * 5);
+      ctx.lineTo(px + Math.cos(ang - 2.4) * 5, py + Math.sin(ang - 2.4) * 5);
+      ctx.closePath();
+      ctx.fill();
     }
   }
 
-  // 11. Hạt khói & lửa
+  // 10b. Chớp lửa đầu nòng Đại Bác
+  for (let i = 0; i < state.muzzleFlashes.length; i += 1) {
+    const mf = state.muzzleFlashes[i];
+    const ratio = mf.life / mf.maxLife;
+    ctx.save();
+    ctx.translate(mf.x, mf.y);
+    ctx.rotate(mf.angle);
+    ctx.globalAlpha = ratio;
+    ctx.fillStyle = '#ff8024';
+    ctx.beginPath();
+    ctx.moveTo(0, -14 * ratio);
+    ctx.lineTo(34 * ratio, 0);
+    ctx.lineTo(0, 14 * ratio);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#fff9cc';
+    ctx.beginPath();
+    ctx.moveTo(0, -7 * ratio);
+    ctx.lineTo(20 * ratio, 0);
+    ctx.lineTo(0, 7 * ratio);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 10c. Cầu lửa nổ đa tầng (lõi trắng -> vàng -> cam đỏ -> viền khói)
+  for (let i = 0; i < state.explosions.length; i += 1) {
+    const ex = state.explosions[i];
+    const ratio = Math.max(0, ex.life / ex.maxLife);
+    ctx.globalAlpha = ratio * 0.85;
+    ctx.fillStyle = '#2b1b12';
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 1.05, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = ex.color;
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 0.82, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffbe42';
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 0.56, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff9d6';
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 0.28, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // 10d. Vệt chém đao kiếm giao tranh (Crescent Steel Slashes)
+  for (let i = 0; i < state.slashes.length; i += 1) {
+    const sl = state.slashes[i];
+    const ratio = Math.max(0, sl.life / sl.maxLife);
+    ctx.save();
+    ctx.translate(sl.x, sl.y);
+    ctx.rotate(sl.angle);
+    ctx.globalAlpha = ratio;
+    ctx.strokeStyle = sl.color;
+    ctx.lineWidth = 5 * ratio + 1.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, sl.radius, -0.95, 0.95);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 11. Hạt khói, tia lửa xé gió & mảnh vỡ xoay văng có trọng lực
   for (let i = 0; i < state.particles.length; i += 1) {
     const pt = state.particles[i];
-    ctx.globalAlpha = Math.max(0, (pt.life / pt.maxLife) * (pt.smoke ? 0.42 : 1));
+    const a = Math.max(0, pt.life / pt.maxLife);
+    ctx.globalAlpha = pt.smoke ? a * 0.45 : a;
     ctx.fillStyle = pt.color;
     if (pt.smoke) {
       ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2); ctx.fill();
+    } else if (pt.spark) {
+      ctx.strokeStyle = pt.color;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(pt.x, pt.y);
+      ctx.lineTo(pt.x - pt.vx * 0.045, pt.y - pt.vy * 0.045);
+      ctx.stroke();
+    } else if (pt.debris) {
+      ctx.save();
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(pt.rot || 0);
+      ctx.fillRect(-pt.size * 0.65, -pt.size * 0.35, pt.size * 1.3, pt.size * 0.7);
+      ctx.restore();
     } else {
       ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
     }
@@ -2772,8 +3144,8 @@ onBeforeUnmount(() => {
         <div v-for="f in hud.factions" :key="f.id" class="f-pill" :class="{ dead: f.eliminated }" :style="{ '--fc': f.color }">
           <i />
           <b class="f-name">{{ f.shortName }} <small>({{ f.teamLabel ? `${f.teamLabel}·` : '' }}{{ f.tag }})</small></b>
-          <span class="f-num">{{ f.territories }}🏰</span>
-          <span class="f-num"><Swords :size="11" />{{ f.totalTroops }}</span>
+          <span class="f-num f-cities">{{ f.territories }}🏰</span>
+          <span class="f-num f-troops"><Swords :size="11" />{{ f.totalTroops }}</span>
           <span class="f-regen">+{{ f.totalRegen }}/s</span>
           <span v-if="f.bigCities > 0" class="mini-b" title="Đô Thành (+15% hồi, +10% công)">🏛️{{ f.bigCities }}</span>
           <span v-if="f.depots > 0" class="mini-b g" title="Kho Lương (+25% hồi, +10% công)">🌾{{ f.depots }}</span>
@@ -2821,7 +3193,7 @@ onBeforeUnmount(() => {
         <button v-if="!isSpectator && !isOnline" class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Chiến báo trận đánh" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Luật chơi & Phím đang dùng" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
-        <button class="ctrl-btn" tabindex="-1" title="Phóng to / thu nhỏ bản đồ" @click="zoomLevel = zoomLevel >= 1.6 ? 1 : Number((zoomLevel + 0.35).toFixed(2))">
+        <button class="ctrl-btn zoom-btn" tabindex="-1" title="Phóng to / thu nhỏ bản đồ" @click="zoomLevel = zoomLevel >= 1.6 ? 1 : Number((zoomLevel + 0.35).toFixed(2))">
           🔍{{ Math.round(zoomLevel * 100) }}%
         </button>
         <button v-if="!isSpectator" class="ctrl-btn" tabindex="-1" title="Ẩn/Hiện thanh nút chạm đáy màn hình" @click="showTouchDock = !showTouchDock">
@@ -2948,9 +3320,10 @@ onBeforeUnmount(() => {
 .canvas-zoom-box{position:relative;min-width:100%;min-height:100%}
 .conquest-canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;touch-action:none}
 
-.floating-hud{position:relative;z-index:20;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;padding:5px 8px;background:#14100b;border-bottom:1px solid #4a3d29}
-.factions-strip{display:flex;align-items:center;gap:5px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;max-width:100%}
-.f-pill{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 9px;border-radius:8px;border:1px solid color-mix(in srgb,var(--fc) 60%,#443a2b);border-left:4px solid var(--fc);background:#1b1610;white-space:nowrap;font-size:.82rem;flex-shrink:0}
+.floating-hud{position:relative;z-index:20;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;height:46px;padding:0 8px;background:linear-gradient(180deg,#1a140d,#110d08);border-bottom:1px solid #59472e;font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1;overflow:hidden}
+.factions-strip{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-width:0;height:100%}
+.factions-strip::-webkit-scrollbar{display:none}
+.f-pill{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 9px;border-radius:8px;border:1px solid color-mix(in srgb,var(--fc) 60%,#443a2b);border-left:4px solid var(--fc);background:#1b1610;white-space:nowrap;font-size:.82rem;flex-shrink:0;font-variant-numeric:tabular-nums}
 .spec-pill{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 10px;border-radius:8px;background:#1a2b42;border:1px solid #6bb6f5;color:#d0ebff;font-size:.76rem;font-weight:800;white-space:nowrap}
 .draw-offer-banner{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:26;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;max-width:calc(100vw - 20px);padding:10px 16px;border-radius:12px;background:rgba(28,20,10,.96);border:2px solid #f5cc58;color:#fff2bd;font-size:.86rem;box-shadow:0 8px 24px #000b}
 .draw-offer-btns{display:flex;gap:8px}
@@ -2958,18 +3331,20 @@ onBeforeUnmount(() => {
 .ratio-dock,.cmd-dock{display:flex;gap:4px;flex-wrap:wrap}
 .ratio-dock button,.cmd-dock button{min-height:36px;padding:5px 10px;border-radius:8px;border:1px solid #5f4f36;background:#221b13;color:#f5e4be;font-size:.8rem;font-weight:800;cursor:pointer;white-space:nowrap}
 .ratio-dock button.active{border-color:#f5c852;background:#44310f;color:#fff4be}
-@media(max-width:768px){.hide-sm,.biome-pill{display:none}.f-pill{height:30px;font-size:.76rem}.ctrl-btn{height:30px;padding:0 7px;font-size:.74rem}.touch-dock{padding:4px 6px calc(4px + env(safe-area-inset-bottom))}.ratio-dock button,.cmd-dock button{min-height:34px;padding:4px 8px;font-size:.76rem}}
+@media(max-width:768px){.floating-hud{height:42px;gap:5px;padding:0 5px}.hide-sm,.biome-pill{display:none}.f-pill{height:30px;font-size:.76rem;padding:0 7px}.ctrl-btn{height:30px;padding:0 7px;font-size:.74rem}.touch-dock{padding:4px 6px calc(4px + env(safe-area-inset-bottom))}.ratio-dock button,.cmd-dock button{min-height:34px;padding:4px 8px;font-size:.76rem}}
 .f-pill.dead{opacity:.36}
 .f-pill>i{width:7px;height:7px;border-radius:50%;background:var(--fc);flex-shrink:0}
-.f-name{color:#f8e6bd;overflow:hidden;text-overflow:ellipsis;max-width:120px}
+.f-name{color:#f8e6bd;overflow:hidden;text-overflow:ellipsis;width:96px;flex-shrink:0}
 .f-name small{color:#bca989;font-weight:400}
-.f-num{display:inline-flex;align-items:center;gap:2px;color:#fff;font-weight:700}
-.f-regen{color:#ffe28a;font-weight:700}
-.mini-b{padding:1px 4px;border-radius:4px;background:#322611;border:1px solid #8a6b32;color:#ffe494;font-size:.66rem;font-weight:700}
+.f-num{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;color:#fff;font-weight:800;font-variant-numeric:tabular-nums;flex-shrink:0}
+.f-cities{min-width:38px}
+.f-troops{min-width:56px}
+.f-regen{color:#ffe28a;font-weight:800;min-width:58px;text-align:right;font-variant-numeric:tabular-nums;flex-shrink:0}
+.mini-b{padding:1px 4px;border-radius:4px;background:#322611;border:1px solid #8a6b32;color:#ffe494;font-size:.66rem;font-weight:700;font-variant-numeric:tabular-nums}
 .mini-b.g{background:#153020;border-color:#4b9968;color:#9ef5bc}
 .mini-b.c{background:#122938;border-color:#4588b3;color:#9ce0ff}
 .mini-b.l{background:#231b36;border-color:#7255a8;color:#d6c2ff}
-.mini-b.y{background:#402d0d;border-color:#e8b343;color:#fff099}
+.mini-b.y{background:#402d0d;border-color:#e8b343;color:#fff099;min-width:38px;text-align:center}
 .item-btn{padding:1px 6px;border-radius:5px;border:1px solid #f0c259;background:#45300d;color:#fff2b8;font-size:.76rem;cursor:pointer;line-height:1.2}
 .item-btn:hover:not(:disabled){background:#614412}
 .item-btn:disabled{opacity:.7;cursor:default}
@@ -2978,8 +3353,9 @@ onBeforeUnmount(() => {
 .biome-pill{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 8px;border-radius:8px;background:rgba(24,34,22,.92);border:1px solid #597a4f;color:#d6f0c8;font-size:.72rem;font-weight:700;white-space:nowrap}
 .surr-ico{display:inline-grid;place-items:center;padding:3px;border:1px solid #8c453c;border-radius:5px;background:#2b1512;color:#f7b1a6;cursor:pointer}
 
-.hud-controls{display:flex;align-items:center;gap:4px;flex-shrink:0;pointer-events:auto}
-.clock-pill{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 9px;border-radius:8px;background:rgba(24,19,13,.92);border:1px solid #6b5838;color:#ffe69e;font-size:.78rem;font-weight:700;white-space:nowrap}
+.hud-controls{display:flex;align-items:center;gap:4px;flex-shrink:0;pointer-events:auto;flex-wrap:nowrap}
+.clock-pill{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;min-width:74px;padding:0 8px;border-radius:8px;background:rgba(24,19,13,.92);border:1px solid #6b5838;color:#ffe69e;font-size:.78rem;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
+.zoom-btn{min-width:64px;font-variant-numeric:tabular-nums}
 .ctrl-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;min-width:32px;padding:0 8px;border:1px solid #63543a;border-radius:8px;background:rgba(28,22,16,.92);color:#ecd9b3;font-size:.73rem;font-weight:700;cursor:pointer;white-space:nowrap}
 .ctrl-btn:hover{border-color:#e5bd57;color:#fff4cc}
 .ctrl-btn.gold{border-color:#d4ab48;background:#35270f;color:#ffeba6}
