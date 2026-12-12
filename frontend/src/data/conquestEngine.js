@@ -24,7 +24,9 @@ export const CITY_TIER_RULES = Object.freeze({
     defaultTroops: 75,
     cap: Infinity,
     regenPerSec: 1.7,
-    radius: 60,
+    wallMaxHp: 120,
+    wallRegenPerSec: 1.4,
+    radius: 64,
     defenseBonus: 0.32,
     globalRegenPct: 0.15,
     globalAttackBonus: 0.1,
@@ -39,7 +41,9 @@ export const CITY_TIER_RULES = Object.freeze({
     defaultTroops: 52,
     cap: Infinity,
     regenPerSec: 1.25,
-    radius: 49,
+    wallMaxHp: 80,
+    wallRegenPerSec: 1.0,
+    radius: 52,
     defenseBonus: 0.26,
     globalDefenseBonus: 0.08,
     turret: { kind: 'CROSSBOW', name: 'Nỏ Liên Châu', range: 260, interval: 1.25, baseDmg: 2, splashRadius: 0, minTroops: 8 },
@@ -52,7 +56,9 @@ export const CITY_TIER_RULES = Object.freeze({
     defaultTroops: 34,
     cap: Infinity,
     regenPerSec: 0.95,
-    radius: 42,
+    wallMaxHp: 55,
+    wallRegenPerSec: 0.8,
+    radius: 45,
     defenseBonus: 0.14,
     turret: { kind: 'ARCHER', name: 'Cung Thủ Thành Trì', range: 210, interval: 1.45, baseDmg: 1, splashRadius: 0, minTroops: 6 },
     summary: '34 quân nền · +14% thủ · 🏹 Cung thủ giữ tường bắn tỉa địch tiếp cận tầm 210px.',
@@ -65,7 +71,9 @@ export const CITY_TIER_RULES = Object.freeze({
     cap: Infinity,
     regenPerSec: 0.7,
     banditRegenPerSec: 0.35,
-    radius: 41,
+    wallMaxHp: 40,
+    wallRegenPerSec: 0.4,
+    radius: 44,
     farmBonusTroops: 18,
     farmMilitaryScore: 35,
     summary: 'Sơn tặc AI tự phát (lúc đánh lúc không)! Dẹp trại thưởng +18 quân chiêu hàng, +35 điểm QĐ & rơi Vật phẩm chiến thuật!',
@@ -77,7 +85,9 @@ export const CITY_TIER_RULES = Object.freeze({
     defaultTroops: 18,
     cap: Infinity,
     regenPerSec: 0.85,
-    radius: 43,
+    wallMaxHp: 40,
+    wallRegenPerSec: 0.6,
+    radius: 45,
     globalRegenPct: 0.25,
     globalAttackBonus: 0.1,
     captureBonusTroops: 15,
@@ -91,7 +101,9 @@ export const CITY_TIER_RULES = Object.freeze({
     defaultTroops: 14,
     cap: Infinity,
     regenPerSec: 0.7,
-    radius: 39,
+    wallMaxHp: 35,
+    wallRegenPerSec: 0.6,
+    radius: 42,
     marchSpeedPct: 0.18,
     transitHealPct: 0.15,
     summary: '+18% tốc độ hành quân toàn phe · Đoàn quân đồng minh đi qua được tiếp tế thêm +15% lính!',
@@ -103,7 +115,9 @@ export const CITY_TIER_RULES = Object.freeze({
     defaultTroops: 44,
     cap: Infinity,
     regenPerSec: 1.05,
-    radius: 48,
+    wallMaxHp: 105,
+    wallRegenPerSec: 1.2,
+    radius: 52,
     defenseBonus: 0.38,
     globalDefenseBonus: 0.14,
     turret: { kind: 'CANNON', name: 'Pháo Thạch Quan Ải', range: 325, interval: 1.75, baseDmg: 3, splashRadius: 68, minTroops: 8 },
@@ -116,7 +130,9 @@ export const CITY_TIER_RULES = Object.freeze({
     defaultTroops: 18,
     cap: Infinity,
     regenPerSec: 0.75,
-    radius: 40,
+    wallMaxHp: 45,
+    wallRegenPerSec: 0.7,
+    radius: 44,
     defenseBonus: 0.22,
     transitHealPct: 0.1,
     turret: { kind: 'ARCHER', name: 'Cung Thủ Doanh Trại', range: 195, interval: 1.35, baseDmg: 2, splashRadius: 0, minTroops: 5 },
@@ -192,13 +208,190 @@ export const CONQUEST_HUNT_BUFFS = Object.freeze([
 ]);
 
 export const GENERAL_GARRISON_BUFFS = Object.freeze({
-  CHU_CONG: { regenPerSec: 0.75, neighborRegenPct: 0.1, attackBonus: 0.05, defenseBonus: 0.1, speedBonus: 0, woundedShare: 0.25, summary: '+0.75 lính/s & +10% hồi lính thành kề' },
-  DAI_TUONG: { regenPerSec: 0.3, neighborRegenPct: 0, attackBonus: 0.25, defenseBonus: 0.05, speedBonus: 0.05, woundedShare: 0.25, summary: '+25% sức công khi xuất binh' },
-  TIEN_PHONG: { regenPerSec: 0.25, neighborRegenPct: 0, attackBonus: 0.12, defenseBonus: 0, speedBonus: 0.32, woundedShare: 0.25, summary: '+32% tốc hành quân chớp nhoáng' },
-  PHO_TUONG_1: { regenPerSec: 0.25, neighborRegenPct: 0, attackBonus: 0, defenseBonus: 0.3, speedBonus: 0, woundedShare: 0.25, summary: '+30% phòng thủ giữ vững thành trì' },
-  PHO_TUONG_2: { regenPerSec: 0.35, neighborRegenPct: 0, attackBonus: 0, defenseBonus: 0.1, speedBonus: 0, woundedShare: 0.38, summary: '38% tổn thất hóa thương binh hồi lại' },
-  HAU_UNG: { regenPerSec: 0.55, neighborRegenPct: 0.08, attackBonus: 0, defenseBonus: 0.12, speedBonus: 0.1, woundedShare: 0.3, summary: '+0.55 lính/s & sơ tán 40% quân nếu thất thủ' },
+  CHU_CONG: {
+    maxHp: 140,
+    healPerSec: 3.2,
+    regenPerSec: 0.75,
+    neighborRegenPct: 0.1,
+    attackBonus: 0.1,
+    defenseBonus: 0.12,
+    speedBonus: 0.05,
+    siegeWallBonus: 0.1,
+    wallRegenBonusPct: 0.15,
+    wallDamageReduction: 0.08,
+    enemyAttackDebuff: 0.1,
+    enemyDefenseDebuff: 0.05,
+    woundedShare: 0.25,
+    auraTag: '👑+Uy',
+    animStyle: 'EMPEROR',
+    allySummary: '+0.75 lính/s, +10% hồi thành kề, +10% công & +12% thủ toàn quân đi cùng',
+    enemySummary: 'Uy Hiếp Đế Vương: giảm -10% sức công của quân địch tấn công vào thành/đoàn',
+    summary: '+0.75 lính/s, +10% hồi thành kề · Giảm -10% công địch',
+  },
+  DAI_TUONG: {
+    maxHp: 160,
+    healPerSec: 3.5,
+    regenPerSec: 0.3,
+    neighborRegenPct: 0,
+    attackBonus: 0.28,
+    defenseBonus: 0.08,
+    speedBonus: 0.06,
+    siegeWallBonus: 0.35,
+    wallRegenBonusPct: 0,
+    wallDamageReduction: 0,
+    enemyAttackDebuff: 0.06,
+    enemyDefenseDebuff: 0.15,
+    woundedShare: 0.25,
+    auraTag: '⚔️+Phá',
+    animStyle: 'WARLORD',
+    allySummary: '+28% sức công khi xung phong & +35% sát thương phá vỡ tường thành',
+    enemySummary: 'Phá Giáp Chấn Nhiếp: xuyên giảm -15% phòng thủ của thành/quân địch',
+    summary: '+28% công · +35% phá tường · Xuyên -15% thủ địch',
+  },
+  TIEN_PHONG: {
+    maxHp: 120,
+    healPerSec: 3.0,
+    regenPerSec: 0.25,
+    neighborRegenPct: 0,
+    attackBonus: 0.15,
+    defenseBonus: 0,
+    speedBonus: 0.38,
+    siegeWallBonus: 0.15,
+    wallRegenBonusPct: 0,
+    wallDamageReduction: 0,
+    enemyAttackDebuff: 0.05,
+    enemyDefenseDebuff: 0.08,
+    enemyRangeMitigation: 0.2,
+    woundedShare: 0.25,
+    auraTag: '🐎+Tốc',
+    animStyle: 'VANGUARD',
+    allySummary: '+38% tốc độ hành quân kỵ binh & +15% công đánh úp',
+    enemySummary: 'Đột Kích Rối Loạn: né -20% sát thương cung/pháo bắn dọc đường & -8% thủ địch',
+    summary: '+38% tốc độ kỵ binh · Né -20% hỏa lực dọc đường',
+  },
+  PHO_TUONG_1: {
+    maxHp: 150,
+    healPerSec: 3.4,
+    regenPerSec: 0.25,
+    neighborRegenPct: 0,
+    attackBonus: 0.05,
+    defenseBonus: 0.32,
+    speedBonus: 0,
+    siegeWallBonus: 0.05,
+    wallRegenBonusPct: 0.35,
+    wallDamageReduction: 0.18,
+    enemyAttackDebuff: 0.12,
+    enemyDefenseDebuff: 0,
+    woundedShare: 0.25,
+    auraTag: '🛡️+Tường',
+    animStyle: 'BULWARK',
+    allySummary: '+32% thủ thành, +35% tốc sửa máu tường & +1 sát thương hỏa lực thành',
+    enemySummary: 'Kiên Bích Phản Chấn: giảm -18% sát thương phá tường & -12% công địch',
+    summary: '+32% thủ · +35% hồi tường · Giảm -18% sát thương tường',
+  },
+  PHO_TUONG_2: {
+    maxHp: 115,
+    healPerSec: 4.6,
+    regenPerSec: 0.4,
+    neighborRegenPct: 0.06,
+    attackBonus: 0.05,
+    defenseBonus: 0.12,
+    speedBonus: 0.05,
+    siegeWallBonus: 0,
+    wallRegenBonusPct: 0.15,
+    wallDamageReduction: 0.05,
+    enemyAttackDebuff: 0.08,
+    enemyDefenseDebuff: 0.08,
+    marchHealPerSec: 1.2,
+    allyGeneralHealBonus: 2.2,
+    woundedShare: 0.38,
+    auraTag: '🩺+Y',
+    animStyle: 'STRATEGIST',
+    allySummary: '38% lính hóa thương binh hồi lại · Hồi +1.2 lính/s khi hành quân & +2.2 HP/s cho tướng cùng thành',
+    enemySummary: 'Mưu Lược Tiêu Hao: giảm -8% công & -8% thủ quân địch đối đầu',
+    summary: 'Quân Y hồi lính & tướng cực nhanh · -8% công/thủ địch',
+  },
+  HAU_UNG: {
+    maxHp: 125,
+    healPerSec: 3.2,
+    regenPerSec: 0.55,
+    neighborRegenPct: 0.08,
+    attackBonus: 0.12,
+    defenseBonus: 0.14,
+    speedBonus: 0.12,
+    siegeWallBonus: 0.12,
+    wallRegenBonusPct: 0.1,
+    wallDamageReduction: 0.05,
+    enemyAttackDebuff: 0.08,
+    enemyDefenseDebuff: 0.1,
+    skirmishVolleyDmg: 3,
+    woundedShare: 0.3,
+    auraTag: '🏹+Tiễn',
+    animStyle: 'ARCHER_LORD',
+    allySummary: '+0.55 lính/s, +12% tốc & sơ tán 40% quân nếu thành thất thủ',
+    enemySummary: 'Mưa Tiễn Yểm Trợ: bắn tỉa liên tục gây sát thương địch & xuyên -10% giáp địch',
+    summary: 'Bắn tỉa yểm trợ · +0.55/s & sơ tán 40% quân khi thất thủ',
+  },
 });
+
+export function initGeneralCombatState(general) {
+  const prof = GENERAL_GARRISON_BUFFS[general?.role] || GENERAL_GARRISON_BUFFS.DAI_TUONG;
+  const maxHp = Number(general?.maxHp || prof.maxHp || 120);
+  const hp = general?.hp !== undefined ? Math.max(0, Math.min(maxHp, Number(general.hp))) : maxHp;
+  return {
+    ...general,
+    hp,
+    maxHp,
+    healPerSec: prof.healPerSec || 3.0,
+    recovering: Boolean(general?.recovering || hp <= 0),
+    marchingConvoyId: general?.marchingConvoyId || null,
+  };
+}
+
+export function tickCityWallRegen(node, defenderFaction, dt) {
+  if (!node || !node.wallMaxHp) return;
+  if (node.wallRegenDelay > 0) {
+    node.wallRegenDelay = Math.max(0, node.wallRegenDelay - dt);
+    return;
+  }
+  if (!node.ownerId || node.wallHp >= node.wallMaxHp) return;
+  const tier = CITY_TIER_RULES[node.tier];
+  let rate = tier?.wallRegenPerSec || 0.7;
+  if (node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID) rate *= 0.6;
+  if (defenderFaction) {
+    const stationed = (defenderFaction.generals || []).filter(
+      (g) => g.stationedCode === node.code && g.status === 'SAN_SANG' && !g.marchingConvoyId && Number(g.hp ?? 1) > 0
+    );
+    let bonusPct = 0;
+    for (const g of stationed) bonusPct += Number(GENERAL_GARRISON_BUFFS[g.role]?.wallRegenBonusPct || 0);
+    rate *= (1 + bonusPct);
+  }
+  node.wallHp = Math.min(node.wallMaxHp, node.wallHp + rate * dt);
+}
+
+export function tickGeneralHealing(faction, nodeByCode, dt) {
+  if (!faction || faction.eliminated) return;
+  const gens = faction.generals || [];
+  for (let i = 0; i < gens.length; i += 1) {
+    const g = gens[i];
+    if (g.status !== 'SAN_SANG' || g.marchingConvoyId) continue;
+    const prof = GENERAL_GARRISON_BUFFS[g.role] || GENERAL_GARRISON_BUFFS.DAI_TUONG;
+    if (!g.maxHp) g.maxHp = prof.maxHp;
+    if (g.hp === undefined) g.hp = g.maxHp;
+    const node = g.stationedCode ? nodeByCode[g.stationedCode] : null;
+    if (!node || node.ownerId !== faction.id) continue;
+    if (g.hp < g.maxHp) {
+      const hasMedic = gens.some(
+        (other) => other !== g && other.role === 'PHO_TUONG_2' && other.stationedCode === node.code && !other.marchingConvoyId && other.status === 'SAN_SANG' && (other.hp ?? 0) > 0
+      );
+      const rate = (prof.healPerSec || 3.0) + (hasMedic ? (GENERAL_GARRISON_BUFFS.PHO_TUONG_2.allyGeneralHealBonus || 2.2) : 0);
+      g.hp = Math.min(g.maxHp, g.hp + rate * dt);
+      if (g.recovering && g.hp >= g.maxHp * 0.4) {
+        g.recovering = false;
+      }
+    }
+  }
+}
 
 export function areAlliedFactions(factionA, factionB) {
   if (!factionA || !factionB) return false;
@@ -400,6 +593,9 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
         ownerId: faction.id,
         troops: tierInfo.defaultTroops + carryoverPerCapital,
         troopFrac: 0,
+        wallHp: tierInfo.wallMaxHp || 55,
+        wallMaxHp: tierInfo.wallMaxHp || 55,
+        wallRegenDelay: 0,
         wounded: 0,
         woundedFrac: 0,
         cachedRegen: tierInfo.regenPerSec,
@@ -460,6 +656,9 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 3200,
       ownerId: nt.ownerId,
       troops: tierInfo.defaultTroops,
       troopFrac: 0,
+      wallHp: tierInfo.wallMaxHp || 40,
+      wallMaxHp: tierInfo.wallMaxHp || 40,
+      wallRegenDelay: 0,
       wounded: 0,
       woundedFrac: 0,
       cachedRegen: nt.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? tierInfo.banditRegenPerSec : 0,
@@ -637,6 +836,9 @@ export function resolveConquestArrival({ targetNode, convoy, attackerFaction, de
       action: 'REINFORCE',
       alliedReinforce: targetNode.ownerId !== convoy.ownerId,
       captured: false,
+      wallBroken: false,
+      nextWallHp: targetNode.wallHp ?? targetNode.wallMaxHp ?? 0,
+      wallDamageDealt: 0,
       nextOwnerId: targetNode.ownerId,
       nextTroops,
       reserveAdded: logisticsReserve,
@@ -644,6 +846,8 @@ export function resolveConquestArrival({ targetNode, convoy, attackerFaction, de
       attackerLosses: 0,
       defenderLosses: 0,
       generalHit: null,
+      attGeneralDmg: 0,
+      defGeneralDmg: 0,
       evacuated: 0,
     };
   }
@@ -653,34 +857,91 @@ export function resolveConquestArrival({ targetNode, convoy, attackerFaction, de
   const trait = CONQUEST_NODE_TRAITS[targetNode.trait];
   const tier = CITY_TIER_RULES[targetNode.tier];
   const defStationed = defenderFaction
-    ? (defenderFaction.generals || []).filter((g) => g.stationedCode === targetNode.code && g.status === 'SAN_SANG')
+    ? (defenderFaction.generals || []).filter((g) => g.stationedCode === targetNode.code && g.status === 'SAN_SANG' && !g.marchingConvoyId && !g.recovering && (g.hp ?? 1) > 0)
     : [];
+  const attGenProf = convoy.general?.role ? GENERAL_GARRISON_BUFFS[convoy.general.role] : null;
 
   let defGenBonus = 0;
+  let wallDamageReduction = 0;
+  let defEnemyAtkDebuff = 0;
   let woundedShare = CONQUEST_CONSTANTS.WOUNDED_RECOVERY_SHARE;
   let hasHauUng = false;
   for (const g of defStationed) {
     const gb = GENERAL_GARRISON_BUFFS[g.role];
     if (gb) {
       defGenBonus += gb.defenseBonus;
+      wallDamageReduction += Number(gb.wallDamageReduction || 0);
+      defEnemyAtkDebuff += Number(gb.enemyAttackDebuff || 0);
       woundedShare = Math.max(woundedShare, gb.woundedShare);
     }
     if (g.role === 'HAU_UNG') hasHauUng = true;
   }
 
-  const attackMult = 1 + Number(attMods.attackBonus || 0) + Number(convoy.attackBonus || 0);
-  const defenseMult = 1 + Number(defMods.defenseBonus || 0) + Number(trait?.defenseBonus || 0) + Number(tier?.defenseBonus || 0) + defGenBonus;
+  const attWallSiegeBonus = Number(attGenProf?.siegeWallBonus || 0);
+  const attPenetration = Number(attGenProf?.enemyDefenseDebuff || 0);
+  const attackMult = Math.max(0.55, (1 + Number(attMods.attackBonus || 0) + Number(convoy.attackBonus || 0)) * (1 - Math.min(0.32, defEnemyAtkDebuff)));
+  const defenseMult = Math.max(0.75, (1 + Number(defMods.defenseBonus || 0) + Number(trait?.defenseBonus || 0) + Number(tier?.defenseBonus || 0) + defGenBonus) * (1 - Math.min(0.28, attPenetration)));
 
   const effAttack = incoming * attackMult;
+  const curWallHp = Math.max(0, Number(targetNode.wallHp || 0));
+  const maxWallHp = Math.max(1, Number(targetNode.wallMaxHp || tier?.wallMaxHp || 55));
+
+  // TẦNG 1: PHÁ MÁU TƯỜNG THÀNH TRƯỚC! Chưa vỡ tường thì quân thủ bên trong được bảo vệ!
+  let nextWallHp = curWallHp;
+  let wallBroken = false;
+  let wallDamageDealt = 0;
+  let effAttackAfterWall = effAttack;
+
+  if (curWallHp > 0) {
+    const wallPower = effAttack * (1 + attWallSiegeBonus) * (1 - Math.min(0.35, wallDamageReduction));
+    if (wallPower < curWallHp) {
+      nextWallHp = Math.max(0, Math.round(curWallHp - wallPower));
+      wallDamageDealt = Math.round(wallPower);
+      const attGeneralDmg = attGenProf ? Math.max(14, Math.round(28 * (1 - (wallPower / Math.max(1, curWallHp)) * 0.35))) : 0;
+      const defGeneralDmg = defStationed.length ? Math.max(4, Math.round(wallDamageDealt * 0.12)) : 0;
+      return {
+        action: 'WALL_HELD',
+        captured: false,
+        wallBroken: false,
+        nextWallHp,
+        wallDamageDealt,
+        nextOwnerId: targetNode.ownerId,
+        nextTroops: Math.round(targetNode.troops),
+        reserveAdded: 0,
+        woundedAdded: 0,
+        attackerLosses: incoming,
+        defenderLosses: 0,
+        generalHit: null,
+        attGeneralDmg,
+        defGeneralDmg,
+        evacuated: 0,
+      };
+    }
+    // TƯỜNG VỠ! Phần lực công còn dư lao vào giao chiến trực diện với quân thủ!
+    wallBroken = true;
+    wallDamageDealt = Math.round(curWallHp);
+    nextWallHp = 0;
+    const leftoverRatio = Math.max(0.1, (wallPower - curWallHp) / Math.max(1, wallPower));
+    effAttackAfterWall = effAttack * leftoverRatio;
+  }
+
+  // TẦNG 2: GIAO CHIẾN TRỰC DIỆN VỚI QUÂN THỦ TRONG THÀNH (KHI TƯỜNG ĐÃ VỠ!)
   const effDefense = Math.max(0, Number(targetNode.troops || 0)) * defenseMult;
 
-  if (effAttack > effDefense) {
-    const remainingAttack = Math.max(1, Math.round((effAttack - effDefense) / attackMult));
+  if (effAttackAfterWall > effDefense) {
+    const remainingAttack = Math.max(1, Math.round((effAttackAfterWall - effDefense) / attackMult));
     const defenderLosses = Math.round(targetNode.troops);
     const attackerLosses = Math.max(0, incoming - remainingAttack);
+    // Thành chiếm được bắt đầu ở trạng thái tường vỡ 15% rồi từ từ hồi phục lên maxWallHp!
+    const capturedWallHp = Math.max(5, Math.round(maxWallHp * 0.15));
+    const attGeneralDmg = attGenProf ? Math.max(10, Math.round(16 + (defenderLosses / Math.max(1, incoming)) * 22)) : 0;
+    const defGeneralDmg = defStationed.length ? Math.max(38, Math.round(52 + Math.min(40, effAttackAfterWall * 0.35))) : 0;
     return {
       action: 'CAPTURE',
       captured: true,
+      wallBroken,
+      nextWallHp: capturedWallHp,
+      wallDamageDealt,
       nextOwnerId: convoy.ownerId,
       nextTroops: remainingAttack,
       reserveAdded: 0,
@@ -688,15 +949,22 @@ export function resolveConquestArrival({ targetNode, convoy, attackerFaction, de
       attackerLosses,
       defenderLosses,
       generalHit: defStationed[0]?.role || null,
+      attGeneralDmg,
+      defGeneralDmg,
       evacuated: hasHauUng ? Math.floor(defenderLosses * 0.4) : 0,
     };
   }
 
-  const remainingDef = Math.max(0, Math.round((effDefense - effAttack) / defenseMult));
+  const remainingDef = Math.max(0, Math.round((effDefense - effAttackAfterWall) / defenseMult));
   const defenderLosses = Math.max(0, Math.round(targetNode.troops) - remainingDef);
+  const attGeneralDmg = attGenProf ? Math.max(26, Math.round(40 + Math.min(35, effDefense * 0.28))) : 0;
+  const defGeneralDmg = defStationed.length ? Math.max(10, Math.round(14 + (defenderLosses / Math.max(1, targetNode.troops || 1)) * 30)) : 0;
   return {
     action: 'REPELLED',
     captured: false,
+    wallBroken,
+    nextWallHp,
+    wallDamageDealt,
     nextOwnerId: targetNode.ownerId,
     nextTroops: remainingDef,
     reserveAdded: 0,
@@ -704,6 +972,8 @@ export function resolveConquestArrival({ targetNode, convoy, attackerFaction, de
     attackerLosses: incoming,
     defenderLosses,
     generalHit: null,
+    attGeneralDmg,
+    defGeneralDmg,
     evacuated: 0,
   };
 }
@@ -752,11 +1022,12 @@ export function chooseAiConquestMove(faction, allNodes, adjacency, activeConvoys
         continue;
       }
 
-      const sendRatio = src.troops > dst.troops * 1.85 ? 0.55 : 0.75;
+      const sendRatio = src.troops > (dst.troops + (dst.wallHp || 0) * 0.65) * 1.6 ? 0.6 : 0.8;
       const troopsToSend = Math.floor(src.troops * sendRatio);
-      if (troopsToSend <= dst.troops * (dst.ownerId && dst.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? 1.15 : 1.08)) continue;
+      const effectiveTarget = dst.troops + (dst.wallHp || 0) * 0.65;
+      if (troopsToSend <= effectiveTarget * (dst.ownerId && dst.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? 1.08 : 0.95)) continue;
 
-      let score = (troopsToSend - dst.troops) * 1.05;
+      let score = (troopsToSend - effectiveTarget) * 1.05;
       if (dst.tier === 'KHO_LUONG') score += 34;
       if (dst.tier === 'DICH_TRAM') score += 26;
       if (dst.tier === 'TRAI_SON_TAC') score += 28;

@@ -90,3 +90,70 @@ test('Pháo Mai Phục dọc đường có tầm bắn xa hơn Cung Thủ Doanh 
   assert.equal(broken.destroyed, true);
   assert.equal(broken.remainingTroops, 9);
 });
+
+test('Máu Tường Thành chặn công kích trước khi vỡ, tự hồi máu sau khi chiếm & Tướng có HP hồi tại thành + 6 animation riêng', async () => {
+  const {
+    CITY_TIER_RULES: FE_TIERS,
+    GENERAL_GARRISON_BUFFS: FE_GENS,
+    initGeneralCombatState,
+    resolveConquestArrival: feResolveArrival,
+    tickCityWallRegen,
+    tickGeneralHealing,
+  } = await import('../../frontend/src/data/conquestEngine.js');
+  const { LAM_AP_DEFAULT_CITIES, LAM_AP_DEFAULT_GENERALS } = await import('../src/services/arena.service.js');
+
+  // 1. Lâm Ấp đủ 5 thành chuẩn form & 6 danh tướng cổ
+  assert.equal(LAM_AP_DEFAULT_CITIES.length, 5);
+  assert.equal(LAM_AP_DEFAULT_CITIES[0].ten, 'Khu Túc');
+  assert.equal(LAM_AP_DEFAULT_GENERALS.length, 6);
+
+  // 2. Đủ 6 loại tướng đều có animation riêng biệt, maxHp, healPerSec và tác động Phe Ta + Phe Địch
+  const styles = new Set();
+  for (const [role, g] of Object.entries(FE_GENS)) {
+    assert.ok(g.maxHp >= 100, `${role} thiếu maxHp`);
+    assert.ok(g.healPerSec > 0, `${role} thiếu healPerSec`);
+    assert.ok(g.allySummary && g.enemySummary, `${role} thiếu mô tả tác động Ta/Địch`);
+    styles.add(g.animStyle);
+  }
+  assert.equal(styles.size, 6);
+
+  // 3. Tầng 1: Tường Thành (80 HP) chặn đứng đợt công 30 lính -> quân thủ (40) còn nguyên 40, tường giảm máu!
+  const node = { code: 'C1', ownerId: 'F2', tier: 'TRONG_TRAN', trait: 'XUONG_BINH', troops: 40, wallHp: 80, wallMaxHp: 80, wallRegenDelay: 0 };
+  const attF = { id: 'F1', huntedBuffs: [], generals: [] };
+  const defF = { id: 'F2', huntedBuffs: [], generals: [initGeneralCombatState({ role: 'PHO_TUONG_1', name: 'Trương Liêu', status: 'SAN_SANG', stationedCode: 'C1' })] };
+
+  const held = feResolveArrival({ targetNode: node, convoy: { ownerId: 'F1', troops: 30, attackBonus: 0 }, attackerFaction: attF, defenderFaction: defF, allNodes: [node] });
+  assert.equal(held.action, 'WALL_HELD');
+  assert.equal(held.captured, false);
+  assert.equal(held.nextTroops, 40);
+  assert.ok(held.nextWallHp < 80 && held.nextWallHp > 0);
+
+  // 4. Đợt tổng lực Đại Tướng phá vỡ tường & chiếm thành -> tường còn ~15% rồi tự hồi dần lên ngưỡng max!
+  node.wallHp = held.nextWallHp;
+  const captured = feResolveArrival({
+    targetNode: node,
+    convoy: { ownerId: 'F1', troops: 140, attackBonus: 0.25, general: { role: 'DAI_TUONG', name: 'Quan Vũ', hp: 160, maxHp: 160 } },
+    attackerFaction: attF,
+    defenderFaction: defF,
+    allNodes: [node],
+  });
+  assert.equal(captured.action, 'CAPTURE');
+  assert.equal(captured.wallBroken, true);
+  assert.equal(captured.nextOwnerId, 'F1');
+  assert.ok(captured.nextWallHp > 0 && captured.nextWallHp < node.wallMaxHp);
+
+  node.ownerId = 'F1';
+  node.wallHp = captured.nextWallHp;
+  node.wallRegenDelay = 0;
+  const beforeRegen = node.wallHp;
+  tickCityWallRegen(node, attF, 10);
+  assert.ok(node.wallHp > beforeRegen && node.wallHp <= FE_TIERS.TRONG_TRAN.wallMaxHp);
+
+  // 5. Tướng bị thương rút về thành tự hồi máu dần theo thời gian (và hồi nhanh hơn khi có Quân Y Phó Tướng 2!)
+  const woundedGen = initGeneralCombatState({ role: 'DAI_TUONG', name: 'Quan Vũ', status: 'SAN_SANG', stationedCode: 'C1', hp: 20, recovering: true });
+  const medicGen = initGeneralCombatState({ role: 'PHO_TUONG_2', name: 'Hoa Đà', status: 'SAN_SANG', stationedCode: 'C1' });
+  attF.generals = [woundedGen, medicGen];
+  tickGeneralHealing(attF, { C1: node }, 10);
+  assert.ok(woundedGen.hp > 60);
+  assert.equal(woundedGen.recovering, false);
+});

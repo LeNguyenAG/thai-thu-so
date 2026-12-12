@@ -10,6 +10,98 @@ import {
   simulateArenaBattleAI,
 } from './arena.rules.js';
 
+export const LAM_AP_DEFAULT_CITIES = Object.freeze([
+  {
+    id: 'LAM_AP_1',
+    code: 'LAM_AP_KHU_TUC',
+    slug: 'lam-ap-khu-tuc',
+    ten: 'Khu Túc',
+    chau: 'LAM_AP',
+    loaiDiaDiem: 'DO_THANH',
+    toaDoX: -4.8,
+    toaDoY: 58.2,
+    capDoThanh: 6,
+    danSo: 19500,
+    phongThu: 115,
+    loaiDiaHinh: 'BIEN',
+    tenThaiThu: 'Khu Liên',
+    isCapital: true,
+    moTa: 'Kinh đô cổ Lâm Ấp nhìn ra hải vực phương Nam, tường thành kiên cố ven vịnh.',
+  },
+  {
+    id: 'LAM_AP_2',
+    code: 'LAM_AP_TUONG_LAM',
+    slug: 'lam-ap-tuong-lam',
+    ten: 'Tượng Lâm',
+    chau: 'LAM_AP',
+    loaiDiaDiem: 'THANH_TRI',
+    toaDoX: -2.4,
+    toaDoY: 63.5,
+    capDoThanh: 4,
+    danSo: 13200,
+    phongThu: 95,
+    loaiDiaHinh: 'RUNG',
+    tenThaiThu: 'Phạm Hùng',
+    isCapital: false,
+    moTa: 'Trọng trấn cổ quận Tượng Lâm ẩn giữa rừng rậm nhiệt đới trù phú.',
+  },
+  {
+    id: 'LAM_AP_3',
+    code: 'LAM_AP_TAY_QUYEN',
+    slug: 'lam-ap-tay-quyen',
+    ten: 'Tây Quyển',
+    chau: 'LAM_AP',
+    loaiDiaDiem: 'QUAN_AI',
+    toaDoX: 0.4,
+    toaDoY: 59.5,
+    capDoThanh: 3,
+    danSo: 10800,
+    phongThu: 105,
+    loaiDiaHinh: 'NUI',
+    tenThaiThu: 'Phạm Dật',
+    isCapital: false,
+    moTa: 'Cửa ải hiểm yếu giáp ranh Giao Châu, án ngữ con đường Bắc–Nam.',
+  },
+  {
+    id: 'LAM_AP_4',
+    code: 'LAM_AP_NHAT_NAM',
+    slug: 'lam-ap-nhat-nam',
+    ten: 'Nhật Nam',
+    chau: 'LAM_AP',
+    loaiDiaDiem: 'CANG_THI',
+    toaDoX: -5.2,
+    toaDoY: 51.5,
+    capDoThanh: 3,
+    danSo: 9800,
+    phongThu: 85,
+    loaiDiaHinh: 'BIEN',
+    tenThaiThu: 'Phạm Văn',
+    isCapital: false,
+    moTa: 'Hải cảng thương thuyền sầm uất của xứ Lâm Ấp.',
+  },
+  {
+    id: 'LAM_AP_5',
+    code: 'LAM_AP_TRA_KIEU',
+    slug: 'lam-ap-tra-kieu',
+    ten: 'Trà Kiệu',
+    chau: 'LAM_AP',
+    loaiDiaDiem: 'THANH_TRI',
+    toaDoX: -6.4,
+    toaDoY: 65.5,
+    capDoThanh: 2,
+    danSo: 8900,
+    phongThu: 88,
+    loaiDiaHinh: 'SONG',
+    tenThaiThu: 'Phạm Phật',
+    isCapital: false,
+    moTa: 'Sư Tử Thành bên dòng sông xanh, căn cứ hậu cần vững chắc phương Nam.',
+  },
+]);
+
+export const LAM_AP_DEFAULT_GENERALS = Object.freeze([
+  'Khu Liên', 'Phạm Hùng', 'Phạm Dật', 'Phạm Văn', 'Phạm Phật', 'Khu Đạt',
+]);
+
 export async function getArenaBootstrap(db = prisma) {
   const [cities, activeBattles, world] = await Promise.all([
     db.thanh.findMany({
@@ -41,8 +133,10 @@ export async function getArenaBootstrap(db = prisma) {
   }
 
   const regions = ARENA_REGIONS.map((regionMeta) => {
-    const list = byRegion.get(regionMeta.code) || [];
-    const capital = list[0] || null;
+    const dbList = byRegion.get(regionMeta.code) || [];
+    const useLamApFallback = regionMeta.code === 'LAM_AP' && dbList.length === 0;
+    const list = dbList;
+    const capital = list[0] || (useLamApFallback ? LAM_AP_DEFAULT_CITIES[0] : null);
     const generalNames = [];
     const seen = new Set();
     for (const city of list) {
@@ -54,19 +148,29 @@ export async function getArenaBootstrap(db = prisma) {
       }
       if (generalNames.length >= 6) break;
     }
+    if (useLamApFallback || (regionMeta.code === 'LAM_AP' && generalNames.length < 6)) {
+      for (const name of LAM_AP_DEFAULT_GENERALS) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          generalNames.push(name);
+        }
+        if (generalNames.length >= 6) break;
+      }
+    }
+    const sourceCities = useLamApFallback ? LAM_AP_DEFAULT_CITIES : list;
     const dbSummary = {
       capitalName: capital?.ten || regionMeta.name,
       governorName: capital?.tenThaiThu || `Thái thú ${regionMeta.short}`,
       color: capital?.phe?.mauChinh || capital?.mauDanhDau || regionMeta.color,
-      citiesCount: list.length,
-      totalDbPopulation: list.reduce((sum, c) => sum + Number(c.danSo || 0), 0),
-      totalDbArmy: list.reduce((sum, c) => sum + c.daoQuan.reduce((s, d) => s + Number(d.soLuong || 0), 0), 0),
+      citiesCount: sourceCities.length,
+      totalDbPopulation: sourceCities.reduce((sum, c) => sum + Number(c.danSo || 0), 0),
+      totalDbArmy: list.reduce((sum, c) => sum + (c.daoQuan || []).reduce((s, d) => s + Number(d.soLuong || 0), 0), 0),
       generalNames,
-      cityNames: list.slice(0, 4).map((c) => c.ten),
+      cityNames: sourceCities.slice(0, 5).map((c) => c.ten),
     };
-    const regionCities = list.map((c, idx) => ({
+    const regionCities = sourceCities.map((c, idx) => ({
       id: c.id,
-      code: `CITY_${c.id}`,
+      code: c.code || `CITY_${c.id}`,
       ten: c.ten,
       chau: regionMeta.code,
       toaDoX: Number(c.toaDoX ?? 50),

@@ -55,12 +55,16 @@ import {
   computeFactionModifiers,
   computeNodeRegenPerSec,
   evaluateRegionLegacyBuffs,
+  initGeneralCombatState,
   resolveAmbushCannonClash,
   resolveBarricadeImpact,
   resolveConquestArrival,
   resolveMidRoadClash,
   rollTacticalItemReward,
+  tickCityWallRegen,
+  tickGeneralHealing,
 } from '../data/conquestEngine.js';
+import { drawFortressCitadel, drawMarchingSoldiers } from '../data/conquestRenderer.js';
 
 const props = defineProps({
   config: { type: Object, required: true },
@@ -123,6 +127,7 @@ const hud = ref({
   biome: null,
   factions: [],
   feed: [],
+  inspectedNode: null,
 });
 
 const isOnline = computed(() => Boolean(props.onlineCtx?.roomId));
@@ -205,6 +210,7 @@ function initGame() {
   const regionsByCode = Object.fromEntries((props.config.regions || []).map((r) => [r.code, r]));
   const factions = props.config.factions.map((f) => ({
     ...deepClone(f),
+    generals: (f.generals || []).map((g) => initGeneralCombatState(deepClone(g))),
     huntedBuffs: [],
     items: [],
     speedBoostTimer: 0,
@@ -235,10 +241,12 @@ function initGame() {
   for (const f of factions) {
     const myCities = nodes.filter((n) => n.ownerId === f.id);
     const capital = myCities.find((n) => n.tier === 'DO_THANH') || myCities[0];
-    for (const g of f.generals || []) g.stationedCode = null;
+    const frontline = myCities.find((n) => n.code !== capital?.code) || capital;
+    for (const g of f.generals || []) { g.stationedCode = null; g.marchingConvoyId = null; }
     const ready = (f.generals || []).filter((g) => g.status === 'SAN_SANG');
     if (capital && ready[0]) ready[0].stationedCode = capital.code;
     if (capital && ready[1]) ready[1].stationedCode = capital.code;
+    if (frontline && ready[2]) ready[2].stationedCode = frontline.code;
     f.capitalCode = capital?.code || null;
   }
 
@@ -442,6 +450,43 @@ function activeEnemyBarricadeOn(edgeKey, moverOwnerId) {
   return null;
 }
 
+function retreatGeneralToSafety(faction, general, damage = 0, nearX = 0, nearY = 0) {
+  if (!faction || !general) return;
+  const realGen = (faction.generals || []).find((g) => g.role === general.role && g.name === general.name)
+    || (faction.generals || []).find((g) => g.role === general.role);
+  if (!realGen) return;
+  realGen.marchingConvoyId = null;
+  if (damage > 0) {
+    realGen.hp = Math.max(0, Math.round((realGen.hp ?? realGen.maxHp ?? 120) - damage));
+    if (realGen.hp <= 0) {
+      realGen.recovering = true;
+    }
+  }
+  const safeNodes = state.nodes
+    .filter((n) => n.ownerId === faction.id)
+    .sort((a, b) => Math.hypot(a.x - nearX, a.y - nearY) - Math.hypot(b.x - nearX, b.y - nearY));
+  if (safeNodes[0]) {
+    realGen.stationedCode = safeNodes[0].code;
+    if (realGen.recovering) {
+      spawnFloat(safeNodes[0].x, safeNodes[0].y - 54, `🩺 ${realGen.name} rút về thành dưỡng thương!`, '#d9b3ff');
+    }
+  } else {
+    realGen.stationedCode = null;
+  }
+}
+
+function stationGeneralAtNode(faction, general, targetCode, damage = 0) {
+  if (!faction || !general) return;
+  const realGen = (faction.generals || []).find((g) => g.role === general.role && g.name === general.name)
+    || (faction.generals || []).find((g) => g.role === general.role);
+  if (!realGen) return;
+  realGen.marchingConvoyId = null;
+  if (damage > 0) {
+    realGen.hp = Math.max(1, Math.round((realGen.hp ?? realGen.maxHp ?? 120) - damage));
+  }
+  realGen.stationedCode = targetCode;
+}
+
 function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
   if (isOnlineGuest.value && factionId === props.onlineCtx?.myFactionId) {
     mp.sendPacket('MP_CONQUEST_CMD', { roomId: props.onlineCtx.roomId, cmd: 'MARCH', factionId, fromCode, toCode, ratio });
@@ -476,12 +521,34 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
 
   fromNode.troops -= sendCount;
   const mods = faction ? computeFactionModifiers(faction, state.nodes) : { marchSpeedPct: -0.08, attackBonus: 0 };
-  const stationed = faction ? (faction.generals || []).filter((g) => g.stationedCode === fromCode && g.status === 'SAN_SANG') : [];
+  const stationed = faction
+    ? (faction.generals || []).filter((g) => g.stationedCode === fromCode && g.status === 'SAN_SANG' && !g.marchingConvoyId && !g.recovering && (g.hp ?? 1) >= (g.maxHp ?? 120) * 0.3)
+    : [];
+
+  // Chọn 1 vị Tướng trực tiếp cầm quân xuất trận khi đợt xuất quân đủ mạnh (ratio >= 0.45 & >= 12 quân)!
+  const isAttackMove = !isAllyOwner(toNode.ownerId, factionId);
+  let leadingGen = null;
+  if (faction && stationed.length > 0 && ratio >= 0.45 && sendCount >= 12) {
+    const priority = isAttackMove
+      ? ['DAI_TUONG', 'TIEN_PHONG', 'HAU_UNG', 'PHO_TUONG_2', 'PHO_TUONG_1', 'CHU_CONG']
+      : ['PHO_TUONG_1', 'PHO_TUONG_2', 'HAU_UNG', 'TIEN_PHONG', 'DAI_TUONG', 'CHU_CONG'];
+    for (const role of priority) {
+      const picked = stationed.find((g) => g.role === role);
+      if (picked) { leadingGen = picked; break; }
+    }
+    if (!leadingGen) leadingGen = stationed[0];
+  }
+
   let genAtk = 0;
   let genSpd = 0;
-  for (const g of stationed) {
-    genAtk += Number(GENERAL_GARRISON_BUFFS[g.role]?.attackBonus || 0);
-    genSpd += Number(GENERAL_GARRISON_BUFFS[g.role]?.speedBonus || 0);
+  if (leadingGen) {
+    genAtk = Number(GENERAL_GARRISON_BUFFS[leadingGen.role]?.attackBonus || 0);
+    genSpd = Number(GENERAL_GARRISON_BUFFS[leadingGen.role]?.speedBonus || 0);
+  } else {
+    for (const g of stationed) {
+      genAtk += Number(GENERAL_GARRISON_BUFFS[g.role]?.attackBonus || 0) * 0.6;
+      genSpd += Number(GENERAL_GARRISON_BUFFS[g.role]?.speedBonus || 0) * 0.6;
+    }
   }
   const trait = CONQUEST_NODE_TRAITS[fromNode.trait];
   const biomeSpeed = Number(state.biome?.modifiers?.marchSpeedPct || 0);
@@ -498,9 +565,25 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
     if (state.convoys[i].fromCode === fromCode && state.convoys[i].toCode === toCode) sameRoadCount += 1;
   }
   const laneOffset = 10 + (sameRoadCount % 3) * 7;
+  const convoyId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  let convoyGeneral = null;
+  if (leadingGen) {
+    leadingGen.marchingConvoyId = convoyId;
+    leadingGen.stationedCode = null;
+    convoyGeneral = {
+      role: leadingGen.role,
+      name: leadingGen.name,
+      hp: Math.round(leadingGen.hp ?? leadingGen.maxHp ?? 120),
+      maxHp: Math.round(leadingGen.maxHp ?? 120),
+      recovering: false,
+    };
+    refreshStationedIcons();
+    const gProf = GENERAL_GARRISON_BUFFS[leadingGen.role];
+    spawnFloat(fromNode.x, fromNode.y - 54, `${gProf?.auraTag || '⚔️'} ${leadingGen.name} xuất trận!`, '#ffe585');
+  }
 
   state.convoys.push({
-    id: `${Date.now()}-${Math.random()}`,
+    id: convoyId,
     ownerId: factionId,
     color: isBandit ? '#b88635' : faction.color,
     isBandit,
@@ -514,11 +597,16 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
     troops: sendCount,
     speed,
     attackBonus: mods.attackBonus + genAtk + Number(trait?.attackBonus || 0) + biomeAtk,
-    isReinforce: toNode.ownerId === factionId,
+    isReinforce: isAllyOwner(toNode.ownerId, factionId),
+    general: convoyGeneral,
+    marchHealFrac: 0,
+    skirmishCd: 0.7,
     healedAtRelays: new Set(),
     phase: Math.random() * Math.PI * 2,
     volleyTimer: 0.15,
     dustTimer: 0.18,
+    hitShake: 0,
+    hitFlash: 0,
   });
   if (!isBandit) playArenaSfx('shoot', muted.value);
   return true;
@@ -790,6 +878,9 @@ function buildTempCamp(factionId) {
     ownerId: factionId,
     troops: check.initialTroops,
     troopFrac: 0,
+    wallHp: CITY_TIER_RULES.DOANH_TRAI_TAM.wallMaxHp || 45,
+    wallMaxHp: CITY_TIER_RULES.DOANH_TRAI_TAM.wallMaxHp || 45,
+    wallRegenDelay: 0,
     wounded: 0,
     woundedFrac: 0,
     cachedRegen: ENGINEERING_RULES.CONQUEST.CAMP_REGEN_PER_SEC,
@@ -1357,6 +1448,8 @@ function buildOnlineSnapshotPayload() {
     nodes: state.nodes.map((n) => ({
       code: n.code, name: n.name, short: n.short, tier: n.tier, x: Math.round(n.x), y: Math.round(n.y),
       ownerId: n.ownerId, troops: Math.floor(n.troops), cachedRegen: n.cachedRegen,
+      wallHp: Math.round(n.wallHp ?? n.wallMaxHp ?? 55),
+      wallMaxHp: Math.round(n.wallMaxHp ?? 55),
       wounded: n.wounded, tempTimer: n.tempTimer, tempMax: n.tempMax,
       huntBuff: n.huntBuff ? { code: n.huntBuff.code, icon: n.huntBuff.icon, name: n.huntBuff.name } : null,
       cannonAngle: Number((n.cannonAngle || 0).toFixed(2)),
@@ -1367,6 +1460,7 @@ function buildOnlineSnapshotPayload() {
       fromCode: c.fromCode, toCode: c.toCode, isReinforce: Boolean(c.isReinforce),
       x: Math.round(c.x), y: Math.round(c.y), tx: Math.round(c.tx), ty: Math.round(c.ty),
       troops: c.troops, speed: c.speed, attackBonus: c.attackBonus, phase: c.phase,
+      general: c.general ? { ...c.general, hp: Math.round(c.general.hp) } : null,
     })),
     barricades: state.barricades.map((b) => ({
       id: b.id, edgeKey: b.edgeKey, x: Math.round(b.x), y: Math.round(b.y), angle: b.angle,
@@ -1384,6 +1478,10 @@ function buildOnlineSnapshotPayload() {
     factions: state.factions.map((f) => ({
       id: f.id, items: f.items, speedBoostTimer: f.speedBoostTimer, eliminated: f.eliminated, surrendered: f.surrendered,
       citiesCaptured: f.citiesCaptured, banditsCleared: f.banditsCleared, enemyTroopsDefeated: f.enemyTroopsDefeated,
+      generals: (f.generals || []).map((g) => ({
+        role: g.role, name: g.name, hp: Math.round(g.hp ?? g.maxHp ?? 120), maxHp: Math.round(g.maxHp ?? 120),
+        status: g.status, stationedCode: g.stationedCode, recovering: Boolean(g.recovering), marchingConvoyId: g.marchingConvoyId || null,
+      })),
     })),
     feed: state.feed.slice(0, 12),
   };
@@ -1424,6 +1522,8 @@ function applyOnlineSnapshot(snap) {
       node.ownerId = sn.ownerId;
       node.troops = sn.troops;
       node.cachedRegen = sn.cachedRegen;
+      if (sn.wallHp !== undefined) node.wallHp = sn.wallHp;
+      if (sn.wallMaxHp !== undefined) node.wallMaxHp = sn.wallMaxHp;
       node.wounded = sn.wounded;
       node.tempTimer = sn.tempTimer;
       node.tempMax = sn.tempMax;
@@ -1466,6 +1566,19 @@ function applyOnlineSnapshot(snap) {
       if (sf.citiesCaptured !== undefined) f.citiesCaptured = sf.citiesCaptured;
       if (sf.banditsCleared !== undefined) f.banditsCleared = sf.banditsCleared;
       if (sf.enemyTroopsDefeated !== undefined) f.enemyTroopsDefeated = sf.enemyTroopsDefeated;
+      if (Array.isArray(sf.generals)) {
+        for (const sg of sf.generals) {
+          const g = (f.generals || []).find((x) => x.role === sg.role);
+          if (g) {
+            g.hp = sg.hp;
+            g.maxHp = sg.maxHp;
+            g.status = sg.status;
+            g.stationedCode = sg.stationedCode;
+            g.recovering = Boolean(sg.recovering);
+            g.marchingConvoyId = sg.marchingConvoyId || null;
+          }
+        }
+      }
     }
   }
   if (Array.isArray(snap.feed) && snap.feed.length) state.feed = snap.feed;
@@ -1533,6 +1646,7 @@ function updateSimulation(dt) {
   for (let i = 0; i < state.factions.length; i += 1) {
     const f = state.factions[i];
     if (f.speedBoostTimer > 0) f.speedBoostTimer = Math.max(0, f.speedBoostTimer - dt);
+    tickGeneralHealing(f, state.nodeByCode, dt);
   }
   for (let i = state.barricades.length - 1; i >= 0; i -= 1) {
     const b = state.barricades[i];
@@ -1683,6 +1797,8 @@ function updateSimulation(dt) {
     }
 
     const isBandit = node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID;
+    const ownerFaction = isBandit ? null : state.factionById[node.ownerId];
+    tickCityWallRegen(node, ownerFaction, dt);
     const regen = (node.cachedRegen || 0) * (isBandit ? 1 : biomeRegenMult);
     if (regen > 0) {
       node.troopFrac += regen * dt;
@@ -1776,7 +1892,7 @@ function updateSimulation(dt) {
         }
       }
 
-      const freeGen = (faction.generals || []).find((g) => g.status === 'SAN_SANG' && !g.stationedCode);
+      const freeGen = (faction.generals || []).find((g) => g.status === 'SAN_SANG' && !g.stationedCode && !g.marchingConvoyId);
       if (freeGen) {
         const myBest = state.nodes.filter((n) => n.ownerId === faction.id).sort((a, b) => (b.tier === 'DO_THANH' ? 2 : 0) - (a.tier === 'DO_THANH' ? 2 : 0) || b.troops - a.troops)[0];
         if (myBest) { freeGen.stationedCode = myBest.code; refreshStationedIcons(); }
@@ -1807,6 +1923,8 @@ function updateSimulation(dt) {
       spawnSmoke(blocker.x, blocker.y, 4, true);
       playArenaSfx('knock', muted.value);
       if (impact.blocked) {
+        const cvF = c.isBandit ? null : state.factionById[c.ownerId];
+        if (cvF && c.general) retreatGeneralToSafety(cvF, c.general, 22, blocker.x, blocker.y);
         spawnFloat(blocker.x, blocker.y - 26, `🚧 CỰ MÃ CHẶN ĐỨNG ${c.troops} ĐỊCH!`, '#ffcf6b');
         pushFeed(`🚧 Hàng rào Cự Mã chặn đứng & tiêu diệt đoàn ${c.troops} quân trên tuyến!`);
         state.convoys.splice(i, 1);
@@ -1847,6 +1965,8 @@ function updateSimulation(dt) {
       }
     }
     if (wipedByCannon) {
+      const cvF = c.isBandit ? null : state.factionById[c.ownerId];
+      if (cvF && c.general) retreatGeneralToSafety(cvF, c.general, 24, c.x, c.y);
       state.convoys.splice(i, 1);
       continue;
     }
@@ -1886,6 +2006,32 @@ function updateSimulation(dt) {
       }
     }
 
+    // Kỹ năng Tướng hành quân cùng đoàn quân: Phó Tướng 2 (Quân Y hồi lính dọc đường) & Hậu Ứng (bắn tên tỉa địch gần)!
+    if (c.general && !c.isBandit) {
+      if (c.general.role === 'PHO_TUONG_2') {
+        c.marchHealFrac = (c.marchHealFrac || 0) + (GENERAL_GARRISON_BUFFS.PHO_TUONG_2.marchHealPerSec || 1.2) * dt;
+        if (c.marchHealFrac >= 1) {
+          const add = Math.floor(c.marchHealFrac);
+          c.marchHealFrac -= add;
+          c.troops += add;
+        }
+      } else if (c.general.role === 'HAU_UNG') {
+        c.skirmishCd = (c.skirmishCd || 0) - dt;
+        if (c.skirmishCd <= 0) {
+          const nearEnemy = state.convoys.find((ev) => !isAllyOwner(ev.ownerId, c.ownerId) && Math.hypot(ev.x - c.x, ev.y - c.y) <= 210);
+          if (nearEnemy) {
+            c.skirmishCd = 1.15;
+            spawnVolley(c.x, c.y, nearEnemy.x, nearEnemy.y, '#ffe680', 2);
+            nearEnemy.troops = Math.max(0, nearEnemy.troops - 2);
+            nearEnemy.hitShake = 0.7;
+            nearEnemy.hitFlash = 0.35;
+          } else {
+            c.skirmishCd = 0.35;
+          }
+        }
+      }
+    }
+
     if (dist <= c.speed * dt + targetR * 0.55) {
       const attF = c.isBandit ? null : state.factionById[c.ownerId];
       const defF = target.ownerId && target.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? state.factionById[target.ownerId] : null;
@@ -1894,8 +2040,12 @@ function updateSimulation(dt) {
 
       target.ownerId = res.nextOwnerId;
       target.troops = res.nextTroops;
+      target.wallHp = res.nextWallHp;
       target.wounded += res.woundedAdded;
       target.flash = 0.28;
+      if (res.action !== 'REINFORCE') {
+        target.wallRegenDelay = 3.5;
+      }
 
       if (attF && res.defenderLosses > 0) attF.enemyTroopsDefeated += res.defenderLosses;
       if (defF && res.attackerLosses > 0) defF.enemyTroopsDefeated += res.attackerLosses;
@@ -1903,21 +2053,43 @@ function updateSimulation(dt) {
         attF.reserveGained = Math.min(CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER, attF.reserveGained + res.reserveAdded);
       }
 
+      if (defF && res.defGeneralDmg > 0) {
+        const defGens = (defF.generals || []).filter((g) => g.stationedCode === target.code && g.status === 'SAN_SANG' && !g.marchingConvoyId);
+        for (const dg of defGens) {
+          dg.hp = Math.max(0, Math.round((dg.hp ?? dg.maxHp ?? 120) - res.defGeneralDmg));
+          if (dg.hp <= 0) dg.recovering = true;
+        }
+      }
+
       if (res.action === 'REINFORCE') {
+        if (attF && c.general) stationGeneralAtNode(attF, c.general, target.code, 0);
         spawnRing(target.x, target.y, '#7be8a5', targetR + 20);
         spawnFloat(target.x, target.y - targetR - 8, res.alliedReinforce ? `+${c.troops} viện binh đồng minh 🤝` : `+${c.troops} viện quân`, '#9cf2b6');
         playArenaSfx('revive', muted.value);
+      } else if (res.action === 'WALL_HELD') {
+        target.siegeShake = 0.9;
+        target.burnTimer = Math.max(target.burnTimer || 0, 2.0);
+        if (attF && c.general) retreatGeneralToSafety(attF, c.general, res.attGeneralDmg || 18, target.x, target.y);
+        spawnVolley(target.x, target.y, c.x, c.y, '#ffe49e', 4);
+        spawnParticles(target.x, target.y, '#8a7a66', 14, 1.1, true);
+        spawnSmoke(target.x, target.y, 3, true);
+        spawnRing(target.x, target.y, '#7ad4ff', targetR + 24);
+        spawnFloat(target.x, target.y - targetR - 14, `🧱 TƯỜNG CHẶN ĐỨNG! (-${res.wallDamageDealt} HP · Còn ${res.nextWallHp}/${target.wallMaxHp})`, '#a8e2ff');
+        playArenaSfx('shield', muted.value);
       } else if (res.captured) {
         target.siegeShake = 1.35;
         target.burnTimer = 4.5;
-        addScreenShake(target.tier === 'DO_THANH' ? 16 : 11);
         spawnVolley(c.x, c.y, target.x, target.y, '#ff9843', 5);
         spawnExplosion(target.x, target.y, targetR + 34, c.color, true);
         spawnClashSlashes(target.x, target.y, '#ffe48a', 3);
-        spawnParticles(target.x, target.y, c.color, 20, 1.45, true);
-        spawnParticles(target.x, target.y, '#ffbe55', 14, 1.2, false);
+        spawnParticles(target.x, target.y, '#8a7a66', 16, 1.4, true);
+        spawnParticles(target.x, target.y, c.color, 18, 1.35, true);
         spawnSmoke(target.x, target.y, 6, true);
         playArenaSfx('capture', muted.value);
+
+        if (attF && c.general) {
+          stationGeneralAtNode(attF, c.general, target.code, res.attGeneralDmg || 12);
+        }
 
         if (attF) {
           attF.citiesCaptured += 1;
@@ -1943,9 +2115,10 @@ function updateSimulation(dt) {
             spawnFloat(target.x, target.y - targetR - 14, '⛺ CHIẾM DỊCH TRẠM! (+18% tốc & tiếp tế)', '#8be0ff');
             pushFeed(`⛺ ${attF.baseName} kiểm soát ${target.name} (+18% tốc độ hành quân & tiếp tế quân đi ngang)!`);
           } else {
+            const breachTag = res.wallBroken ? '💥 VỠ TƯỜNG · ' : '';
             const tierNote = target.tier === 'DO_THANH' ? ' 🏛️ (+15% hồi & +10% công!)' : '';
-            spawnFloat(target.x, target.y - targetR - 14, `🚩 ${attF.baseName} HẠ ${target.short}!${tierNote}`, '#ffe685');
-            pushFeed(`🚩 ${attF.baseName} công phá & chiếm ${target.name}!`);
+            spawnFloat(target.x, target.y - targetR - 14, `${breachTag}🚩 ${attF.baseName} HẠ ${target.short}!${tierNote}`, '#ffe685');
+            pushFeed(`${breachTag}🚩 ${attF.baseName} công phá tường & chiếm ${target.name}!`);
           }
 
           if (target.huntBuff) {
@@ -1968,30 +2141,35 @@ function updateSimulation(dt) {
             spawnFloat(safeNode.x, safeNode.y - 34, `🏕️ Hậu Ứng rút +${res.evacuated}`, '#d9b8ff');
           }
         }
-        if (defF && res.generalHit) {
-          const gi = defF.generals.findIndex((g) => g.role === res.generalHit);
-          if (gi >= 0) {
-            defF.generals[gi] = { ...applyGeneralDamage(defF.generals[gi]), stationedCode: null };
-            pushFeed(`⚔️ Tướng ${defF.generals[gi].name} (${defF.baseName}) ${defF.generals[gi].status === 'HY_SINH' ? 'HY SINH' : 'trọng thương'} tại ${target.name}!`);
+        if (defF) {
+          const trappedGens = (defF.generals || []).filter((g) => g.stationedCode === target.code);
+          for (const tg of trappedGens) {
+            retreatGeneralToSafety(defF, tg, 0, target.x, target.y);
+            pushFeed(`⚔️ Tướng ${tg.name} (${defF.baseName}) rút khỏi ${target.name} về thành hậu phương hồi máu (${Math.round(tg.hp)}/${tg.maxHp} HP)!`);
           }
-          for (const g of defF.generals) if (g.stationedCode === target.code) g.stationedCode = null;
         }
         refreshStationedIcons();
         refreshCachedRegen();
         if (prevOwner !== res.nextOwnerId) checkVictory();
       } else {
-        target.siegeShake = 0.85;
-        target.burnTimer = Math.max(target.burnTimer || 0, 2.2);
-        addScreenShake(5.5);
+        target.siegeShake = 0.95;
+        target.burnTimer = Math.max(target.burnTimer || 0, 2.5);
+        if (attF && c.general) retreatGeneralToSafety(attF, c.general, res.attGeneralDmg || 30, target.x, target.y);
         spawnVolley(target.x, target.y, c.x, c.y, '#ffe49e', 4);
         spawnClashSlashes(target.x, target.y, '#ffe699', 2);
-        spawnParticles(target.x, target.y, '#ffbe55', 12, 1.15);
-        spawnSmoke(target.x, target.y, 3, true);
-        spawnRing(target.x, target.y, '#a4d9f5', targetR + 26);
-        spawnFloat(target.x, target.y - targetR - 10, `🛡️ ${target.short} giữ vững!`, '#a4d9f5');
+        spawnParticles(target.x, target.y, '#ffbe55', 14, 1.2, res.wallBroken);
+        spawnSmoke(target.x, target.y, 4, true);
+        spawnRing(target.x, target.y, res.wallBroken ? '#ff8b42' : '#a4d9f5', targetR + 28);
+        spawnFloat(
+          target.x,
+          target.y - targetR - 14,
+          res.wallBroken ? `💥 VỠ TƯỜNG! Nhưng quân ${target.short} vẫn đẩy lùi địch!` : `🛡️ ${target.short} giữ vững!`,
+          res.wallBroken ? '#ffbe6b' : '#a4d9f5'
+        );
         playArenaSfx('knock', muted.value);
       }
 
+      refreshStationedIcons();
       state.convoys.splice(i, 1);
       continue;
     }
@@ -2036,8 +2214,19 @@ function updateSimulation(dt) {
         b.troops = clashRes.remainingB;
         a.hitShake = 1; a.hitFlash = 0.5;
         b.hitShake = 1; b.hitFlash = 0.5;
-        if (b.troops <= 0) state.convoys.splice(j, 1);
-        if (a.troops <= 0) { state.convoys.splice(i > j && b.troops <= 0 ? i - 1 : i, 1); break; }
+        if (b.troops <= 0) {
+          if (fB && b.general) retreatGeneralToSafety(fB, b.general, 28, mx, my);
+          state.convoys.splice(j, 1);
+        } else if (b.general) {
+          b.general.hp = Math.max(10, b.general.hp - 12);
+        }
+        if (a.troops <= 0) {
+          if (fA && a.general) retreatGeneralToSafety(fA, a.general, 28, mx, my);
+          state.convoys.splice(i > j && b.troops <= 0 ? i - 1 : i, 1);
+          break;
+        } else if (a.general) {
+          a.general.hp = Math.max(10, a.general.hp - 12);
+        }
       }
     }
   }
@@ -2060,12 +2249,18 @@ function updateSimulation(dt) {
             const cv = state.convoys[k];
             if (isAllyOwner(cv.ownerId, p.ownerId)) continue;
             if (Math.hypot(cv.x - p.tx, cv.y - p.ty) <= (p.splashRadius || 76)) {
-              const deal = Math.min(cv.troops, p.damage);
+              const rangeMit = cv.general?.role === 'TIEN_PHONG' ? 0.8 : 1;
+              const deal = Math.min(cv.troops, Math.max(1, Math.round(p.damage * rangeMit)));
               cv.troops -= deal;
               cv.hitShake = 1.25;
               cv.hitFlash = 0.7;
+              if (cv.general) cv.general.hp = Math.max(8, cv.general.hp - Math.round(deal * 2.5));
               totalHit += deal;
-              if (cv.troops <= 0) state.convoys.splice(k, 1);
+              if (cv.troops <= 0) {
+                const cvF = cv.isBandit ? null : state.factionById[cv.ownerId];
+                if (cvF && cv.general) retreatGeneralToSafety(cvF, cv.general, 24, cv.x, cv.y);
+                state.convoys.splice(k, 1);
+              }
             }
           }
           if (totalHit > 0) {
@@ -2076,13 +2271,17 @@ function updateSimulation(dt) {
           const hitConvoy = state.convoys.find((cv) => cv.id === p.targetId && !isAllyOwner(cv.ownerId, p.ownerId))
             || state.convoys.find((cv) => !isAllyOwner(cv.ownerId, p.ownerId) && Math.hypot(cv.x - p.tx, cv.y - p.ty) <= 56);
           if (hitConvoy) {
-            const deal = Math.min(hitConvoy.troops, p.damage);
+            const rangeMit = hitConvoy.general?.role === 'TIEN_PHONG' ? 0.8 : 1;
+            const deal = Math.min(hitConvoy.troops, Math.max(1, Math.round(p.damage * rangeMit)));
             hitConvoy.troops -= deal;
             hitConvoy.hitShake = 0.85;
             hitConvoy.hitFlash = 0.45;
+            if (hitConvoy.general) hitConvoy.general.hp = Math.max(8, hitConvoy.general.hp - deal * 2);
             if (ownerF) ownerF.enemyTroopsDefeated += deal;
             spawnParticles(hitConvoy.x, hitConvoy.y, '#ffd878', 6, 0.7);
             if (hitConvoy.troops <= 0) {
+              const cvF = hitConvoy.isBandit ? null : state.factionById[hitConvoy.ownerId];
+              if (cvF && hitConvoy.general) retreatGeneralToSafety(cvF, hitConvoy.general, 20, hitConvoy.x, hitConvoy.y);
               const idx = state.convoys.indexOf(hitConvoy);
               if (idx >= 0) state.convoys.splice(idx, 1);
               spawnFloat(hitConvoy.x, hitConvoy.y - 16, '🏹 Bắn tan đoàn địch!', '#ffe08a');
@@ -2183,6 +2382,42 @@ function syncHud() {
       };
     }),
     feed: state.feed.slice(0, 28),
+    inspectedNode: (() => {
+      const inspectCode = hoveredCode || state.cursors[primaryMobileFid.value]?.sourceCode || state.cursors[primaryMobileFid.value]?.focusCode;
+      const n = inspectCode ? state.nodeByCode[inspectCode] : null;
+      if (!n) return null;
+      const tier = CITY_TIER_RULES[n.tier] || CITY_TIER_RULES.HUYEN_THANH;
+      const ownerF = n.ownerId && n.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? state.factionById[n.ownerId] : null;
+      const gens = ownerF
+        ? (ownerF.generals || [])
+          .filter((g) => g.stationedCode === n.code && g.status === 'SAN_SANG' && !g.marchingConvoyId)
+          .map((g) => {
+            const prof = GENERAL_GARRISON_BUFFS[g.role] || GENERAL_GARRISON_BUFFS.DAI_TUONG;
+            return {
+              role: g.role,
+              name: g.name,
+              title: props.generalsCatalog[g.role]?.title || g.role,
+              hp: Math.round(g.hp ?? g.maxHp ?? 120),
+              maxHp: Math.round(g.maxHp ?? 120),
+              recovering: Boolean(g.recovering),
+              auraTag: prof.auraTag,
+              allySummary: prof.allySummary,
+              enemySummary: prof.enemySummary,
+            };
+          })
+        : [];
+      return {
+        code: n.code,
+        name: n.name,
+        tierName: tier.name,
+        ownerName: ownerF ? (ownerF.regionName || ownerF.baseName) : (n.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? 'Sơn Tặc' : 'Trung lập'),
+        ownerColor: ownerF?.color || '#b8a582',
+        troops: Math.floor(n.troops),
+        wallHp: Math.ceil(n.wallHp ?? n.wallMaxHp ?? tier.wallMaxHp ?? 55),
+        wallMaxHp: Math.round(n.wallMaxHp ?? tier.wallMaxHp ?? 55),
+        generals: gens,
+      };
+    })(),
   };
 }
 
@@ -2886,11 +3121,19 @@ function render() {
   for (let i = 0; i < state.barricades.length; i += 1) drawBarricade(ctx, state.barricades[i]);
   for (let i = 0; i < state.ambushCannons.length; i += 1) drawAmbushCannon(ctx, state.ambushCannons[i]);
 
-  // 7. Các Thành Trì, Kho Lương, Dịch Trạm, Quan Ải & Trại Sơn Tặc
+  // 7. Các Thành Trì 3D thực thụ, Kho Lương, Dịch Trạm, Quan Ải & Trại Sơn Tặc + Tướng trấn thủ!
   for (let i = 0; i < state.nodes.length; i += 1) {
     const node = state.nodes[i];
     const f = node.ownerId && node.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? state.factionById[node.ownerId] : null;
-    drawCitadel(ctx, node, f);
+    const stationedGenerals = f
+      ? (f.generals || []).filter((g) => g.stationedCode === node.code && g.status === 'SAN_SANG' && !g.marchingConvoyId)
+      : [];
+    drawFortressCitadel(ctx, node, f, {
+      elapsed: state.elapsed,
+      hoveredCode,
+      cursors: state.cursors,
+      stationedGenerals,
+    });
   }
 
   // 8. Vòng con trỏ P1 / P2 trượt mượt mà
@@ -2937,8 +3180,12 @@ function render() {
     }
   }
 
-  // 9. Đoàn quân hành quân
-  for (let i = 0; i < state.convoys.length; i += 1) drawMarchingArmy(ctx, state.convoys[i]);
+  // 9. Đoàn quân hành quân (Lính có chân tay chạy thật + Tướng cưỡi ngựa / 6 animation riêng!)
+  for (let i = 0; i < state.convoys.length; i += 1) {
+    const c = state.convoys[i];
+    const boosted = !c.isBandit && (state.factionById[c.ownerId]?.speedBoostTimer || 0) > 0;
+    drawMarchingSoldiers(ctx, c, state.elapsed, boosted);
+  }
 
   // 10. Mũi tên lửa sắc lẹm & Đạn Đại Bác bốc cháy oanh tạc dọc đường!
   for (let i = 0; i < state.projectiles.length; i += 1) {
@@ -3598,6 +3845,24 @@ onBeforeUnmount(() => {
       </div>
 
       <div v-if="bannerText" class="stage-banner">{{ bannerText }}</div>
+
+      <!-- THẺ SOI THÀNH & TƯỚNG CHIẾN THUẬT GÓC DƯỚI TRÁI (CHỈ HIỆN KHI CÓ TƯỚNG, KHÔNG CHE MAP!) -->
+      <aside v-if="hud.inspectedNode && hud.inspectedNode.generals.length" class="node-intel-card" :style="{ '--nc': hud.inspectedNode.ownerColor }">
+        <div class="nic-head">
+          <b>{{ hud.inspectedNode.name }}</b>
+          <span class="nic-wall">🧱 {{ hud.inspectedNode.wallHp }}/{{ hud.inspectedNode.wallMaxHp }}</span>
+          <span class="nic-tr">⚔️ {{ hud.inspectedNode.troops }}</span>
+        </div>
+        <div v-for="g in hud.inspectedNode.generals" :key="g.role" class="nic-gen">
+          <div class="nic-g-row">
+            <b>{{ g.auraTag }} {{ g.name }}</b>
+            <small>{{ g.recovering ? '🩺 Dưỡng thương' : `❤️ ${g.hp}/${g.maxHp}` }}</small>
+          </div>
+          <div class="nic-hpbar"><i :style="{ width: `${Math.round((g.hp / Math.max(1, g.maxHp)) * 100)}%` }" :class="{ rec: g.recovering }" /></div>
+          <p class="nic-ally">🟢 <b>Phe ta:</b> {{ g.allySummary }}</p>
+          <p class="nic-enemy">🔴 <b>Phe địch:</b> {{ g.enemySummary }}</p>
+        </div>
+      </aside>
     </div>
 
     <!-- TẦNG 3: THANH ĐIỀU KHIỂN CẢM ỨNG TÁCH BIỆT Ở ĐÁY (KHÔNG CHE THÀNH PHÍA DƯỚI!) -->
@@ -3731,6 +3996,20 @@ onBeforeUnmount(() => {
 .ctrl-btn.danger{border-color:#8a443c;color:#f2a69c}
 
 .stage-banner{position:absolute;left:50%;top:48px;transform:translateX(-50%);z-index:18;padding:8px 20px;border:1px solid #e8c36b;border-radius:999px;background:rgba(24,18,10,.92);color:#ffe69e;font:800 .92rem Georgia,serif;pointer-events:none;white-space:nowrap}
+.node-intel-card{position:absolute;left:10px;bottom:10px;z-index:17;width:min(330px,calc(100vw - 20px));padding:8px 10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--nc) 65%,#6b593a);border-left:4px solid var(--nc);background:rgba(16,12,8,.9);backdrop-filter:blur(4px);display:grid;gap:6px;pointer-events:none;font-variant-numeric:tabular-nums;box-shadow:0 6px 18px rgba(0,0,0,.6)}
+.nic-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.78rem;color:#fff0c4}
+.nic-wall{color:#9cf2c0;font-weight:800}
+.nic-tr{color:#ffe594;font-weight:800}
+.nic-gen{display:grid;gap:3px;padding-top:5px;border-top:1px solid #3d3324}
+.nic-g-row{display:flex;justify-content:space-between;align-items:center;font-size:.74rem;color:#ffe699}
+.nic-g-row small{color:#a8f5c4;font-weight:800}
+.nic-hpbar{height:5px;border-radius:999px;background:#2a2118;overflow:hidden}
+.nic-hpbar i{display:block;height:100%;background:linear-gradient(90deg,#52e088,#ffe066)}
+.nic-hpbar i.rec{background:#c57aff}
+.nic-ally,.nic-enemy{margin:0;font-size:.69rem;line-height:1.3}
+.nic-ally{color:#b8f7cd}
+.nic-enemy{color:#ffbfb3}
+@media(max-width:768px){.node-intel-card{display:none}}
 
 .help-overlay{position:absolute;inset:0;z-index:30;background:#0a0806e0;display:grid;place-items:center;padding:16px}
 .help-card{width:min(960px,100%);max-height:90vh;overflow:auto;display:grid;gap:12px;padding:18px 20px;border:1px solid #a88645;border-radius:14px;background:#1a1510}
