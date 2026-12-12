@@ -2193,7 +2193,7 @@ export function evaluateNodeVisibility({
 export const AMBUSH_RULES = Object.freeze({
   MAX_PER_FACTION: 3,
   MIN_TROOPS: 10,
-  STRIKE_RANGE: 265, // Tầm phát hiện & tập kích đoàn địch đi ngang
+  STRIKE_RANGE: 380, // Tầm phát hiện & tập kích đoàn địch đi ngang trên đại bản đồ 5400×3040
   STRIKE_ATTACK_BONUS: 0.35, // +35% sát thương Tập Kích bất ngờ!
   SORTIE_SPEED_MULT: 1.28, // +28% tốc độ xung phong khi xuất kích đánh úp thành rỗng / chặn đường lui!
   DURATION_SEC: 120,

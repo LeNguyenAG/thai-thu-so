@@ -281,8 +281,8 @@ export function drawGeneralUnit(ctx, general, x, y, ux, uy, color, elapsed, scal
  * Nếu đoàn quân có Tướng dẫn đầu (c.general), vẽ hình Tướng cưỡi ngựa / animation riêng ngay mũi nhọn đội hình!
  */
 export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
-  const jx = c.hitShake > 0 ? Math.sin(elapsed * 78 + c.phase) * c.hitShake * 7 : 0;
-  const jy = c.hitShake > 0 ? Math.cos(elapsed * 70 + c.phase) * c.hitShake * 5 : 0;
+  const jx = c.hitShake > 0 ? Math.sin(elapsed * 78 + c.phase) * c.hitShake * 9 : 0;
+  const jy = c.hitShake > 0 ? Math.cos(elapsed * 70 + c.phase) * c.hitShake * 7 : 0;
   const cx = c.x + jx;
   const cy = c.y + jy;
   const dx = c.tx - c.x;
@@ -293,6 +293,12 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
   const px = -uy;
   const py = ux;
   const facing = ux < -0.15 ? -1 : 1;
+
+  // Phóng tỉ lệ hình lính, chiến thuyền, tướng & cờ xí 1.45× cho sắc nét, oai hùng trên đại bản đồ 5400×3040!
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1.45, 1.45);
+  ctx.translate(-cx, -cy);
 
   // === NẾU ĐANG VƯỢT SÔNG HOẶC THỦY CHIẾN TRÊN BIỂN -> TỰ ĐỘNG HIỆN CHIẾN THUYỀN TAM QUỐC! ===
   if (c.onWater) {
@@ -355,11 +361,12 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
     ctx.lineWidth = 3.8;
     ctx.fillRect(cx - bw / 2, badgeY, bw, 50);
     ctx.strokeRect(cx - bw / 2, badgeY, bw, 50);
-    ctx.font = '900 38px system-ui, sans-serif';
+    ctx.font = '900 28px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#e8fbff';
     ctx.fillText(badgeTxt, cx, badgeY + 25);
+    ctx.restore();
     return;
   }
 
@@ -483,11 +490,12 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
   ctx.fillRect(cx - bw / 2, badgeY, bw, 50);
   ctx.strokeRect(cx - bw / 2, badgeY, bw, 50);
 
-  ctx.font = '900 38px system-ui, sans-serif';
+  ctx.font = '900 28px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
   ctx.fillText(badgeTxt, cx, badgeY + 25);
+  ctx.restore();
 }
 
 /**
@@ -909,18 +917,18 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
   if (!fogHidden && stationedGenerals.length > 0 && faction) {
     const showGens = stationedGenerals.slice(0, 2);
     showGens.forEach((g, idx) => {
-      const gx = showGens.length === 1 ? x - r * 0.82 : x + (idx === 0 ? -r * 0.92 : r * 0.92);
+      const gx = showGens.length === 1 ? x - r * 0.84 : x + (idx === 0 ? -r * 0.94 : r * 0.94);
       const gy = y - r * 0.52;
-      drawGeneralUnit(ctx, g, gx, gy, idx === 0 ? 1 : -1, 0, faction.color, elapsed, 0.95, false);
+      drawGeneralUnit(ctx, g, gx, gy, idx === 0 ? 1 : -1, 0, faction.color, elapsed, 1.28, false);
       const prof = GENERAL_GARRISON_BUFFS[g.role];
       if (prof?.auraTag) {
-        ctx.font = '800 15px system-ui, sans-serif';
+        ctx.font = '900 20px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.lineWidth = 3.5;
-        ctx.strokeStyle = 'rgba(0,0,0,0.92)';
-        ctx.strokeText(prof.auraTag, gx, gy + 24);
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = 'rgba(0,0,0,0.94)';
+        ctx.strokeText(prof.auraTag, gx, gy + 32);
         ctx.fillStyle = '#ffe994';
-        ctx.fillText(prof.auraTag, gx, gy + 24);
+        ctx.fillText(prof.auraTag, gx, gy + 32);
       }
     });
   }
@@ -1033,10 +1041,11 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
     }
     if (tierInfo.turret.kind === 'CANNON') {
       const ang = node.cannonAngle || 0;
-      const recoil = (node.cannonRecoil || 0) * 10;
+      const recoil = (node.cannonRecoil || 0) * 14;
       ctx.save();
-      ctx.translate(x + Math.cos(ang) * (r * 0.72 - recoil), y + Math.sin(ang) * (r * 0.62 - recoil));
+      ctx.translate(x + Math.cos(ang) * (r * 0.74 - recoil), y + Math.sin(ang) * (r * 0.64 - recoil));
       ctx.rotate(ang);
+      ctx.scale(1.38, 1.38);
       ctx.fillStyle = '#5e3c1e';
       ctx.strokeStyle = '#d4a650';
       ctx.lineWidth = 1.6;
@@ -1052,10 +1061,11 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
       ctx.restore();
     } else if (node.tier === 'DOANH_TRAI_TAM') {
       const ang = node.cannonAngle || 0;
-      const recoil = (node.cannonRecoil || 0) * 4;
+      const recoil = (node.cannonRecoil || 0) * 6;
       ctx.save();
-      ctx.translate(x + Math.cos(ang) * (r * 0.68 - recoil), y + Math.sin(ang) * (r * 0.56 - recoil));
+      ctx.translate(x + Math.cos(ang) * (r * 0.7 - recoil), y + Math.sin(ang) * (r * 0.58 - recoil));
       ctx.rotate(ang);
+      ctx.scale(1.38, 1.38);
       ctx.fillStyle = '#6b4722';
       ctx.strokeStyle = '#d9b56c';
       ctx.lineWidth = 1.8;
@@ -1405,13 +1415,17 @@ export function drawAmbushSquad(ctx, am, elapsed = 0, isSelected = false, hasNea
   if (isSelected || hasNearbyEnemy) {
     const pulse = 0.4 + Math.abs(Math.sin(elapsed * 6)) * 0.45;
     ctx.strokeStyle = hasNearbyEnemy ? `rgba(255, 118, 48, ${pulse})` : 'rgba(116, 245, 168, 0.55)';
-    ctx.lineWidth = hasNearbyEnemy ? 3.8 : 2.6;
-    ctx.setLineDash([12, 8]);
+    ctx.lineWidth = hasNearbyEnemy ? 5 : 3.4;
+    ctx.setLineDash([16, 10]);
     ctx.beginPath();
-    ctx.arc(x, y, am.strikeRange || 265, 0, Math.PI * 2);
+    ctx.arc(x, y, am.strikeRange || 380, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
   }
+
+  ctx.translate(x, y);
+  ctx.scale(1.42, 1.42);
+  ctx.translate(-x, -y);
 
   ctx.fillStyle = isHidden ? 'rgba(28, 62, 36, 0.82)' : 'rgba(34, 26, 18, 0.85)';
   ctx.strokeStyle = isSelected ? '#ffe878' : hasNearbyEnemy ? '#ff7c36' : am.color;

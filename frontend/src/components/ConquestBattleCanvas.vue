@@ -2526,7 +2526,7 @@ function updateSimulation(dt) {
     const targetR = CITY_TIER_RULES[target.tier]?.radius || 30;
 
     const blocker = activeEnemyBarricadeOn(c.edgeKey, c.ownerId);
-    if (blocker && Math.hypot(c.x - blocker.x, c.y - blocker.y) < 34) {
+    if (blocker && Math.hypot(c.x - blocker.x, c.y - blocker.y) < 52) {
       const impact = resolveBarricadeImpact(c, blocker);
       blocker.hp = impact.remainingHp;
       blocker.hitShake = 1;
@@ -2555,7 +2555,7 @@ function updateSimulation(dt) {
     for (let aci = state.ambushCannons.length - 1; aci >= 0; aci -= 1) {
       const ac = state.ambushCannons[aci];
       if (isAllyOwner(ac.ownerId, c.ownerId)) continue;
-      if (Math.hypot(c.x - ac.x, c.y - ac.y) < 38) {
+      if (Math.hypot(c.x - ac.x, c.y - ac.y) < 56) {
         const clash = resolveAmbushCannonClash(c, ac);
         ac.hp = clash.remainingHp;
         ac.hitShake = 1.2;
@@ -3429,16 +3429,21 @@ function drawAmbushCannon(ctx, ac) {
   const isRevealed = ac.revealedTimer > 0;
   const ratio = Math.max(0, ac.timer / Math.max(1, ac.maxTimer || 75));
 
-  // Vòng tầm bắn 330px khi đang khai hỏa lộ hình
+  // Vòng tầm bắn Pháo Mai Phục khi đang khai hỏa lộ hình
   if (isRevealed) {
-    ctx.strokeStyle = 'rgba(255, 148, 56, 0.28)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([10, 8]);
+    ctx.strokeStyle = 'rgba(255, 148, 56, 0.34)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([14, 10]);
     ctx.beginPath();
-    ctx.arc(x, y, ac.range || 330, 0, Math.PI * 2);
+    ctx.arc(x, y, ac.range || 470, 0, Math.PI * 2);
     ctx.stroke();
     ctx.setLineDash([]);
   }
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(1.45, 1.45);
+  ctx.translate(-x, -y);
 
   // Bụi lá ngụy trang mai phục & bóng đổ
   ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
@@ -3497,6 +3502,7 @@ function drawAmbushCannon(ctx, ac) {
   ctx.strokeRect(x - 62, y - 54, 124, 28);
   ctx.fillStyle = '#ffe585';
   ctx.fillText(txt, x, y - 40);
+  ctx.restore();
 }
 
 function drawMarchingArmy(ctx, c) {
@@ -3617,10 +3623,11 @@ function drawMarchingArmy(ctx, c) {
 }
 
 function drawBarricade(ctx, b) {
-  const bx = b.x + (b.hitShake > 0 ? Math.sin(state.elapsed * 74) * b.hitShake * 6 : 0);
-  const by = b.y + (b.hitShake > 0 ? Math.cos(state.elapsed * 66) * b.hitShake * 5 : 0);
+  const bx = b.x + (b.hitShake > 0 ? Math.sin(state.elapsed * 74) * b.hitShake * 8 : 0);
+  const by = b.y + (b.hitShake > 0 ? Math.cos(state.elapsed * 66) * b.hitShake * 7 : 0);
   ctx.save();
   ctx.translate(bx, by);
+  ctx.scale(1.45, 1.45);
   ctx.rotate(b.angle + Math.PI / 2);
   ctx.fillStyle = '#6b421c';
   ctx.strokeStyle = '#ffcf6b';
@@ -3637,15 +3644,15 @@ function drawBarricade(ctx, b) {
   ctx.stroke();
   ctx.restore();
 
-  ctx.font = '900 22px system-ui, sans-serif';
+  ctx.font = '900 30px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(12, 9, 6, 0.94)';
   ctx.strokeStyle = b.color;
-  ctx.lineWidth = 2.2;
-  ctx.fillRect(bx - 66, by - 48, 132, 30);
-  ctx.strokeRect(bx - 66, by - 48, 132, 30);
+  ctx.lineWidth = 3;
+  ctx.fillRect(bx - 88, by - 66, 176, 40);
+  ctx.strokeRect(bx - 88, by - 66, 176, 40);
   ctx.fillStyle = '#ffe585';
-  ctx.fillText(`🚧 ${b.hp} · ${Math.ceil(b.timer)}s`, bx, by - 26);
+  ctx.fillText(`🚧 ${b.hp} · ${Math.ceil(b.timer)}s`, bx, by - 36);
 }
 
 function clampCamera() {
@@ -3950,34 +3957,34 @@ function render() {
     const oy = p.sy + (p.ty - p.sy) * prevT - Math.sin(prevT * Math.PI) * p.arc;
     const ang = Math.atan2(py - oy, px - ox);
     if (p.isCannon) {
-      // Đuôi khói đen + vệt lửa rực
-      ctx.strokeStyle = 'rgba(30, 22, 16, 0.55)';
-      ctx.lineWidth = 11;
+      // Đuôi khói đen + vệt lửa rực (phóng to rõ trên 5400×3040!)
+      ctx.strokeStyle = 'rgba(30, 22, 16, 0.58)';
+      ctx.lineWidth = 16;
       ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 130, 38, 0.9)';
-      ctx.lineWidth = 5.5;
+      ctx.strokeStyle = 'rgba(255, 130, 38, 0.92)';
+      ctx.lineWidth = 8.5;
       ctx.beginPath(); ctx.moveTo((ox + px) * 0.5, (oy + py) * 0.5); ctx.lineTo(px, py); ctx.stroke();
       ctx.lineCap = 'butt';
       // Hào quang lửa & đạn gang nung đỏ
-      ctx.fillStyle = 'rgba(255, 118, 30, 0.42)';
-      ctx.beginPath(); ctx.arc(px, py, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255, 118, 30, 0.48)';
+      ctx.beginPath(); ctx.arc(px, py, 21, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#1e1612';
       ctx.strokeStyle = '#ffcf5c';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath(); ctx.arc(px, py, 8.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.lineWidth = 3.8;
+      ctx.beginPath(); ctx.arc(px, py, 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#fff2ad';
-      ctx.beginPath(); ctx.arc(px - 2, py - 2, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px - 3, py - 3, 4.5, 0, Math.PI * 2); ctx.fill();
     } else {
       // Mũi tên chiến trận xoay đúng hướng bay + đầu thép + đuôi lửa
       ctx.strokeStyle = p.fire ? '#ff7c24' : p.color;
-      ctx.lineWidth = p.fire ? 3.4 : 2.6;
+      ctx.lineWidth = p.fire ? 5.2 : 3.8;
       ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
       ctx.fillStyle = p.fire ? '#fff2a6' : '#f2f7ff';
       ctx.beginPath();
-      ctx.moveTo(px + Math.cos(ang) * 7, py + Math.sin(ang) * 7);
-      ctx.lineTo(px + Math.cos(ang + 2.4) * 5, py + Math.sin(ang + 2.4) * 5);
-      ctx.lineTo(px + Math.cos(ang - 2.4) * 5, py + Math.sin(ang - 2.4) * 5);
+      ctx.moveTo(px + Math.cos(ang) * 11, py + Math.sin(ang) * 11);
+      ctx.lineTo(px + Math.cos(ang + 2.4) * 7.5, py + Math.sin(ang + 2.4) * 7.5);
+      ctx.lineTo(px + Math.cos(ang - 2.4) * 7.5, py + Math.sin(ang - 2.4) * 7.5);
       ctx.closePath();
       ctx.fill();
     }
@@ -3993,16 +4000,16 @@ function render() {
     ctx.globalAlpha = ratio;
     ctx.fillStyle = '#ff8024';
     ctx.beginPath();
-    ctx.moveTo(0, -14 * ratio);
-    ctx.lineTo(34 * ratio, 0);
-    ctx.lineTo(0, 14 * ratio);
+    ctx.moveTo(0, -22 * ratio);
+    ctx.lineTo(52 * ratio, 0);
+    ctx.lineTo(0, 22 * ratio);
     ctx.closePath();
     ctx.fill();
     ctx.fillStyle = '#fff9cc';
     ctx.beginPath();
-    ctx.moveTo(0, -7 * ratio);
-    ctx.lineTo(20 * ratio, 0);
-    ctx.lineTo(0, 7 * ratio);
+    ctx.moveTo(0, -11 * ratio);
+    ctx.lineTo(30 * ratio, 0);
+    ctx.lineTo(0, 11 * ratio);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -4012,15 +4019,16 @@ function render() {
   for (let i = 0; i < state.explosions.length; i += 1) {
     const ex = state.explosions[i];
     const ratio = Math.max(0, ex.life / ex.maxLife);
-    ctx.globalAlpha = ratio * 0.85;
+    const er = ex.r * 1.45;
+    ctx.globalAlpha = ratio * 0.88;
     ctx.fillStyle = '#2b1b12';
-    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 1.05, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, er * 1.05, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = ex.color;
-    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 0.82, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, er * 0.82, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#ffbe42';
-    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 0.56, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, er * 0.56, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fff9d6';
-    ctx.beginPath(); ctx.arc(ex.x, ex.y, ex.r * 0.28, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(ex.x, ex.y, er * 0.28, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
 
@@ -4033,10 +4041,10 @@ function render() {
     ctx.rotate(sl.angle);
     ctx.globalAlpha = ratio;
     ctx.strokeStyle = sl.color;
-    ctx.lineWidth = 5 * ratio + 1.5;
+    ctx.lineWidth = 7.5 * ratio + 2.2;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 0, sl.radius, -0.95, 0.95);
+    ctx.arc(0, 0, sl.radius * 1.45, -0.95, 0.95);
     ctx.stroke();
     ctx.restore();
   }
@@ -4045,25 +4053,26 @@ function render() {
   for (let i = 0; i < state.particles.length; i += 1) {
     const pt = state.particles[i];
     const a = Math.max(0, pt.life / pt.maxLife);
+    const pSize = pt.size * 1.45;
     ctx.globalAlpha = pt.smoke ? a * 0.45 : a;
     ctx.fillStyle = pt.color;
     if (pt.smoke) {
-      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pSize, 0, Math.PI * 2); ctx.fill();
     } else if (pt.spark) {
       ctx.strokeStyle = pt.color;
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 3.8;
       ctx.beginPath();
       ctx.moveTo(pt.x, pt.y);
-      ctx.lineTo(pt.x - pt.vx * 0.045, pt.y - pt.vy * 0.045);
+      ctx.lineTo(pt.x - pt.vx * 0.06, pt.y - pt.vy * 0.06);
       ctx.stroke();
     } else if (pt.debris) {
       ctx.save();
       ctx.translate(pt.x, pt.y);
       ctx.rotate(pt.rot || 0);
-      ctx.fillRect(-pt.size * 0.65, -pt.size * 0.35, pt.size * 1.3, pt.size * 0.7);
+      ctx.fillRect(-pSize * 0.65, -pSize * 0.35, pSize * 1.3, pSize * 0.7);
       ctx.restore();
     } else {
-      ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+      ctx.fillRect(pt.x - pSize / 2, pt.y - pSize / 2, pSize, pSize);
     }
   }
   ctx.globalAlpha = 1;
@@ -4072,13 +4081,13 @@ function render() {
   drawAmbientLife(ctx, state.ambient, state.elapsed);
   drawDynamicWeatherOverlay(ctx, W, H, state.weather, state.elapsed, isMobileDevice.value);
 
-  // 12. Thông báo nổi trên bản đồ (chữ lớn rõ ràng!)
+  // 12. Thông báo nổi trên bản đồ (chữ lớn rõ ràng trên 5400×3040!)
   for (let i = 0; i < state.floats.length; i += 1) {
     const fl = state.floats[i];
     ctx.globalAlpha = Math.min(1, fl.life / 0.5);
-    ctx.font = '900 26px system-ui, sans-serif';
+    ctx.font = '900 36px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 7;
     ctx.strokeStyle = '#000000dd';
     ctx.strokeText(fl.text, fl.x, fl.y);
     ctx.fillStyle = fl.color;
@@ -4420,7 +4429,7 @@ function onPointerDown(e) {
           return;
         }
         const roadPt = findNearestRoadPoint(pt.x, pt.y, fid, prefFrom);
-        if (roadPt && roadPt.dist <= 220) {
+        if (roadPt && roadPt.dist <= 320) {
           sendAmbushCommand('deployAmbushPoint', { fromCode: roadPt.fromNode.code, toCode: roadPt.toNode.code, tx: roadPt.tx, ty: roadPt.ty });
         } else {
           showCmdToast('⚠ Hãy chạm gần tuyến đường nối với thành phe mình để đặt Mai Phục!');
