@@ -29,6 +29,7 @@ import {
 } from '../data/conquestControls.js';
 import {
   ENGINEERING_RULES,
+  canBuildAmbushCannon,
   canBuildCustomRoad,
   canBuildTempCamp,
   createAmbientLife,
@@ -54,6 +55,7 @@ import {
   computeFactionModifiers,
   computeNodeRegenPerSec,
   evaluateRegionLegacyBuffs,
+  resolveAmbushCannonClash,
   resolveBarricadeImpact,
   resolveConquestArrival,
   resolveMidRoadClash,
@@ -71,6 +73,7 @@ const emit = defineEmits(['match-end', 'match-recorded', 'exit', 'update-control
 const mp = useMultiplayerStore();
 let unsubMp = null;
 let netSyncAccum = 0;
+let hostSyncHoldTimer = 0; // Giữ không cho Host vừa mount ghi đè snapshot rỗng lên server trước khi nhận MP_RESUME_SNAPSHOT!
 
 const shellRef = ref(null);
 const canvasRef = ref(null);
@@ -285,6 +288,7 @@ function initGame() {
     roadProjects: [],
     convoys: [],
     barricades: [],
+    ambushCannons: [],
     projectiles: [],
     particles: [],
     rings: [],
@@ -292,7 +296,6 @@ function initGame() {
     slashes: [],
     scorchMarks: [],
     muzzleFlashes: [],
-    screenShake: 0,
     floats: [],
     feed: [],
     cursors,
@@ -315,9 +318,8 @@ function pushFeed(text) {
   if (state.feed.length > 45) state.feed.length = 45;
 }
 
-function addScreenShake(amount = 6) {
-  if (!state) return;
-  state.screenShake = Math.min(20, Math.max(state.screenShake || 0, amount));
+function addScreenShake() {
+  // Đã chuyển sang rung cục bộ đúng tại mục tiêu bị bắn (node.siegeShake / convoy.hitShake / barricade.hitShake), không rung cả map!
 }
 
 function spawnParticles(x, y, color, count = 12, speedScale = 1, debris = false) {
@@ -876,11 +878,100 @@ function dismantleTempCamp(campNode, evacuated = true) {
   state.edges = state.edges.filter(([a, b]) => a !== code && b !== code);
   state.edgeMeta = state.edgeMeta.filter((e) => e.a !== code && e.b !== code);
   state.customRoads = state.customRoads.filter((r) => r.aCode !== code && r.bCode !== code);
+  state.ambushCannons = state.ambushCannons.filter((ac) => ac.aCode !== code && ac.bCode !== code);
   for (const fid of ['F1', 'F2']) {
     if (state.cursors[fid]?.focusCode === code) state.cursors[fid].focusCode = state.nodes[0]?.code;
     if (state.cursors[fid]?.sourceCode === code) state.cursors[fid].sourceCode = null;
   }
   spawnSmoke(campNode.x, campNode.y, 4);
+}
+
+function buildAmbushCannon(factionId) {
+  const faction = state.factionById[factionId];
+  if (!faction || faction.eliminated) return false;
+  const cur = state.cursors[factionId];
+  const focusNode = cur?.focusCode ? state.nodeByCode[cur.focusCode] : null;
+  const sourceNode = (cur?.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === factionId)
+    ? state.nodeByCode[cur.sourceCode]
+    : (focusNode?.ownerId === factionId
+      ? focusNode
+      : state.nodes.filter((n) => n.ownerId === factionId).sort((a, b) => b.troops - a.troops)[0]);
+
+  if (!sourceNode) return false;
+
+  let targetNode = null;
+  if (focusNode && focusNode.code !== sourceNode.code && state.adjacency.get(sourceNode.code)?.has(focusNode.code)) {
+    targetNode = focusNode;
+  } else {
+    const nbs = Array.from(state.adjacency.get(sourceNode.code) || [])
+      .map((c) => state.nodeByCode[c])
+      .filter(Boolean);
+    targetNode = nbs.find((n) => n.ownerId && !isAllyOwner(n.ownerId, factionId))
+      || nbs.find((n) => !n.ownerId)
+      || nbs[0]
+      || null;
+  }
+
+  const ek = targetNode ? edgeKeyOf(sourceNode.code, targetNode.code) : '';
+  const existingCannons = state.ambushCannons.filter((c) => c.ownerId === factionId).length;
+  const existingCannonOnEdge = Boolean(ek && state.ambushCannons.some((c) => c.ownerId === factionId && c.edgeKey === ek));
+
+  const check = canBuildAmbushCannon({
+    fromNode: sourceNode,
+    toNode: targetNode,
+    factionId,
+    adjacency: state.adjacency,
+    existingCannons,
+    existingCannonOnEdge,
+    biome: state.biome,
+  });
+  if (!check.ok) {
+    spawnFloat(sourceNode.x, sourceNode.y - 38, `⚠ ${check.reason}`, '#ffad99');
+    return false;
+  }
+
+  sourceNode.troops -= check.cost;
+  const dx = targetNode.x - sourceNode.x;
+  const dy = targetNode.y - sourceNode.y;
+  const dist = Math.max(1, Math.hypot(dx, dy));
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  // Đặt ụ pháo ẩn ngay sát mép tuyến quan đạo (45% quãng đường, lệch 34px sang lề cỏ/bụi cây mai phục!)
+  const sideSign = existingCannons % 2 === 0 ? 1 : -1;
+  const px = Math.max(120, Math.min(W - 120, sourceNode.x + dx * 0.45 + nx * 34 * sideSign));
+  const py = Math.max(110, Math.min(H - 110, sourceNode.y + dy * 0.45 + ny * 34 * sideSign));
+
+  state.ambushCannons.push({
+    id: `ac-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    ownerId: factionId,
+    color: faction.color,
+    edgeKey: ek,
+    aCode: sourceNode.code,
+    bCode: targetNode.code,
+    x: px,
+    y: py,
+    angle: Math.atan2(dy, dx),
+    recoil: 0,
+    hitShake: 0,
+    cd: 0.45,
+    revealedTimer: 0,
+    hp: check.hp,
+    maxHp: check.hp,
+    timer: check.duration,
+    maxTimer: check.duration,
+    range: check.range,
+    interval: check.interval,
+    damage: check.damage,
+    splashRadius: check.splashRadius,
+  });
+  if (cur) cur.sourceCode = null;
+  spawnRing(px, py, '#ffbe55', 68);
+  spawnParticles(px, py, '#88b86a', 12, 0.9);
+  spawnFloat(px, py - 34, `💣 ĐẶT PHÁO MAI PHỤC (-${check.cost} quân · tầm ${check.range}px · ${check.duration}s)!`, '#ffe278');
+  pushFeed(`💣 ${faction.baseName} phục kích ụ Pháo dọc tuyến ${sourceNode.short} ↔ ${targetNode.short} (tầm ${check.range}px, tồn tại ${check.duration}s)!`);
+  playArenaSfx('shield', muted.value);
+  syncHud();
+  return true;
 }
 
 function moveCursor(factionId, dx, dy) {
@@ -1036,15 +1127,25 @@ function triggerControlAction(factionId, actionId) {
     buildTempCamp(factionId);
     return true;
   }
+  if (actionId === 'buildCannon') {
+    buildAmbushCannon(factionId);
+    return true;
+  }
   return false;
 }
 
-function surrenderFaction(factionId) {
+function surrenderFaction(factionId, skipConfirm = false) {
   if (matchEnded.value) return;
   const faction = state.factionById[factionId];
   if (!faction || faction.eliminated || faction.surrendered) return;
   const aliveTroops = state.nodes.filter((n) => n.ownerId === factionId).reduce((sum, n) => sum + Math.floor(n.troops), 0);
-  if (!window.confirm(`${faction.name} tuyên bố ĐẦU HÀNG BẢO TOÀN QUÂN? Bạn giữ tối đa ${CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER} lính dự bị sang trận sau, nhưng mất Chủ tướng (chuộc bằng 5 lính)!`)) return;
+  if (!skipConfirm && !window.confirm(`${faction.name} tuyên bố ĐẦU HÀNG BẢO TOÀN QUÂN? Bạn giữ tối đa ${CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER} lính dự bị sang trận sau, nhưng mất Chủ tướng (chuộc bằng 5 lính)!`)) return;
+
+  if (isOnlineGuest.value && factionId === props.onlineCtx?.myFactionId && !skipConfirm) {
+    mp.sendPacket('MP_CONQUEST_CMD', { roomId: props.onlineCtx.roomId, cmd: 'SURRENDER', factionId });
+    pushFeed(`🏳️ Đã gửi lệnh đầu hàng của ${faction.name}...`);
+    return;
+  }
 
   faction.surrendered = true;
   faction.eliminated = true;
@@ -1249,43 +1350,64 @@ function refreshCachedRegen() {
   }
 }
 
-function broadcastOnlineSnapshot() {
+function buildOnlineSnapshotPayload() {
+  if (!state) return null;
+  return {
+    elapsed: state.elapsed,
+    nodes: state.nodes.map((n) => ({
+      code: n.code, name: n.name, short: n.short, tier: n.tier, x: Math.round(n.x), y: Math.round(n.y),
+      ownerId: n.ownerId, troops: Math.floor(n.troops), cachedRegen: n.cachedRegen,
+      wounded: n.wounded, tempTimer: n.tempTimer, tempMax: n.tempMax,
+      huntBuff: n.huntBuff ? { code: n.huntBuff.code, icon: n.huntBuff.icon, name: n.huntBuff.name } : null,
+      cannonAngle: Number((n.cannonAngle || 0).toFixed(2)),
+      stationedIcons: n.stationedIcons || '',
+    })),
+    convoys: state.convoys.map((c) => ({
+      id: c.id, ownerId: c.ownerId, color: c.color, isBandit: c.isBandit, edgeKey: c.edgeKey,
+      fromCode: c.fromCode, toCode: c.toCode, isReinforce: Boolean(c.isReinforce),
+      x: Math.round(c.x), y: Math.round(c.y), tx: Math.round(c.tx), ty: Math.round(c.ty),
+      troops: c.troops, speed: c.speed, attackBonus: c.attackBonus, phase: c.phase,
+    })),
+    barricades: state.barricades.map((b) => ({
+      id: b.id, edgeKey: b.edgeKey, x: Math.round(b.x), y: Math.round(b.y), angle: b.angle,
+      ownerId: b.ownerId, color: b.color, hp: b.hp, timer: Math.ceil(b.timer),
+    })),
+    ambushCannons: state.ambushCannons.map((ac) => ({
+      id: ac.id, ownerId: ac.ownerId, color: ac.color, edgeKey: ac.edgeKey, aCode: ac.aCode, bCode: ac.bCode,
+      x: Math.round(ac.x), y: Math.round(ac.y), angle: Number((ac.angle || 0).toFixed(2)),
+      hp: ac.hp, maxHp: ac.maxHp, timer: Math.ceil(ac.timer), maxTimer: ac.maxTimer,
+      range: ac.range, interval: ac.interval, damage: ac.damage, splashRadius: ac.splashRadius,
+      revealedTimer: Number((ac.revealedTimer || 0).toFixed(1)),
+    })),
+    customRoads: state.customRoads,
+    roadProjects: state.roadProjects,
+    factions: state.factions.map((f) => ({
+      id: f.id, items: f.items, speedBoostTimer: f.speedBoostTimer, eliminated: f.eliminated, surrendered: f.surrendered,
+      citiesCaptured: f.citiesCaptured, banditsCleared: f.banditsCleared, enemyTroopsDefeated: f.enemyTroopsDefeated,
+    })),
+    feed: state.feed.slice(0, 12),
+  };
+}
+
+function broadcastOnlineSnapshot(useBeacon = false) {
   if (!state || !props.onlineCtx?.isHost || !props.onlineCtx?.roomId) return;
+  if (!useBeacon && hostSyncHoldTimer > 0 && state.elapsed < 1.5) return;
+  const snapshot = buildOnlineSnapshotPayload();
+  if (!snapshot) return;
+  mp.cacheSnapshot(props.onlineCtx.roomId, 'CONQUEST', snapshot);
   mp.sendPacket('MP_CONQUEST_STATE', {
     roomId: props.onlineCtx.roomId,
-    snapshot: {
-      elapsed: state.elapsed,
-      nodes: state.nodes.map((n) => ({
-        code: n.code, name: n.name, short: n.short, tier: n.tier, x: Math.round(n.x), y: Math.round(n.y),
-        ownerId: n.ownerId, troops: Math.floor(n.troops), cachedRegen: n.cachedRegen,
-        wounded: n.wounded, tempTimer: n.tempTimer, tempMax: n.tempMax,
-        huntBuff: n.huntBuff ? { code: n.huntBuff.code, icon: n.huntBuff.icon, name: n.huntBuff.name } : null,
-        cannonAngle: Number((n.cannonAngle || 0).toFixed(2)),
-        stationedIcons: n.stationedIcons || '',
-      })),
-      convoys: state.convoys.map((c) => ({
-        id: c.id, ownerId: c.ownerId, color: c.color, isBandit: c.isBandit, edgeKey: c.edgeKey,
-        fromCode: c.fromCode, toCode: c.toCode, isReinforce: Boolean(c.isReinforce),
-        x: Math.round(c.x), y: Math.round(c.y), tx: Math.round(c.tx), ty: Math.round(c.ty),
-        troops: c.troops, speed: c.speed, attackBonus: c.attackBonus, phase: c.phase,
-      })),
-      barricades: state.barricades.map((b) => ({
-        id: b.id, edgeKey: b.edgeKey, x: Math.round(b.x), y: Math.round(b.y), angle: b.angle,
-        ownerId: b.ownerId, color: b.color, hp: b.hp, timer: Math.ceil(b.timer),
-      })),
-      customRoads: state.customRoads,
-      roadProjects: state.roadProjects,
-      factions: state.factions.map((f) => ({
-        id: f.id, items: f.items, speedBoostTimer: f.speedBoostTimer, eliminated: f.eliminated,
-      })),
-      feed: state.feed.slice(0, 12),
-    },
+    snapshot,
   });
+  if (useBeacon) {
+    mp.persistSnapshotBeacon(props.onlineCtx.roomId, 'CONQUEST', snapshot);
+  }
 }
 
 function applyOnlineSnapshot(snap) {
   if (!state || !snap) return;
   state.elapsed = snap.elapsed ?? state.elapsed;
+  hostSyncHoldTimer = 0;
   const incomingCodes = new Set();
   for (const sn of snap.nodes || []) {
     incomingCodes.add(sn.code);
@@ -1321,8 +1443,11 @@ function applyOnlineSnapshot(snap) {
     healedAtRelays: new Set(),
     dustTimer: 0.25,
     volleyTimer: 0.5,
+    hitShake: 0,
+    hitFlash: 0,
   }));
-  state.barricades = snap.barricades || [];
+  state.barricades = (snap.barricades || []).map((b) => ({ ...b, hitShake: 0 }));
+  state.ambushCannons = (snap.ambushCannons || []).map((ac) => ({ ...ac, recoil: 0, hitShake: 0, cd: ac.cd ?? 0.6 }));
   state.customRoads = snap.customRoads || [];
   state.roadProjects = snap.roadProjects || [];
   for (const cr of state.customRoads) {
@@ -1337,9 +1462,14 @@ function applyOnlineSnapshot(snap) {
       f.items = sf.items || [];
       f.speedBoostTimer = sf.speedBoostTimer || 0;
       f.eliminated = Boolean(sf.eliminated);
+      if (sf.surrendered !== undefined) f.surrendered = Boolean(sf.surrendered);
+      if (sf.citiesCaptured !== undefined) f.citiesCaptured = sf.citiesCaptured;
+      if (sf.banditsCleared !== undefined) f.banditsCleared = sf.banditsCleared;
+      if (sf.enemyTroopsDefeated !== undefined) f.enemyTroopsDefeated = sf.enemyTroopsDefeated;
     }
   }
-  if (snap.feed) state.feed = snap.feed;
+  if (Array.isArray(snap.feed) && snap.feed.length) state.feed = snap.feed;
+  refreshCachedRegen();
   syncHud();
 }
 
@@ -1405,10 +1535,68 @@ function updateSimulation(dt) {
     if (f.speedBoostTimer > 0) f.speedBoostTimer = Math.max(0, f.speedBoostTimer - dt);
   }
   for (let i = state.barricades.length - 1; i >= 0; i -= 1) {
-    state.barricades[i].timer -= dt;
-    if (state.barricades[i].timer <= 0 || state.barricades[i].hp <= 0) {
-      spawnSmoke(state.barricades[i].x, state.barricades[i].y, 3);
+    const b = state.barricades[i];
+    b.timer -= dt;
+    if (b.hitShake > 0) b.hitShake = Math.max(0, b.hitShake - dt * 5);
+    if (b.timer <= 0 || b.hp <= 0) {
+      spawnSmoke(b.x, b.y, 3);
       state.barricades.splice(i, 1);
+    }
+  }
+
+  // Pháo Mai Phục dọc đường: tự phục kích bắn nổ lan đoàn quân địch trong tầm 330px!
+  for (let i = state.ambushCannons.length - 1; i >= 0; i -= 1) {
+    const ac = state.ambushCannons[i];
+    ac.timer -= dt;
+    if (ac.recoil > 0) ac.recoil = Math.max(0, ac.recoil - dt * 4.5);
+    if (ac.hitShake > 0) ac.hitShake = Math.max(0, ac.hitShake - dt * 5);
+    if (ac.revealedTimer > 0) ac.revealedTimer = Math.max(0, ac.revealedTimer - dt);
+    if (ac.timer <= 0 || ac.hp <= 0) {
+      spawnSmoke(ac.x, ac.y, 4, true);
+      state.ambushCannons.splice(i, 1);
+      continue;
+    }
+    ac.cd = (ac.cd || 0) - dt;
+    if (ac.cd <= 0 && state.convoys.length > 0) {
+      let bestTarget = null;
+      let bestDist = ac.range || ENGINEERING_RULES.CONQUEST.CANNON_RANGE;
+      for (let k = 0; k < state.convoys.length; k += 1) {
+        const cv = state.convoys[k];
+        if (isAllyOwner(cv.ownerId, ac.ownerId) || cv.troops <= 0) continue;
+        const d = Math.hypot(cv.x - ac.x, cv.y - ac.y);
+        if (d <= bestDist) {
+          bestDist = d;
+          bestTarget = cv;
+        }
+      }
+      if (bestTarget) {
+        ac.cd = ac.interval || ENGINEERING_RULES.CONQUEST.CANNON_INTERVAL;
+        ac.angle = Math.atan2(bestTarget.y - ac.y, bestTarget.x - ac.x);
+        ac.recoil = 1;
+        ac.hitShake = 0.7;
+        ac.revealedTimer = 4.2;
+        const cdx = bestTarget.tx - bestTarget.x;
+        const cdy = bestTarget.ty - bestTarget.y;
+        const cLen = Math.max(1, Math.hypot(cdx, cdy));
+        const aimX = bestTarget.x + (cdx / cLen) * bestTarget.speed * 0.34;
+        const aimY = bestTarget.y + (cdy / cLen) * bestTarget.speed * 0.34;
+        const mx = ac.x + Math.cos(ac.angle) * 26;
+        const my = ac.y + Math.sin(ac.angle) * 26;
+        if (state.projectiles.length < 52) {
+          state.projectiles.push({
+            sx: mx, sy: my, tx: aimX, ty: aimY, t: 0,
+            duration: 0.42, arc: 48, color: '#ff7b24', fire: true, isCannon: true,
+            damage: ac.damage || ENGINEERING_RULES.CONQUEST.CANNON_DAMAGE,
+            splashRadius: ac.splashRadius || ENGINEERING_RULES.CONQUEST.CANNON_SPLASH_RADIUS,
+            ownerId: ac.ownerId, targetId: bestTarget.id,
+          });
+        }
+        spawnMuzzleFlash(mx, my, ac.angle);
+        spawnSmoke(mx, my, 3, true);
+        playArenaSfx('knock', muted.value);
+      } else {
+        ac.cd = 0.25;
+      }
     }
   }
 
@@ -1575,13 +1763,15 @@ function updateSimulation(dt) {
         }
       }
 
-      if (Math.random() < 0.08) {
-        const richNode = state.nodes.find((n) => n.ownerId === faction.id && n.troops >= 68);
+      if (Math.random() < 0.09) {
+        const richNode = state.nodes.find((n) => n.ownerId === faction.id && n.troops >= 62);
         if (richNode) {
           state.cursors[faction.id] = state.cursors[faction.id] || { focusCode: richNode.code, sourceCode: null, ratioIdx: 1 };
           state.cursors[faction.id].focusCode = richNode.code;
           state.cursors[faction.id].sourceCode = null;
-          if (Math.random() < 0.5) buildTempCamp(faction.id);
+          const rRoll = Math.random();
+          if (rRoll < 0.36) buildAmbushCannon(faction.id);
+          else if (rRoll < 0.7) buildTempCamp(faction.id);
           else buildCustomRoad(faction.id);
         }
       }
@@ -1596,6 +1786,8 @@ function updateSimulation(dt) {
 
   for (let i = state.convoys.length - 1; i >= 0; i -= 1) {
     const c = state.convoys[i];
+    if (c.hitShake > 0) c.hitShake = Math.max(0, c.hitShake - dt * 5);
+    if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt * 5);
     const target = state.nodeByCode[c.toCode];
     if (!target) { state.convoys.splice(i, 1); continue; }
     const dx = c.tx - c.x;
@@ -1607,10 +1799,12 @@ function updateSimulation(dt) {
     if (blocker && Math.hypot(c.x - blocker.x, c.y - blocker.y) < 34) {
       const impact = resolveBarricadeImpact(c, blocker);
       blocker.hp = impact.remainingHp;
+      blocker.hitShake = 1;
+      c.hitShake = 1;
+      c.hitFlash = 0.6;
       spawnExplosion(blocker.x, blocker.y, 46, '#ff8e36', true);
       spawnParticles(blocker.x, blocker.y, '#a66b2e', 14, 1.15, true);
       spawnSmoke(blocker.x, blocker.y, 4, true);
-      addScreenShake(6.5);
       playArenaSfx('knock', muted.value);
       if (impact.blocked) {
         spawnFloat(blocker.x, blocker.y - 26, `🚧 CỰ MÃ CHẶN ĐỨNG ${c.troops} ĐỊCH!`, '#ffcf6b');
@@ -1622,6 +1816,39 @@ function updateSimulation(dt) {
         spawnFloat(blocker.x, blocker.y - 26, `💥 PHÁ RÀO CỰ MÃ! Còn ${c.troops} quân`, '#ffad70');
         blocker.hp = 0;
       }
+    }
+
+    // Nếu đoàn quân địch áp sát trực tiếp ụ Pháo Mai Phục (< 38px) thì lao vào phá hủy ụ pháo!
+    let wipedByCannon = false;
+    for (let aci = state.ambushCannons.length - 1; aci >= 0; aci -= 1) {
+      const ac = state.ambushCannons[aci];
+      if (isAllyOwner(ac.ownerId, c.ownerId)) continue;
+      if (Math.hypot(c.x - ac.x, c.y - ac.y) < 38) {
+        const clash = resolveAmbushCannonClash(c, ac);
+        ac.hp = clash.remainingHp;
+        ac.hitShake = 1.2;
+        ac.revealedTimer = 5;
+        c.hitShake = 1.1;
+        c.hitFlash = 0.6;
+        spawnExplosion(ac.x, ac.y, 50, '#ff7b24', true);
+        spawnClashSlashes(ac.x, ac.y, '#ffe699', 2);
+        spawnParticles(ac.x, ac.y, '#a66b2e', 14, 1.2, true);
+        playArenaSfx('knock', muted.value);
+        if (clash.destroyed) {
+          c.troops = clash.remainingTroops;
+          spawnFloat(ac.x, ac.y - 28, `💥 PHÁ HỦY PHÁO MAI PHỤC! Còn ${c.troops}`, '#ffad70');
+          pushFeed('💥 Một ụ Pháo Mai Phục dọc đường đã bị địch áp sát phá hủy!');
+          state.ambushCannons.splice(aci, 1);
+        } else {
+          spawnFloat(ac.x, ac.y - 28, `💣 PHÁO MAI PHỤC ĐẨY LÙI! Còn ${ac.hp} HP`, '#ffe07a');
+          wipedByCannon = true;
+        }
+        break;
+      }
+    }
+    if (wipedByCannon) {
+      state.convoys.splice(i, 1);
+      continue;
     }
 
     if (!c.isBandit) {
@@ -1807,6 +2034,8 @@ function updateSimulation(dt) {
 
         a.troops = clashRes.remainingA;
         b.troops = clashRes.remainingB;
+        a.hitShake = 1; a.hitFlash = 0.5;
+        b.hitShake = 1; b.hitFlash = 0.5;
         if (b.troops <= 0) state.convoys.splice(j, 1);
         if (a.troops <= 0) { state.convoys.splice(i > j && b.troops <= 0 ? i - 1 : i, 1); break; }
       }
@@ -1833,6 +2062,8 @@ function updateSimulation(dt) {
             if (Math.hypot(cv.x - p.tx, cv.y - p.ty) <= (p.splashRadius || 76)) {
               const deal = Math.min(cv.troops, p.damage);
               cv.troops -= deal;
+              cv.hitShake = 1.25;
+              cv.hitFlash = 0.7;
               totalHit += deal;
               if (cv.troops <= 0) state.convoys.splice(k, 1);
             }
@@ -1847,8 +2078,10 @@ function updateSimulation(dt) {
           if (hitConvoy) {
             const deal = Math.min(hitConvoy.troops, p.damage);
             hitConvoy.troops -= deal;
+            hitConvoy.hitShake = 0.85;
+            hitConvoy.hitFlash = 0.45;
             if (ownerF) ownerF.enemyTroopsDefeated += deal;
-            spawnParticles(hitConvoy.x, hitConvoy.y, '#ffd878', 4, 0.5);
+            spawnParticles(hitConvoy.x, hitConvoy.y, '#ffd878', 6, 0.7);
             if (hitConvoy.troops <= 0) {
               const idx = state.convoys.indexOf(hitConvoy);
               if (idx >= 0) state.convoys.splice(idx, 1);
@@ -1862,7 +2095,7 @@ function updateSimulation(dt) {
       state.projectiles.splice(i, 1);
     }
   }
-  if (state.screenShake > 0) state.screenShake = Math.max(0, state.screenShake - dt * 28);
+  if (hostSyncHoldTimer > 0) hostSyncHoldTimer = Math.max(0, hostSyncHoldTimer - dt);
   for (let i = state.rings.length - 1; i >= 0; i -= 1) {
     const r = state.rings[i];
     r.life -= dt;
@@ -2227,12 +2460,16 @@ function drawCitadel(ctx, node, faction) {
     ctx.fillText(node.stationedIcons, x, y - r - 20);
   }
 
-  // Nòng Đại Bác bằng gang đen viền đồng thau xoay theo địch + tầm bắn!
+  // Nòng Đại Bác bằng gang đen viền đồng thau HOẶC Tháp Cung Doanh Trại/Thành Trì xoay theo địch + tầm bắn!
   if (tierInfo.turret && faction && Math.floor(node.troops) >= tierInfo.turret.minTroops) {
     const isFocused = hoveredCode === node.code || state.cursors.F1?.focusCode === node.code || state.cursors.F2?.focusCode === node.code;
     if (isFocused) {
-      ctx.strokeStyle = tierInfo.turret.kind === 'CANNON' ? 'rgba(255, 168, 76, 0.36)' : 'rgba(255, 232, 152, 0.24)';
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = tierInfo.turret.kind === 'CANNON'
+        ? 'rgba(255, 168, 76, 0.42)'
+        : node.tier === 'DOANH_TRAI_TAM'
+          ? 'rgba(130, 245, 175, 0.42)'
+          : 'rgba(255, 232, 152, 0.28)';
+      ctx.lineWidth = 2.4;
       ctx.setLineDash([10, 8]);
       ctx.beginPath();
       ctx.arc(x, y, tierInfo.turret.range, 0, Math.PI * 2);
@@ -2245,13 +2482,11 @@ function drawCitadel(ctx, node, faction) {
       ctx.save();
       ctx.translate(x + Math.cos(ang) * (r - 6 - recoil), y + Math.sin(ang) * (r - 6 - recoil));
       ctx.rotate(ang);
-      // Bệ bánh xe gỗ
       ctx.fillStyle = '#5e3c1e';
       ctx.strokeStyle = '#d4a650';
       ctx.lineWidth = 1.6;
       ctx.fillRect(-10, -11, 14, 5);
       ctx.fillRect(-10, 6, 14, 5);
-      // Thân pháo gang đen + vành đồng
       ctx.fillStyle = '#1f1c19';
       ctx.strokeStyle = '#e2b65b';
       ctx.lineWidth = 2.2;
@@ -2260,11 +2495,116 @@ function drawCitadel(ctx, node, faction) {
       ctx.fillStyle = '#d4a650';
       ctx.fillRect(16, -7.5, 6, 15);
       ctx.restore();
+    } else if (node.tier === 'DOANH_TRAI_TAM') {
+      // Tháp Cung gỗ + cánh cung đồng bắn tầm gần (195px — thấp hơn Pháo 330px!) trên Doanh Trại Dã Chiến!
+      const ang = node.cannonAngle || 0;
+      const recoil = (node.cannonRecoil || 0) * 4;
+      ctx.save();
+      ctx.translate(x + Math.cos(ang) * (r - 4 - recoil), y + Math.sin(ang) * (r - 4 - recoil));
+      ctx.rotate(ang);
+      ctx.fillStyle = '#6b4722';
+      ctx.strokeStyle = '#d9b56c';
+      ctx.lineWidth = 1.8;
+      ctx.fillRect(-6, -6, 12, 12);
+      ctx.strokeRect(-6, -6, 12, 12);
+      ctx.strokeStyle = '#ffe285';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(4, 0, 12, -1.1, 1.1);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(18, 0);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 }
 
+function drawAmbushCannon(ctx, ac) {
+  const sx = ac.hitShake > 0 ? Math.sin(state.elapsed * 72) * ac.hitShake * 7 : 0;
+  const sy = ac.hitShake > 0 ? Math.cos(state.elapsed * 66) * ac.hitShake * 5 : 0;
+  const x = ac.x + sx;
+  const y = ac.y + sy;
+  const isRevealed = ac.revealedTimer > 0;
+  const ratio = Math.max(0, ac.timer / Math.max(1, ac.maxTimer || 75));
+
+  // Vòng tầm bắn 330px khi đang khai hỏa lộ hình
+  if (isRevealed) {
+    ctx.strokeStyle = 'rgba(255, 148, 56, 0.28)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.arc(x, y, ac.range || 330, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Bụi lá ngụy trang mai phục & bóng đổ
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  ctx.beginPath(); ctx.ellipse(x + 3, y + 6, 26, 19, 0, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = isRevealed ? 'rgba(54, 82, 40, 0.72)' : 'rgba(46, 86, 40, 0.92)';
+  ctx.strokeStyle = ac.color;
+  ctx.lineWidth = 2.6;
+  ctx.beginPath(); ctx.arc(x, y, 23, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // Tán lá ngụy trang xung quanh ụ pháo
+  ctx.fillStyle = '#3b6b32';
+  for (let k = 0; k < 5; k += 1) {
+    const a = k * 1.25 + 0.3;
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(a) * 16, y + Math.sin(a) * 16, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Vòng thời gian tồn tại của ụ pháo
+  ctx.strokeStyle = '#ffcf5c';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.arc(x, y, 27, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
+  ctx.stroke();
+
+  // Cỗ Đại Bác mai phục gang đen viền đồng trên bệ bánh xe gỗ (xoay & giật lùi khi bắn!)
+  const ang = ac.angle || 0;
+  const recoil = (ac.recoil || 0) * 10;
+  ctx.save();
+  ctx.translate(x - Math.cos(ang) * recoil, y - Math.sin(ang) * recoil);
+  ctx.rotate(ang);
+  ctx.fillStyle = '#5e3c1e';
+  ctx.strokeStyle = '#d4a650';
+  ctx.lineWidth = 1.6;
+  ctx.fillRect(-12, -13, 16, 5.5);
+  ctx.fillRect(-12, 7.5, 16, 5.5);
+  ctx.fillStyle = '#1b1815';
+  ctx.strokeStyle = '#f0c45e';
+  ctx.lineWidth = 2.4;
+  ctx.fillRect(-10, -7, 34, 14);
+  ctx.strokeRect(-10, -7, 34, 14);
+  ctx.fillStyle = '#e5b856';
+  ctx.fillRect(18, -8.5, 6, 17);
+  ctx.restore();
+
+  // Nhãn HP & thời gian to rõ
+  const txt = `💣 ${ac.hp} · ${Math.ceil(ac.timer)}s`;
+  ctx.font = '900 20px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
+  ctx.strokeStyle = ac.color;
+  ctx.lineWidth = 2.2;
+  ctx.fillRect(x - 62, y - 54, 124, 28);
+  ctx.strokeRect(x - 62, y - 54, 124, 28);
+  ctx.fillStyle = '#ffe585';
+  ctx.fillText(txt, x, y - 40);
+}
+
 function drawMarchingArmy(ctx, c) {
+  const jx = c.hitShake > 0 ? Math.sin(state.elapsed * 78 + c.phase) * c.hitShake * 7 : 0;
+  const jy = c.hitShake > 0 ? Math.cos(state.elapsed * 70 + c.phase) * c.hitShake * 5 : 0;
+  const cx = c.x + jx;
+  const cy = c.y + jy;
   const dx = c.tx - c.x;
   const dy = c.ty - c.y;
   const len = Math.max(1, Math.hypot(dx, dy));
@@ -2282,9 +2622,9 @@ function drawMarchingArmy(ctx, c) {
     ctx.strokeStyle = boosted ? 'rgba(255, 224, 110, 0.55)' : 'rgba(255, 240, 200, 0.28)';
     ctx.lineWidth = boosted ? 3.5 : 2.2;
     ctx.beginPath();
-    ctx.moveTo(c.x + ux * 20 - px * 16, c.y + uy * 20 - py * 16);
-    ctx.lineTo(c.x + ux * 32, c.y + uy * 32);
-    ctx.lineTo(c.x + ux * 20 + px * 16, c.y + uy * 20 + py * 16);
+    ctx.moveTo(cx + ux * 20 - px * 16, cy + uy * 20 - py * 16);
+    ctx.lineTo(cx + ux * 32, cy + uy * 32);
+    ctx.lineTo(cx + ux * 20 + px * 16, cy + uy * 20 + py * 16);
     ctx.stroke();
   }
 
@@ -2294,8 +2634,8 @@ function drawMarchingArmy(ctx, c) {
     const bob = Math.sin(stride + s * 1.4) * 2.4;
     const lx = -row * 11 + bob;
     const ly = side * (8 + row * 4.2);
-    const sx = c.x + ux * lx + px * ly;
-    const sy = c.y + uy * lx + py * ly;
+    const sx = cx + ux * lx + px * ly;
+    const sy = cy + uy * lx + py * ly;
 
     // Bóng chạm đất
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
@@ -2317,8 +2657,8 @@ function drawMarchingArmy(ctx, c) {
     ctx.lineTo(sx + ux * 21, sy + uy * 21);
     ctx.stroke();
 
-    // Thân giáp chiến binh + mũ thép sáng
-    ctx.fillStyle = c.color;
+    // Thân giáp chiến binh + mũ thép sáng (chớp trắng cục bộ khi vừa bị trúng đạn!)
+    ctx.fillStyle = c.hitFlash > 0 ? '#fff4cc' : c.color;
     ctx.strokeStyle = '#201812';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -2347,17 +2687,17 @@ function drawMarchingArmy(ctx, c) {
   const w2 = Math.cos(state.elapsed * 11 + c.phase) * 3.5;
   ctx.strokeStyle = '#f2d180';
   ctx.lineWidth = 3.4;
-  ctx.beginPath(); ctx.moveTo(c.x, c.y + 4); ctx.lineTo(c.x, c.y - 34); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy - 34); ctx.stroke();
 
   ctx.fillStyle = c.color;
   ctx.strokeStyle = '#fff0b8';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.moveTo(c.x, c.y - 34);
-  ctx.quadraticCurveTo(c.x + 15, c.y - 32 + w1, c.x + 28, c.y - 26 + w2);
-  ctx.lineTo(c.x + 22, c.y - 20 + w1 * 0.4);
-  ctx.lineTo(c.x + 27, c.y - 14 + w2);
-  ctx.quadraticCurveTo(c.x + 14, c.y - 12 + w1 * 0.6, c.x, c.y - 14);
+  ctx.moveTo(cx, cy - 34);
+  ctx.quadraticCurveTo(cx + 15, cy - 32 + w1, cx + 28, cy - 26 + w2);
+  ctx.lineTo(cx + 22, cy - 20 + w1 * 0.4);
+  ctx.lineTo(cx + 27, cy - 14 + w2);
+  ctx.quadraticCurveTo(cx + 14, cy - 12 + w1 * 0.6, cx, cy - 14);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
@@ -2365,21 +2705,23 @@ function drawMarchingArmy(ctx, c) {
   const badgeTxt = c.isBandit ? `🏴${c.troops}` : String(c.troops);
   const bw = Math.max(60, badgeTxt.length * 18 + 24);
   ctx.fillStyle = 'rgba(10, 8, 6, 0.96)';
-  ctx.strokeStyle = c.attackBonus > 0.18 ? '#ffd86b' : c.color;
+  ctx.strokeStyle = c.hitFlash > 0 ? '#ff6a42' : c.attackBonus > 0.18 ? '#ffd86b' : c.color;
   ctx.lineWidth = 2.8;
-  ctx.fillRect(c.x - bw / 2, c.y - 72, bw, 36);
-  ctx.strokeRect(c.x - bw / 2, c.y - 72, bw, 36);
+  ctx.fillRect(cx - bw / 2, cy - 72, bw, 36);
+  ctx.strokeRect(cx - bw / 2, cy - 72, bw, 36);
 
   ctx.font = '900 28px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(badgeTxt, c.x, c.y - 54);
+  ctx.fillText(badgeTxt, cx, cy - 54);
 }
 
 function drawBarricade(ctx, b) {
+  const bx = b.x + (b.hitShake > 0 ? Math.sin(state.elapsed * 74) * b.hitShake * 6 : 0);
+  const by = b.y + (b.hitShake > 0 ? Math.cos(state.elapsed * 66) * b.hitShake * 5 : 0);
   ctx.save();
-  ctx.translate(b.x, b.y);
+  ctx.translate(bx, by);
   ctx.rotate(b.angle + Math.PI / 2);
   ctx.fillStyle = '#6b421c';
   ctx.strokeStyle = '#ffcf6b';
@@ -2401,22 +2743,20 @@ function drawBarricade(ctx, b) {
   ctx.fillStyle = 'rgba(12, 9, 6, 0.94)';
   ctx.strokeStyle = b.color;
   ctx.lineWidth = 2.2;
-  ctx.fillRect(b.x - 66, b.y - 48, 132, 30);
-  ctx.strokeRect(b.x - 66, b.y - 48, 132, 30);
+  ctx.fillRect(bx - 66, by - 48, 132, 30);
+  ctx.strokeRect(bx - 66, by - 48, 132, 30);
   ctx.fillStyle = '#ffe585';
-  ctx.fillText(`🚧 ${b.hp} · ${Math.ceil(b.timer)}s`, b.x, b.y - 26);
+  ctx.fillText(`🚧 ${b.hp} · ${Math.ceil(b.timer)}s`, bx, by - 26);
 }
 
 function render() {
   const ctx = cachedCtx;
   if (!ctx || !state) return;
 
-  // 1. Dán nền địa hình 1:1 pixel + Rung chấn toàn chiến trường khi pháo nổ / hạ thành!
+  // 1. Dán nền địa hình 1:1 pixel (bản đồ đứng yên 100%, chỉ rung cục bộ tại mục tiêu bị bắn!)
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
-  const camShakeX = state.screenShake > 0.2 ? (Math.random() - 0.5) * state.screenShake * 2.2 : 0;
-  const camShakeY = state.screenShake > 0.2 ? (Math.random() - 0.5) * state.screenShake * 1.8 : 0;
-  ctx.setTransform(pixelScale, 0, 0, pixelScale, camShakeX * pixelScale, camShakeY * pixelScale);
+  ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
 
   // 1b. Hố pháo & vết cháy xém tàn tích giao tranh trên mặt đất
   for (let i = 0; i < state.scorchMarks.length; i += 1) {
@@ -2542,8 +2882,9 @@ function render() {
   }
   ctx.globalAlpha = 1;
 
-  // 6. Rào Cự Mã Chặn Đường
+  // 6. Rào Cự Mã & Pháo Mai Phục Dọc Đường
   for (let i = 0; i < state.barricades.length; i += 1) drawBarricade(ctx, state.barricades[i]);
+  for (let i = 0; i < state.ambushCannons.length; i += 1) drawAmbushCannon(ctx, state.ambushCannons[i]);
 
   // 7. Các Thành Trì, Kho Lương, Dịch Trạm, Quan Ải & Trại Sơn Tặc
   for (let i = 0; i < state.nodes.length; i += 1) {
@@ -3053,20 +3394,30 @@ function onFullscreenChange() {
   isBrowserFullscreen.value = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
 }
 
+function flushSnapshotBeforeUnload() {
+  if (isOnline.value && props.onlineCtx?.isHost && !isSpectator.value && !matchEnded.value && state) {
+    broadcastOnlineSnapshot(true);
+  }
+}
+
 onMounted(() => {
   releaseFocus = acquireFocusMode('CONQUEST_BATTLE');
   initGame();
-  if (props.onlineCtx?.initialSnapshot?.kind === 'CONQUEST' && props.onlineCtx.initialSnapshot.data) {
-    applyOnlineSnapshot(props.onlineCtx.initialSnapshot.data);
+  const initialSnap = props.onlineCtx?.initialSnapshot?.kind === 'CONQUEST'
+    ? props.onlineCtx.initialSnapshot
+    : (isOnline.value ? mp.getCachedSnapshot(props.onlineCtx.roomId) : null);
+  if (initialSnap?.kind === 'CONQUEST' && initialSnap.data) {
+    applyOnlineSnapshot(initialSnap.data);
+  } else if (isOnline.value && props.onlineCtx?.isHost && !isSpectator.value) {
+    // Chặn Host ghi đè snapshot rỗng trong 1.2s đầu để kịp nhận MP_RESUME_SNAPSHOT từ server nếu là vào lại trận!
+    hostSyncHoldTimer = 1.2;
   }
   if (isOnline.value) {
-    if (isOnlineGuest.value) {
-      mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
-    }
+    mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
     unsubMp = mp.onPacket(({ type, payload }) => {
       if (!state || payload?.roomId !== props.onlineCtx?.roomId) return;
       if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_SYNC_REQUEST') {
-        broadcastOnlineSnapshot();
+        if (state.elapsed > 0.8) broadcastOnlineSnapshot();
       } else if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_CONQUEST_CMD') {
         const fid = payload.factionId;
         const cur = state.cursors[fid];
@@ -3078,10 +3429,17 @@ onMounted(() => {
         else if (payload.cmd === 'useItem') useTacticalItem(fid, 0);
         else if (payload.cmd === 'buildRoad') buildCustomRoad(fid);
         else if (payload.cmd === 'buildCamp') buildTempCamp(fid);
+        else if (payload.cmd === 'buildCannon') buildAmbushCannon(fid);
+        else if (payload.cmd === 'SURRENDER') surrenderFaction(fid, true);
         else if (payload.cmd === 'CEASEFIRE_AGREED') finalizeCeasefireDraw();
         broadcastOnlineSnapshot();
-      } else if (isOnlineGuest.value && (type === 'MP_CONQUEST_STATE' || (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'CONQUEST'))) {
-        applyOnlineSnapshot(type === 'MP_RESUME_SNAPSHOT' ? payload.snapshot.data : payload.snapshot);
+      } else if (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'CONQUEST' && payload.snapshot.data) {
+        // Cả Host lẫn Guest đều khôi phục nếu server đang giữ trạng thái mới hơn!
+        if (isOnlineGuest.value || Number(payload.snapshot.data.elapsed || 0) > state.elapsed + 0.5) {
+          applyOnlineSnapshot(payload.snapshot.data);
+        }
+      } else if (isOnlineGuest.value && type === 'MP_CONQUEST_STATE' && payload.snapshot) {
+        applyOnlineSnapshot(payload.snapshot);
       } else if (!isSpectator.value && type === 'MP_DRAW_OFFER') {
         incomingDrawOffer.value = { fromName: payload.fromName || 'Đối thủ', fromFactionId: payload.fromFactionId };
         playArenaSfx('drum', muted.value);
@@ -3102,6 +3460,7 @@ onMounted(() => {
       }
     });
   }
+  window.addEventListener('beforeunload', flushSnapshotBeforeUnload);
   window.addEventListener('keydown', onKeyDown, { capture: true, passive: false });
   window.addEventListener('keyup', onKeyUp, { capture: true });
   window.addEventListener('mouseup', blockBrowserSideButtons, { capture: true, passive: false });
@@ -3114,14 +3473,13 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  // Lưu ngay snapshot mới nhất lên server trước khi rời màn hình để người chơi/thiết bị mới vào đánh tiếp y nguyên!
-  if (isOnline.value && props.onlineCtx?.isHost && !isSpectator.value && !matchEnded.value && state) {
-    broadcastOnlineSnapshot();
-  }
+  // Lưu ngay snapshot mới nhất lên server (cả WS lẫn keepalive HTTP + sessionStorage) để vào lại y nguyên!
+  flushSnapshotBeforeUnload();
   if (unsubMp) { unsubMp(); unsubMp = null; }
   if (releaseFocus) { releaseFocus(); releaseFocus = null; }
   if (rafId) window.cancelAnimationFrame(rafId);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  window.removeEventListener('beforeunload', flushSnapshotBeforeUnload);
   window.removeEventListener('keydown', onKeyDown, { capture: true });
   window.removeEventListener('keyup', onKeyUp, { capture: true });
   window.removeEventListener('mouseup', blockBrowserSideButtons, { capture: true });
@@ -3174,9 +3532,16 @@ onBeforeUnmount(() => {
             v-if="!f.isAi && !f.eliminated"
             class="eng-btn"
             tabindex="-1"
-            :title="`Lập Doanh Trại Tạm (${formatBindingLabel(controlProfiles[f.id]?.bindings?.buildCamp)})`"
-            @click="buildTempCamp(f.id)"
+            :title="`Lập Doanh Trại Tạm có Cung Thủ tầm gần (${formatBindingLabel(controlProfiles[f.id]?.bindings?.buildCamp)})`"
+            @click="triggerControlAction(f.id, 'buildCamp')"
           >🏕️</button>
+          <button
+            v-if="!f.isAi && !f.eliminated"
+            class="eng-btn cannon-btn"
+            tabindex="-1"
+            :title="`Đặt Pháo Mai Phục dọc đường tầm xa (${formatBindingLabel(controlProfiles[f.id]?.bindings?.buildCannon)})`"
+            @click="triggerControlAction(f.id, 'buildCannon')"
+          >💣</button>
           <button v-if="!f.isAi && !f.eliminated" class="surr-ico" tabindex="-1" title="Đầu hàng bảo toàn quân" @click="surrenderFaction(f.id)">
             <Flag :size="11" />
           </button>
@@ -3249,7 +3614,8 @@ onBeforeUnmount(() => {
         <button @click="triggerTouchCmd('massRally')">⚔️ Tổng lực</button>
         <button @click="triggerTouchCmd('deployGeneral')">🎖️ Tướng</button>
         <button @click="triggerTouchCmd('buildRoad')">🛤️ Mở đường</button>
-        <button @click="triggerTouchCmd('buildCamp')">🏕️ Trại tạm</button>
+        <button @click="triggerTouchCmd('buildCamp')">🏕️ Trại cung</button>
+        <button @click="triggerTouchCmd('buildCannon')">💣 Pháo mai phục</button>
         <button @click="triggerTouchCmd('useItem')">⚡ Vật phẩm</button>
       </div>
     </div>
@@ -3300,7 +3666,8 @@ onBeforeUnmount(() => {
         </div>
         <div class="help-traits">
           <span><b>🛤️ Công Binh Mở Đường:</b> Chọn thành nguồn → trỏ điểm chưa nối (≤820px) → cử ~20 công binh mở Sạn Đạo mới (3.5s) để bọc hậu hoặc né Cự Mã!</span>
-          <span><b>🏕️ Doanh Trại Dã Chiến:</b> Tốn ~28 quân lập căn cứ tạm 95s (+0.7/s, +16% thủ, tiếp tế +10% quân đi ngang); hết hạn tự rút toàn bộ quân an toàn về thành kề!</span>
+          <span><b>🏕️ Doanh Trại Dã Chiến:</b> Tốn ~28 quân lập căn cứ 95s (+22% thủ, 🏹 Cung thủ bắn địch tầm gần 195px, tiếp tế +10%); hết hạn tự rút quân an toàn!</span>
+          <span><b>💣 Pháo Mai Phục Dọc Đường:</b> Tốn ~22 quân đặt ụ Pháo ẩn bên rìa quan đạo (tối đa 2 ụ/phe, 75s, tầm xa 330px bắn nổ lan 72px); địch áp sát có thể đánh phá ụ!</span>
           <span><b>🗺️ 6 Sinh Cảnh Tam Quốc:</b> Mỗi vùng mang địa hình &amp; thời tiết thật cùng buff chiến thuật riêng!</span>
           <span><b>♾️ Quân Vô Hạn &amp; 🏴 Sơn Tặc:</b> Tích quân không giới hạn; dẹp Trại Sơn Tặc thưởng +18 quân, +35 điểm QĐ &amp; rơi Vật phẩm (🚧/🔥/📯)!</span>
           <span><b>🌾 Kho Lương &amp; ⛺ Dịch Trạm:</b> Kho Lương (+25% hồi lính, +10% công); Dịch Trạm (+18% tốc &amp; tiếp tế +15% quân dọc đường)!</span>
@@ -3350,6 +3717,8 @@ onBeforeUnmount(() => {
 .item-btn:disabled{opacity:.7;cursor:default}
 .eng-btn{padding:1px 5px;border-radius:5px;border:1px solid #6f8f5c;background:#1f301b;color:#d8f5c4;font-size:.74rem;cursor:pointer;line-height:1.2}
 .eng-btn:hover{border-color:#b4e88e;background:#2c4526}
+.eng-btn.cannon-btn{border-color:#b87638;background:#362211;color:#ffe299}
+.eng-btn.cannon-btn:hover{border-color:#ffbe55;background:#4d2f14}
 .biome-pill{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 8px;border-radius:8px;background:rgba(24,34,22,.92);border:1px solid #597a4f;color:#d6f0c8;font-size:.72rem;font-weight:700;white-space:nowrap}
 .surr-ico{display:inline-grid;place-items:center;padding:3px;border:1px solid #8c453c;border-radius:5px;background:#2b1512;color:#f7b1a6;cursor:pointer}
 

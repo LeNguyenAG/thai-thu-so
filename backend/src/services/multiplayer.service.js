@@ -242,6 +242,41 @@ export function getRoomSnapshot(roomId) {
   return room?.lastSnapshot || null;
 }
 
+function snapshotProgressOf(kind, data) {
+  if (!data || typeof data !== 'object') return 0;
+  if (kind === 'CONQUEST') return Number(data.elapsed || 0);
+  if (kind === 'ARENA') return Number(data.elapsedSeconds || 0) + (data.phase === 'FIGHT' ? 10 : 0);
+  if (kind === 'CHESS') return Array.isArray(data.logs) ? data.logs.length : 0;
+  return 0;
+}
+
+export function saveRoomSnapshotIfFresher(room, kind, data) {
+  if (!room || !kind || !data) return { accepted: false, authoritative: room?.lastSnapshot || null };
+  const prev = room.lastSnapshot;
+  if (prev && prev.kind === kind && prev.data) {
+    const prevProg = snapshotProgressOf(kind, prev.data);
+    const nextProg = snapshotProgressOf(kind, data);
+    // Chống ghi đè ngược khi Host vừa F5 / vừa vào lại trận mà chưa kịp nạp snapshot cũ!
+    if (prevProg > 1.2 && nextProg + 1.2 < prevProg) {
+      return { accepted: false, authoritative: prev };
+    }
+  }
+  room.lastSnapshot = { kind, data, at: Date.now() };
+  room.updatedAt = Date.now();
+  return { accepted: true, authoritative: room.lastSnapshot };
+}
+
+export function saveRoomSnapshotHttp({ roomId, user, kind, data }) {
+  const room = rooms.get(String(roomId || '').toUpperCase());
+  if (!room || room.status !== 'PLAYING') return { ok: false, lastSnapshot: room?.lastSnapshot || null };
+  const uid = uidStr(user?.id ?? user?.userId);
+  if (!getRoomPlayerIds(room).includes(uid)) {
+    throw new AppError(403, 'Chỉ người chơi trong trận mới được lưu trạng thái trận đấu.');
+  }
+  const res = saveRoomSnapshotIfFresher(room, kind, data);
+  return { ok: res.accepted, lastSnapshot: res.authoritative };
+}
+
 export function joinMultiplayerRoom({ roomId, user, preferredSlotIdx = null }) {
   const room = rooms.get(String(roomId || '').toUpperCase());
   if (!room) throw new AppError(404, 'Phòng đấu không tồn tại hoặc đã kết thúc.');
@@ -725,13 +760,25 @@ export function initMultiplayerWsBridge() {
       // CHẶN TUYỆT ĐỐI Khán giả gửi lệnh điều khiển trận đấu ("chỉ xem chứ không làm gì")!
       if (!isPlayer) return;
 
-      // Lưu snapshot mới nhất của trận để Khán giả & thiết bị kế tiếp có thể đồng bộ tức thì!
+      // Lưu snapshot mới nhất của trận với chống ghi đè ngược (anti-rollback khi Host F5/vào lại)!
       if (type === 'MP_CONQUEST_STATE' && payload.snapshot) {
-        room.lastSnapshot = { kind: 'CONQUEST', data: payload.snapshot, at: Date.now() };
+        const saved = saveRoomSnapshotIfFresher(room, 'CONQUEST', payload.snapshot);
+        if (!saved.accepted && saved.authoritative) {
+          sendToUser(senderUid, 'MP_RESUME_SNAPSHOT', { roomId: room.id, gameType: room.gameType, snapshot: saved.authoritative });
+          return;
+        }
       } else if (type === 'MP_ARENA_STATE' && payload.snapshot) {
-        room.lastSnapshot = { kind: 'ARENA', data: payload.snapshot, at: Date.now() };
+        const saved = saveRoomSnapshotIfFresher(room, 'ARENA', payload.snapshot);
+        if (!saved.accepted && saved.authoritative) {
+          sendToUser(senderUid, 'MP_RESUME_SNAPSHOT', { roomId: room.id, gameType: room.gameType, snapshot: saved.authoritative });
+          return;
+        }
       } else if (type === 'MP_CHESS_STATE' && payload.snapshot) {
-        room.lastSnapshot = { kind: 'CHESS', data: payload.snapshot, at: Date.now() };
+        const saved = saveRoomSnapshotIfFresher(room, 'CHESS', payload.snapshot);
+        if (!saved.accepted && saved.authoritative) {
+          sendToUser(senderUid, 'MP_RESUME_SNAPSHOT', { roomId: room.id, gameType: room.gameType, snapshot: saved.authoritative });
+          return;
+        }
       }
 
       // Hòa đồng thuận 2 bên: chỉ chuyển tiếp giữa người chơi (không gửi cho khán giả)

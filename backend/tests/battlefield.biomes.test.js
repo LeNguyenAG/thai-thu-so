@@ -63,3 +63,30 @@ test('công binh Lập Doanh Trại Tạm kiểm tra quân số tối thiểu v�
   assert.equal(ok.cost, ENGINEERING_RULES.CONQUEST.CAMP_TROOP_COST);
   assert.equal(ok.duration, ENGINEERING_RULES.CONQUEST.CAMP_DURATION_SEC);
 });
+
+test('Pháo Mai Phục dọc đường có tầm bắn xa hơn Cung Thủ Doanh Trại và kiểm tra giới hạn chặt chẽ', async () => {
+  const { canBuildAmbushCannon, ENGINEERING_RULES: FE_ENG } = await import('../../frontend/src/data/battlefieldBiomes.js');
+  const { CITY_TIER_RULES: FE_TIERS, resolveAmbushCannonClash } = await import('../../frontend/src/data/conquestEngine.js');
+
+  assert.equal(FE_TIERS.DOANH_TRAI_TAM.turret.kind, 'ARCHER');
+  assert.ok(FE_TIERS.DOANH_TRAI_TAM.turret.range < FE_ENG.CONQUEST.CANNON_RANGE);
+
+  const adj = new Map([['A', new Set(['B'])], ['B', new Set(['A'])]]);
+  const a = { code: 'A', ownerId: 'F1', troops: 40 };
+  const b = { code: 'B', ownerId: 'F2', troops: 30 };
+
+  assert.equal(canBuildAmbushCannon({ fromNode: { ...a, troops: 15 }, toNode: b, factionId: 'F1', adjacency: adj, existingCannons: 0, existingCannonOnEdge: false, biome: BATTLEFIELD_BIOMES.BA_THUC }).ok, false);
+  assert.equal(canBuildAmbushCannon({ fromNode: a, toNode: b, factionId: 'F1', adjacency: adj, existingCannons: 2, existingCannonOnEdge: false, biome: BATTLEFIELD_BIOMES.BA_THUC }).ok, false);
+  assert.equal(canBuildAmbushCannon({ fromNode: a, toNode: b, factionId: 'F1', adjacency: adj, existingCannons: 0, existingCannonOnEdge: true, biome: BATTLEFIELD_BIOMES.BA_THUC }).ok, false);
+
+  const ok = canBuildAmbushCannon({ fromNode: a, toNode: b, factionId: 'F1', adjacency: adj, existingCannons: 0, existingCannonOnEdge: false, biome: BATTLEFIELD_BIOMES.BA_THUC });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.range, FE_ENG.CONQUEST.CANNON_RANGE);
+
+  const held = resolveAmbushCannonClash({ troops: 12 }, { hp: 26 });
+  assert.equal(held.destroyed, false);
+  assert.equal(held.remainingHp, 14);
+  const broken = resolveAmbushCannonClash({ troops: 35 }, { hp: 26 });
+  assert.equal(broken.destroyed, true);
+  assert.equal(broken.remainingTroops, 9);
+});

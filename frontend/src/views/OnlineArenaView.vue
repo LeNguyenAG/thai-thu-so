@@ -478,6 +478,7 @@ async function handleStartMatch() {
   if (!activeRoom.value || !isHost.value) return;
   error.value = '';
   try {
+    mp.clearCachedSnapshot(activeRoom.value.id);
     const room = await mp.startMatch(activeRoom.value.id);
     matchSummary.value = null;
     playingRoom.value = room;
@@ -572,7 +573,9 @@ async function recordOnlineSeasonResult(result) {
 }
 
 async function onOnlineMatchEnd(result) {
+  const rid = playingRoom.value?.id || activeRoom.value?.id;
   await recordOnlineSeasonResult(result);
+  if (rid) mp.clearCachedSnapshot(rid);
   matchSummary.value = result;
   playingRoom.value = null;
   await mp.fetchSeason().catch(() => {});
@@ -636,7 +639,7 @@ onBeforeUnmount(() => {
           isHost: isHost && !isSpectatingActive,
           spectator: isSpectatingActive,
           humanCount: playingRoom.slots.filter((s) => s.kind === 'HUMAN').length,
-          initialSnapshot: mp.resumeSnapshot,
+          initialSnapshot: mp.getCachedSnapshot(playingRoom.id) || mp.resumeSnapshot,
         }"
         @update-controls="updateConquestControls"
         @match-recorded="recordOnlineSeasonResult"
@@ -655,7 +658,7 @@ onBeforeUnmount(() => {
           isHost: isHost && !isSpectatingActive,
           spectator: isSpectatingActive,
           rightIsAi: playingRoom.slots[1]?.kind === 'AI',
-          initialSnapshot: mp.resumeSnapshot,
+          initialSnapshot: mp.getCachedSnapshot(playingRoom.id) || mp.resumeSnapshot,
         }"
         @update-controls="updateArenaControls"
         @round-recorded="recordOnlineSeasonResult"
@@ -668,7 +671,7 @@ onBeforeUnmount(() => {
         :my-side="mySlot?.sideKey || 'SPECTATOR'"
         :is-host="isHost && !isSpectatingActive"
         :spectator="isSpectatingActive"
-        :initial-snapshot="mp.resumeSnapshot"
+        :initial-snapshot="mp.getCachedSnapshot(playingRoom.id) || mp.resumeSnapshot"
         :regions-by-code="regionsByCode"
         @match-recorded="recordOnlineSeasonResult"
         @match-end="onOnlineMatchEnd"

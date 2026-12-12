@@ -4,9 +4,11 @@ import {
   __resetMultiplayerForTests,
   createMultiplayerRoom,
   declineInvite,
+  getRoomSnapshot,
   joinMultiplayerRoom,
   leaveMultiplayerRoom,
   listInvitesForUser,
+  saveRoomSnapshotHttp,
   sendRoomInvite,
   startMultiplayerMatch,
   togglePlayerReady,
@@ -77,4 +79,31 @@ test('Chủ phòng chỉnh số vùng (2–6) và từ chối lời mời xóa k
   assert.equal(listInvitesForUser(202).length, 1);
   declineInvite({ inviteId: inv.id, userId: 202 });
   assert.equal(listInvitesForUser(202).length, 0);
+});
+
+test('Chống reset trận đang diễn ra: snapshot mới tinh (elapsed=0.2) không được ghi đè lên snapshot đang đánh (elapsed=48.5)', () => {
+  __resetMultiplayerForTests();
+  const room = createMultiplayerRoom({ user: userThanhDo, gameType: 'CONQUEST', maxSlots: 2, fillAiOnCreate: true });
+  startMultiplayerMatch({ roomId: room.id, user: userThanhDo });
+
+  const live = saveRoomSnapshotHttp({
+    roomId: room.id,
+    user: userThanhDo,
+    kind: 'CONQUEST',
+    data: { elapsed: 48.5, nodes: [{ code: 'THANH_DO', ownerId: 'F1', troops: 92 }], convoys: [], ambushCannons: [{ id: 'ac-1', hp: 26 }] },
+  });
+  assert.equal(live.ok, true);
+  assert.equal(getRoomSnapshot(room.id)?.data?.elapsed, 48.5);
+
+  // Giả lập Chủ phòng F5 / thoát ra vào lại chưa kịp khôi phục, gửi nhầm snapshot lúc mới khởi tạo (elapsed = 0.2)
+  const stale = saveRoomSnapshotHttp({
+    roomId: room.id,
+    user: userThanhDo,
+    kind: 'CONQUEST',
+    data: { elapsed: 0.2, nodes: [{ code: 'THANH_DO', ownerId: 'F1', troops: 75 }], convoys: [] },
+  });
+  assert.equal(stale.ok, false);
+  assert.equal(stale.lastSnapshot?.data?.elapsed, 48.5);
+  assert.equal(getRoomSnapshot(room.id)?.data?.nodes?.[0]?.troops, 92);
+  assert.equal(getRoomSnapshot(room.id)?.data?.ambushCannons?.length, 1);
 });

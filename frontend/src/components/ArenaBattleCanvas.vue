@@ -52,6 +52,7 @@ const emit = defineEmits(['round-end', 'round-recorded', 'exit', 'update-control
 const mp = useMultiplayerStore();
 let unsubMp = null;
 let netAccum = 0;
+let hostSyncHoldTimer = 0;
 
 const shellRef = ref(null);
 const canvasRef = ref(null);
@@ -187,6 +188,7 @@ function createSideActors(sideKey, cfg, color) {
       tempShieldTimer: 0,
       hiddenItem: null,
       flashTimer: 0,
+      hitShake: 0,
       revivable: type === 'NORMAL' || type === 'ELITE',
     });
   };
@@ -553,7 +555,6 @@ function fireSlingshot(sideObj, powerRatio = 0.75) {
   });
 
   l.recoil = 1;
-  state.shake = Math.min(15, state.shake + (powerRatio >= 0.8 ? 4.8 : 2.2));
   spawnMuzzleFlash(muzzleX, muzzleY, angle);
   spawnParticles(muzzleX, muzzleY, '#ffcf6b', 7, 150, false);
   l.cooldown = Math.max(0.24, 0.62 / reloadBoost);
@@ -635,8 +636,8 @@ function triggerInstantAction(sideKey, actionId) {
 function handleBlockFall(block, victimSide, attackerSide) {
   block.alive = false;
   block.hp = 0;
+  block.hitShake = 1.25;
   const big = block.type === 'GENERAL' || block.type === 'DEPOT';
-  state.shake = Math.min(18, state.shake + (big ? 13 : 6.5));
   spawnRing(block.x, block.y, block.type === 'DEPOT' ? '#ff9436' : block.type === 'GENERAL' ? '#ffcf5c' : '#e0b370', big ? 84 : 52);
   if (big) {
     spawnRing(block.x, block.y, '#fff2b0', 48);
@@ -884,8 +885,8 @@ function updateAiLauncher(sideObj, enemyObj, dt, minX, maxX, maxSpeed, chargeSpe
   }
 }
 
-function broadcastArenaState() {
-  if (!state || !props.onlineCtx?.isHost || !props.onlineCtx?.roomId) return;
+function buildArenaSnapshot() {
+  if (!state) return null;
   const packBlocks = (arr) => arr.map((b) => ({
     id: b.id, hp: b.hp, alive: b.alive, fallProgress: Number(b.fallProgress.toFixed(2)), shieldHp: b.shieldHp,
   }));
@@ -895,42 +896,56 @@ function broadcastArenaState() {
     stunTimer: Number(l.stunTimer.toFixed(1)), precisionTimer: Number(l.precisionTimer.toFixed(1)),
     openingShotLeft: l.openingShotLeft, pho1Ready: l.pho1Ready, pho2Ready: l.pho2Ready,
   });
+  return {
+    phase: state.phase,
+    openingTimer: state.openingTimer,
+    elapsedSeconds: state.elapsedSeconds,
+    leftL: packL(state.left.launcher),
+    rightL: packL(state.right.launcher),
+    leftBlocks: packBlocks(state.left.blocks),
+    rightBlocks: packBlocks(state.right.blocks),
+    territoryCells: state.territoryCells.map((c) => ({ row: c.row, progress: Math.round(c.progress), owner: c.owner })),
+    grainCrates: state.grainCrates,
+    customRoads: state.customRoads,
+    tempCamps: state.tempCamps,
+    projectiles: state.projectiles.map((p) => ({
+      side: p.side, x: Math.round(p.x), y: Math.round(p.y), vx: Math.round(p.vx), vy: Math.round(p.vy),
+      radius: p.radius, precision: p.precision, color: p.color, trail: p.trail.slice(-3),
+    })),
+    feed: state.feed.slice(0, 10),
+  };
+}
+
+function broadcastArenaState(useBeacon = false) {
+  if (!state || !props.onlineCtx?.isHost || !props.onlineCtx?.roomId) return;
+  if (!useBeacon && hostSyncHoldTimer > 0 && state.elapsedSeconds < 1.5) return;
+  const snapshot = buildArenaSnapshot();
+  if (!snapshot) return;
+  mp.cacheSnapshot(props.onlineCtx.roomId, 'ARENA', snapshot);
   mp.sendPacket('MP_ARENA_STATE', {
     roomId: props.onlineCtx.roomId,
-    snapshot: {
-      phase: state.phase,
-      openingTimer: state.openingTimer,
-      elapsedSeconds: state.elapsedSeconds,
-      leftL: packL(state.left.launcher),
-      rightL: packL(state.right.launcher),
-      leftBlocks: packBlocks(state.left.blocks),
-      rightBlocks: packBlocks(state.right.blocks),
-      territoryCells: state.territoryCells.map((c) => ({ row: c.row, progress: Math.round(c.progress), owner: c.owner })),
-      grainCrates: state.grainCrates,
-      customRoads: state.customRoads,
-      tempCamps: state.tempCamps,
-      projectiles: state.projectiles.map((p) => ({
-        side: p.side, x: Math.round(p.x), y: Math.round(p.y), vx: Math.round(p.vx), vy: Math.round(p.vy),
-        radius: p.radius, precision: p.precision, color: p.color, trail: p.trail.slice(-3),
-      })),
-      feed: state.feed.slice(0, 10),
-    },
+    snapshot,
   });
+  if (useBeacon) mp.persistSnapshotBeacon(props.onlineCtx.roomId, 'ARENA', snapshot);
 }
 
 function applyArenaState(snap) {
   if (!state || !snap) return;
+  hostSyncHoldTimer = 0;
   state.phase = snap.phase;
   state.openingTimer = snap.openingTimer;
   state.elapsedSeconds = snap.elapsedSeconds;
   Object.assign(state.left.launcher, snap.leftL);
-  // Giữ vị trí & góc ngắm cục bộ của máy khách (bên phải) mượt 0ms lag, chỉ đồng bộ grain/stun/skill từ Host!
-  state.right.launcher.grain = snap.rightL.grain;
-  state.right.launcher.stunTimer = snap.rightL.stunTimer;
-  state.right.launcher.precisionTimer = snap.rightL.precisionTimer;
-  state.right.launcher.openingShotLeft = snap.rightL.openingShotLeft;
-  state.right.launcher.pho1Ready = snap.rightL.pho1Ready;
-  state.right.launcher.pho2Ready = snap.rightL.pho2Ready;
+  if (isOnlineGuest.value) {
+    state.right.launcher.grain = snap.rightL.grain;
+    state.right.launcher.stunTimer = snap.rightL.stunTimer;
+    state.right.launcher.precisionTimer = snap.rightL.precisionTimer;
+    state.right.launcher.openingShotLeft = snap.rightL.openingShotLeft;
+    state.right.launcher.pho1Ready = snap.rightL.pho1Ready;
+    state.right.launcher.pho2Ready = snap.rightL.pho2Ready;
+  } else {
+    Object.assign(state.right.launcher, snap.rightL);
+  }
 
   const syncBlocks = (targetArr, incArr) => {
     const byId = Object.fromEntries((incArr || []).map((x) => [x.id, x]));
@@ -979,7 +994,12 @@ function updatePhysics(dt) {
     }
     return;
   }
-  if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 26);
+  if (hostSyncHoldTimer > 0) hostSyncHoldTimer = Math.max(0, hostSyncHoldTimer - dt);
+  for (const side of [state.left, state.right]) {
+    for (let i = 0; i < side.blocks.length; i += 1) {
+      if (side.blocks[i].hitShake > 0) side.blocks[i].hitShake = Math.max(0, side.blocks[i].hitShake - dt * 5.5);
+    }
+  }
 
   if (state.phase === 'OPENING') {
     state.openingTimer = Math.max(0, state.openingTimer - dt);
@@ -1141,6 +1161,7 @@ function updatePhysics(dt) {
       if (Math.abs(p.x - b.x) <= b.w / 2 + p.radius && Math.abs(p.y - b.y) <= b.h / 2 + p.radius) {
         hit = true;
         b.flashTimer = 0.22;
+        b.hitShake = 1;
         if (b.shieldHp > 0) {
           b.shieldHp = Math.max(0, b.shieldHp - p.damage);
           spawnRing(b.x + (b.side === 'left' ? 14 : -14), b.y, '#7fd1ff', 38);
@@ -1152,7 +1173,6 @@ function updatePhysics(dt) {
           b.hp -= p.damage;
           if (b.hp <= 0) handleBlockFall(b, victimSide, attackerSide);
           else {
-            state.shake = Math.min(14, state.shake + 3.2);
             spawnRing(b.x, b.y, '#ffcf70', 34);
             spawnParticles(b.x, b.y, '#b5844a', 10, 165, true);
             spawnFloat(b.x, b.y - 20, `-${p.damage} HP`, '#ffd4a3');
@@ -1307,7 +1327,9 @@ function syncHud() {
 // Mộc bài & Công sự Tam Quốc nổi khối 3D có đinh tán đồng & vết nứt chiến trận (siêu nhẹ 60fps!)
 function drawWoodBlock(ctx, b) {
   ctx.save();
-  ctx.translate(b.x, b.y);
+  const hsx = b.hitShake > 0 ? Math.sin(state.elapsedSeconds * 78 + b.x) * b.hitShake * 7 : 0;
+  const hsy = b.hitShake > 0 ? Math.cos(state.elapsedSeconds * 68 + b.y) * b.hitShake * 5 : 0;
+  ctx.translate(b.x + hsx, b.y + hsy);
   if (!b.alive) {
     ctx.globalAlpha = Math.max(0.24, 1 - b.fallProgress * 0.72);
     ctx.rotate(b.fallDir * b.fallProgress * 1.44);
@@ -1541,7 +1563,7 @@ function render() {
   ctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
 
   ctx.save();
-  if (state.shake > 0) ctx.translate((Math.random() - 0.5) * state.shake, (Math.random() - 0.5) * state.shake);
+  // Bỏ rung cả sa bàn — chỉ rung cục bộ đúng khối quân/công sự bị bắn trúng!
 
   ctx.fillStyle = 'rgba(20, 15, 10, 0.42)';
   ctx.fillRect(24, BOARD_TOP - 8, W - 48, BOARD_H + 16);
@@ -1936,18 +1958,29 @@ function onFullscreenChange() {
   isBrowserFullscreen.value = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
 }
 
+function flushArenaBeforeUnload() {
+  if (isOnline.value && props.onlineCtx?.isHost && !isSpectator.value && !roundEnded.value && state) {
+    broadcastArenaState(true);
+  }
+}
+
 onMounted(() => {
   releaseFocus = acquireFocusMode('ARENA_BATTLE');
   initRound();
-  if (props.onlineCtx?.initialSnapshot?.kind === 'ARENA' && props.onlineCtx.initialSnapshot.data) {
-    applyArenaState(props.onlineCtx.initialSnapshot.data);
+  const initSnap = props.onlineCtx?.initialSnapshot?.kind === 'ARENA'
+    ? props.onlineCtx.initialSnapshot
+    : (isOnline.value ? mp.getCachedSnapshot(props.onlineCtx.roomId) : null);
+  if (initSnap?.kind === 'ARENA' && initSnap.data) {
+    applyArenaState(initSnap.data);
+  } else if (isOnline.value && props.onlineCtx?.isHost && !isSpectator.value) {
+    hostSyncHoldTimer = 1.2;
   }
   if (isOnline.value) {
-    if (isOnlineGuest.value) mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
+    mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
     unsubMp = mp.onPacket(({ type, payload }) => {
       if (!state || payload?.roomId !== props.onlineCtx?.roomId) return;
       if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_SYNC_REQUEST') {
-        broadcastArenaState();
+        if (state.elapsedSeconds > 0.8 || state.phase === 'FIGHT') broadcastArenaState();
       } else if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_ARENA_INPUT') {
         const rl = state.right.launcher;
         if (typeof payload.x === 'number') rl.x = payload.x;
@@ -1957,14 +1990,19 @@ onMounted(() => {
         if (typeof payload.charge === 'number') rl.charge = payload.charge;
         if (typeof payload.firePower === 'number') fireSlingshot(state.right, payload.firePower);
         if (payload.instantAction) triggerInstantAction('right', payload.instantAction);
-      } else if (isOnlineGuest.value && (type === 'MP_ARENA_STATE' || (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'ARENA'))) {
-        applyArenaState(type === 'MP_RESUME_SNAPSHOT' ? payload.snapshot.data : payload.snapshot);
+      } else if (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'ARENA' && payload.snapshot.data) {
+        if (isOnlineGuest.value || Number(payload.snapshot.data.elapsedSeconds || 0) > state.elapsedSeconds + 0.5) {
+          applyArenaState(payload.snapshot.data);
+        }
+      } else if (isOnlineGuest.value && type === 'MP_ARENA_STATE' && payload.snapshot) {
+        applyArenaState(payload.snapshot);
       } else if (type === 'MP_MATCH_END' && payload?.result) {
         roundEnded.value = true;
         emit('round-end', payload.result);
       }
     });
   }
+  window.addEventListener('beforeunload', flushArenaBeforeUnload);
   window.addEventListener('keydown', onKeyDown, { capture: true, passive: false });
   window.addEventListener('keyup', onKeyUp, { capture: true });
   window.addEventListener('mouseup', onPointerUp, { capture: true });
@@ -1978,10 +2016,12 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  flushArenaBeforeUnload();
   if (unsubMp) { unsubMp(); unsubMp = null; }
   if (releaseFocus) { releaseFocus(); releaseFocus = null; }
   if (rafId) window.cancelAnimationFrame(rafId);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  window.removeEventListener('beforeunload', flushArenaBeforeUnload);
   window.removeEventListener('keydown', onKeyDown, { capture: true });
   window.removeEventListener('keyup', onKeyUp, { capture: true });
   window.removeEventListener('mouseup', onPointerUp, { capture: true });

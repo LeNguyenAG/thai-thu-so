@@ -12,6 +12,7 @@ import {
   postJoinRoom,
   postLeaveRoom,
   postNextSeason,
+  postRoomSnapshot,
   postSeasonBattle,
   postSendInvite,
   postSpectateRoom,
@@ -42,6 +43,7 @@ router.post('/rooms/:roomId/slots', asyncHandler(postUpdateSlots));
 router.post('/rooms/:roomId/invite', asyncHandler(postSendInvite));
 router.post('/rooms/:roomId/ready', asyncHandler(postToggleReady));
 router.post('/rooms/:roomId/start', asyncHandler(postStartRoom));
+router.post('/rooms/:roomId/snapshot', asyncHandler(postRoomSnapshot));
 router.post('/rooms/:roomId/leave', asyncHandler(postLeaveRoom));
 router.post('/invites/:inviteId/decline', asyncHandler(postDeclineInvite));
 

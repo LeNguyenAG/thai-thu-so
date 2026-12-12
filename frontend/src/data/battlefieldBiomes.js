@@ -158,6 +158,15 @@ export const ENGINEERING_RULES = Object.freeze({
     CAMP_DEFENSE_BONUS: 0.16,
     CAMP_DURATION_SEC: 95,
     MAX_TEMP_CAMPS_PER_FACTION: 2,
+    CANNON_TROOP_COST: 22,
+    CANNON_MIN_SOURCE_TROOPS: 28,
+    CANNON_HP: 26,
+    CANNON_DURATION_SEC: 75,
+    CANNON_RANGE: 330,
+    CANNON_INTERVAL: 2.15,
+    CANNON_DAMAGE: 4,
+    CANNON_SPLASH_RADIUS: 72,
+    MAX_AMBUSH_CANNONS_PER_FACTION: 2,
   },
   ARENA: {
     ROAD_GRAIN_COST: 180,
@@ -193,6 +202,39 @@ export function computeRoadBuildCost(biome, baseCost = ENGINEERING_RULES.CONQUES
 
 export function computeCampBuildCost(biome, baseCost = ENGINEERING_RULES.CONQUEST.CAMP_TROOP_COST) {
   return Math.max(12, Math.round(baseCost * Number(biome?.modifiers?.buildCostMult || 1)));
+}
+
+export function computeCannonBuildCost(biome, baseCost = ENGINEERING_RULES.CONQUEST.CANNON_TROOP_COST) {
+  return Math.max(10, Math.round(baseCost * Number(biome?.modifiers?.buildCostMult || 1)));
+}
+
+export function canBuildAmbushCannon({ fromNode, toNode, factionId, adjacency, existingCannons = 0, existingCannonOnEdge = false, biome }) {
+  if (!fromNode || fromNode.ownerId !== factionId) {
+    return { ok: false, reason: 'Hãy chọn thành phe mình để triển khai Pháo Mai Phục dọc đường!' };
+  }
+  if (!toNode || fromNode.code === toNode.code || !adjacency?.get(fromNode.code)?.has(toNode.code)) {
+    return { ok: false, reason: 'Phải chọn 1 tuyến quan đạo nối liền thành nguồn để đặt Pháo Mai Phục!' };
+  }
+  if (existingCannonOnEdge) {
+    return { ok: false, reason: 'Tuyến đường này đã có ụ Pháo Mai Phục của phe bạn!' };
+  }
+  if (existingCannons >= ENGINEERING_RULES.CONQUEST.MAX_AMBUSH_CANNONS_PER_FACTION) {
+    return { ok: false, reason: `Mỗi thế lực tối đa ${ENGINEERING_RULES.CONQUEST.MAX_AMBUSH_CANNONS_PER_FACTION} ụ Pháo Mai Phục cùng lúc!` };
+  }
+  const cost = computeCannonBuildCost(biome);
+  if (Math.floor(fromNode.troops) < Math.max(cost + 5, ENGINEERING_RULES.CONQUEST.CANNON_MIN_SOURCE_TROOPS)) {
+    return { ok: false, reason: `Cần ít nhất ${Math.max(cost + 5, ENGINEERING_RULES.CONQUEST.CANNON_MIN_SOURCE_TROOPS)} lính tại thành để đặt Pháo Mai Phục (tốn ${cost} lính)!` };
+  }
+  return {
+    ok: true,
+    cost,
+    hp: ENGINEERING_RULES.CONQUEST.CANNON_HP,
+    duration: ENGINEERING_RULES.CONQUEST.CANNON_DURATION_SEC,
+    range: ENGINEERING_RULES.CONQUEST.CANNON_RANGE,
+    interval: ENGINEERING_RULES.CONQUEST.CANNON_INTERVAL,
+    damage: ENGINEERING_RULES.CONQUEST.CANNON_DAMAGE,
+    splashRadius: ENGINEERING_RULES.CONQUEST.CANNON_SPLASH_RADIUS,
+  };
 }
 
 export function canBuildCustomRoad({ fromNode, toNode, factionId, adjacency, existingCustomRoads = 0, biome }) {

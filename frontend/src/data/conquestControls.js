@@ -8,7 +8,8 @@ export const CONTROL_ACTIONS = Object.freeze([
   { id: 'massRally', label: 'Dồn quân Tổng Lực', category: 'TACTIC', hint: 'Xuất quân đồng loạt từ mọi thành kề vào thành đang trỏ' },
   { id: 'useItem', label: 'Dùng Vật Phẩm', category: 'TACTIC', hint: 'Kích hoạt 🚧 Cự Mã / 🔥 Hỏa Công / 📯 Thần Tốc' },
   { id: 'buildRoad', label: '🛤️ Mở Đường Mới', category: 'ENG', hint: 'Cử công binh mở Sạn Đạo nối 2 thành' },
-  { id: 'buildCamp', label: '🏕️ Lập Doanh Trại Tạm', category: 'ENG', hint: 'Dựng căn cứ dã chiến 95s tại mặt trận' },
+  { id: 'buildCamp', label: '🏕️ Lập Doanh Trại Tạm', category: 'ENG', hint: 'Dựng căn cứ dã chiến 95s có Cung Thủ tầm gần' },
+  { id: 'buildCannon', label: '💣 Đặt Pháo Mai Phục', category: 'ENG', hint: 'Đặt ụ Pháo ẩn bên tuyến quan đạo bắn nổ lan tầm xa (330px)' },
   { id: 'up', label: 'Di chuyển trỏ: Lên', category: 'MOVE', hint: 'Chỉ cần cho bàn phím (chế độ Chuột tự trỏ theo con trỏ chuột)' },
   { id: 'down', label: 'Di chuyển trỏ: Xuống', category: 'MOVE', hint: 'Chỉ cần cho bàn phím' },
   { id: 'left', label: 'Di chuyển trỏ: Trái', category: 'MOVE', hint: 'Chỉ cần cho bàn phím' },
@@ -36,6 +37,7 @@ export const CONTROL_PRESETS = Object.freeze({
       useItem: 'KeyT',
       buildRoad: 'KeyC',
       buildCamp: 'KeyV',
+      buildCannon: 'KeyB',
     },
     altBindings: {
       selectSend: ['KeyF'],
@@ -61,6 +63,7 @@ export const CONTROL_PRESETS = Object.freeze({
       useItem: 'Numpad8',
       buildRoad: 'Numpad1',
       buildCamp: 'Numpad3',
+      buildCannon: 'Numpad2',
     },
     altBindings: {
       selectSend: ['Enter', 'NumpadEnter', 'NumpadDecimal', 'Insert', 'Slash'],
@@ -93,6 +96,7 @@ export const CONTROL_PRESETS = Object.freeze({
       useItem: 'Mouse4',
       buildRoad: 'Mouse3',
       buildCamp: 'KeyV',
+      buildCannon: 'KeyB',
     },
     altBindings: {},
   },

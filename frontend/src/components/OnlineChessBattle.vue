@@ -85,18 +85,18 @@ const forecast = computed(() => {
 const southInCheck = computed(() => !winner.value && isKingInCheck('SOUTH', pieces.value, boardGrid.value));
 const northInCheck = computed(() => !winner.value && isKingInCheck('NORTH', pieces.value, boardGrid.value));
 
-function broadcastChessState() {
+function broadcastChessState(useBeacon = false) {
   if (!props.isHost || props.spectator) return;
-  mp.sendPacket('MP_CHESS_STATE', {
-    roomId: props.room.id,
-    snapshot: {
-      pieces: pieces.value,
-      turnSide: turnSide.value,
-      lastMove: lastMove.value,
-      logs: logs.value.slice(0, 20),
-      winner: winner.value,
-    },
-  });
+  const snapshot = {
+    pieces: pieces.value,
+    turnSide: turnSide.value,
+    lastMove: lastMove.value,
+    logs: logs.value.slice(0, 20),
+    winner: winner.value,
+  };
+  mp.cacheSnapshot(props.room.id, 'CHESS', snapshot);
+  mp.sendPacket('MP_CHESS_STATE', { roomId: props.room.id, snapshot });
+  if (useBeacon) mp.persistSnapshotBeacon(props.room.id, 'CHESS', snapshot);
 }
 
 function applyChessSnapshot(snap) {
@@ -124,11 +124,14 @@ function initBoard() {
   turnSide.value = 'SOUTH';
   toast.value = `⚔️ Online 14×12: ${southSlot.value?.displayName} (${southSlot.value?.regionName}) vs ${northSlot.value?.displayName} (${northSlot.value?.regionName})!`;
   logs.value = [{ id: 0, side: 'SYS', text: toast.value }];
-  if (props.initialSnapshot?.kind === 'CHESS' && props.initialSnapshot.data) {
-    applyChessSnapshot(props.initialSnapshot.data);
+  const initSnap = props.initialSnapshot?.kind === 'CHESS'
+    ? props.initialSnapshot
+    : mp.getCachedSnapshot(props.room.id);
+  if (initSnap?.kind === 'CHESS' && initSnap.data) {
+    applyChessSnapshot(initSnap.data);
   }
   playArenaSfx('drum', false);
-  if (props.isHost && !props.spectator) broadcastChessState();
+  if (props.isHost && !props.spectator && logs.value.length > 1) broadcastChessState();
 }
 
 function concludeMatch(result) {
@@ -280,17 +283,17 @@ async function toggleFull() {
 onMounted(() => {
   releaseFocus = acquireFocusMode('CHESS_ONLINE');
   initBoard();
-  if (props.spectator || !props.isHost) {
-    mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.room.id });
-  }
+  mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.room.id });
   unsub = mp.onPacket(({ type, payload }) => {
     if (payload?.roomId !== props.room.id) return;
     if (type === 'MP_SYNC_REQUEST' && props.isHost && !props.spectator) {
-      broadcastChessState();
+      if (logs.value.length > 1) broadcastChessState();
     } else if (type === 'MP_CHESS_STATE' && payload.snapshot && (props.spectator || !props.isHost)) {
       applyChessSnapshot(payload.snapshot);
-    } else if (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'CHESS') {
-      applyChessSnapshot(payload.snapshot.data);
+    } else if (type === 'MP_RESUME_SNAPSHOT' && payload.snapshot?.kind === 'CHESS' && payload.snapshot.data) {
+      if (!props.isHost || (payload.snapshot.data.logs?.length || 0) > logs.value.length) {
+        applyChessSnapshot(payload.snapshot.data);
+      }
     } else if (type === 'MP_CHESS_MOVE' && payload.pieceId && payload.action) {
       applyMoveLocal(payload.pieceId, payload.action, true);
     } else if (type === 'MP_DRAW_OFFER' && !props.spectator) {
@@ -313,6 +316,9 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  if (props.isHost && !props.spectator && !winner.value && logs.value.length > 1) {
+    broadcastChessState(true);
+  }
   clearTimeout(aiTimer);
   if (unsub) unsub();
   if (releaseFocus) releaseFocus();
@@ -354,7 +360,7 @@ onBeforeUnmount(() => {
 
     <div class="oc-body">
       <div class="oc-board-wrap">
-        <div class="oc-grid" :class="{ 'is-shaking': boardShake }">
+        <div class="oc-grid">
           <template v-for="(row, rIdx) in boardGrid" :key="rIdx">
             <div
               v-for="(tc, cIdx) in row"
@@ -458,7 +464,7 @@ onBeforeUnmount(() => {
 .oc-cell.is-boat{box-shadow:inset 0 0 0 3px #4ef2ff}
 .oc-cell.is-last{box-shadow:inset 0 0 0 2.5px #ffe073}
 .oc-cell.is-impact-atk::after{content:'';position:absolute;inset:-4px;z-index:8;pointer-events:none;background:radial-gradient(circle,rgba(255,244,170,.95) 0%,rgba(255,112,42,.75) 45%,transparent 75%);animation:chess-hit .44s ease-out forwards}
-.oc-grid.is-shaking{animation:chess-shake .3s cubic-bezier(.36,.07,.19,.97)}
+.oc-cell.is-impact-atk .tok{animation:chess-shake .3s cubic-bezier(.36,.07,.19,.97)}
 @keyframes chess-shake{0%,100%{transform:translate3d(0,0,0)}20%{transform:translate3d(-5px,3px,0)}45%{transform:translate3d(5px,-3px,0)}70%{transform:translate3d(-3px,-2px,0)}85%{transform:translate3d(2px,2px,0)}}
 @keyframes chess-hit{0%{transform:scale(.45);opacity:1}60%{transform:scale(1.2);opacity:.9}100%{transform:scale(1.55);opacity:0}}
 .ico{position:absolute;top:1px;left:2px;font-size:clamp(8px,.85vw,12px);opacity:.7;pointer-events:none}

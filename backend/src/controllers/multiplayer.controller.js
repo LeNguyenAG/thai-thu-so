@@ -11,6 +11,7 @@ import {
   listGovernorsForInvite,
   listInvitesForUser,
   listOpenRooms,
+  saveRoomSnapshotHttp,
   sendRoomInvite,
   spectateMultiplayerRoom,
   startMultiplayerMatch,
@@ -175,6 +176,20 @@ export async function postStartRoom(req, res) {
 
 export async function postLeaveRoom(req, res) {
   const result = leaveMultiplayerRoom({ roomId: req.params.roomId, user: req.user });
+  res.json(result);
+}
+
+export async function postRoomSnapshot(req, res) {
+  const { kind, snapshot } = req.body || {};
+  if (!['CONQUEST', 'ARENA', 'CHESS'].includes(kind) || !snapshot || typeof snapshot !== 'object') {
+    throw new AppError(400, 'Snapshot trận đấu không hợp lệ.');
+  }
+  const result = saveRoomSnapshotHttp({
+    roomId: req.params.roomId,
+    user: req.user,
+    kind,
+    data: snapshot,
+  });
   res.json(result);
 }
 

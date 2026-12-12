@@ -7,6 +7,43 @@ let reconnectTimer = null;
 let pingTimer = null;
 const packetListeners = new Set();
 
+function snapProgress(snap) {
+  if (!snap?.data) return 0;
+  if (snap.kind === 'CONQUEST') return Number(snap.data.elapsed || 0);
+  if (snap.kind === 'ARENA') return Number(snap.data.elapsedSeconds || 0) + (snap.data.phase === 'FIGHT' ? 10 : 0);
+  if (snap.kind === 'CHESS') return Array.isArray(snap.data.logs) ? snap.data.logs.length : 0;
+  return 0;
+}
+
+function readLocalSnap(roomId) {
+  if (!roomId) return null;
+  try {
+    const raw = sessionStorage.getItem(`tts_mp_snap_${String(roomId).toUpperCase()}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+function writeLocalSnap(roomId, snap) {
+  if (!roomId || !snap) return;
+  try {
+    sessionStorage.setItem(`tts_mp_snap_${String(roomId).toUpperCase()}`, JSON.stringify(snap));
+  } catch { /* ignore quota */ }
+}
+
+function clearLocalSnap(roomId) {
+  if (!roomId) return;
+  try {
+    sessionStorage.removeItem(`tts_mp_snap_${String(roomId).toUpperCase()}`);
+  } catch { /* ignore */ }
+}
+
+function pickFresherSnap(a, b) {
+  if (!a) return b || null;
+  if (!b) return a || null;
+  if (a.kind !== b.kind) return (b.at || 0) >= (a.at || 0) ? b : a;
+  return snapProgress(b) >= snapProgress(a) ? b : a;
+}
+
 export const useMultiplayerStore = defineStore('multiplayer', {
   state: () => ({
     connected: false,
@@ -104,6 +141,8 @@ export const useMultiplayerStore = defineStore('multiplayer', {
         }
         if (type === 'MP_MATCH_START' && payload?.room) {
           this.activeRoom = payload.room;
+          this.resumeSnapshot = null;
+          clearLocalSnap(payload.room.id);
           for (const fn of packetListeners) fn({ type, payload });
           return;
         }
@@ -115,6 +154,18 @@ export const useMultiplayerStore = defineStore('multiplayer', {
             };
           }
           return;
+        }
+        if (type === 'MP_CONQUEST_STATE' && payload?.roomId && payload?.snapshot) {
+          this.cacheSnapshot(payload.roomId, 'CONQUEST', payload.snapshot);
+        } else if (type === 'MP_ARENA_STATE' && payload?.roomId && payload?.snapshot) {
+          this.cacheSnapshot(payload.roomId, 'ARENA', payload.snapshot);
+        } else if (type === 'MP_CHESS_STATE' && payload?.roomId && payload?.snapshot) {
+          this.cacheSnapshot(payload.roomId, 'CHESS', payload.snapshot);
+        } else if (type === 'MP_RESUME_SNAPSHOT' && payload?.roomId && payload?.snapshot) {
+          this.cacheSnapshot(payload.roomId, payload.snapshot.kind, payload.snapshot.data);
+        } else if (type === 'MP_MATCH_END' && payload?.roomId) {
+          this.resumeSnapshot = null;
+          clearLocalSnap(payload.roomId);
         }
         if (type?.startsWith('MP_')) {
           for (const fn of packetListeners) fn({ type, payload });
@@ -176,12 +227,58 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       return this.rooms;
     },
 
+    cacheSnapshot(roomId, kind, data) {
+      if (!roomId || !kind || !data) return;
+      const incoming = { roomId: String(roomId).toUpperCase(), kind, data, at: Date.now() };
+      const existing = this.resumeSnapshot?.roomId === incoming.roomId ? this.resumeSnapshot : readLocalSnap(roomId);
+      const best = pickFresherSnap(existing, incoming);
+      this.resumeSnapshot = best;
+      writeLocalSnap(roomId, best);
+    },
+
+    getCachedSnapshot(roomId) {
+      const code = String(roomId || '').toUpperCase();
+      if (!code) return null;
+      const mem = this.resumeSnapshot?.roomId === code ? this.resumeSnapshot : null;
+      const local = readLocalSnap(code);
+      return pickFresherSnap(mem, local);
+    },
+
+    clearCachedSnapshot(roomId) {
+      clearLocalSnap(roomId);
+      if (!roomId || this.resumeSnapshot?.roomId === String(roomId).toUpperCase()) {
+        this.resumeSnapshot = null;
+      }
+    },
+
+    persistSnapshotBeacon(roomId, kind, data) {
+      if (!roomId || !kind || !data) return;
+      this.cacheSnapshot(roomId, kind, data);
+      const token = localStorage.getItem('tts_token');
+      if (!token) return;
+      const base = api.defaults.baseURL || '/api';
+      try {
+        fetch(`${base}/multiplayer/rooms/${encodeURIComponent(String(roomId).toUpperCase())}/snapshot`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ kind, snapshot: data }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch { /* ignore */ }
+    },
+
     async fetchMyActiveRoom() {
       const { data } = await api.get('/multiplayer/my-active-room');
       if (data?.room) {
         this.activeRoom = data.room;
         this.isSpectating = Boolean(data.spectator);
-        this.resumeSnapshot = data.lastSnapshot || null;
+        if (data.room.status === 'PLAYING') {
+          const srv = data.lastSnapshot ? { ...data.lastSnapshot, roomId: data.room.id } : null;
+          this.resumeSnapshot = pickFresherSnap(this.getCachedSnapshot(data.room.id), srv);
+          if (this.resumeSnapshot) writeLocalSnap(data.room.id, this.resumeSnapshot);
+        } else {
+          this.clearCachedSnapshot(data.room.id);
+        }
       }
       return data;
     },
@@ -224,7 +321,13 @@ export const useMultiplayerStore = defineStore('multiplayer', {
     async fetchRoom(roomId) {
       const { data } = await api.get(`/multiplayer/rooms/${roomId}`);
       this.activeRoom = data.room;
-      this.resumeSnapshot = data.lastSnapshot || null;
+      if (data.room?.status === 'PLAYING') {
+        const srv = data.lastSnapshot ? { ...data.lastSnapshot, roomId: data.room.id } : null;
+        this.resumeSnapshot = pickFresherSnap(this.getCachedSnapshot(data.room.id), srv);
+        if (this.resumeSnapshot) writeLocalSnap(data.room.id, this.resumeSnapshot);
+      } else {
+        this.clearCachedSnapshot(data.room?.id || roomId);
+      }
       return data.room;
     },
 
@@ -232,7 +335,13 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       const { data } = await api.post(`/multiplayer/rooms/${roomId}/join`);
       this.activeRoom = data.room;
       this.isSpectating = false;
-      this.resumeSnapshot = data.lastSnapshot || null;
+      if (data.room?.status === 'PLAYING') {
+        const srv = data.lastSnapshot ? { ...data.lastSnapshot, roomId: data.room.id } : null;
+        this.resumeSnapshot = pickFresherSnap(this.getCachedSnapshot(data.room.id), srv);
+        if (this.resumeSnapshot) writeLocalSnap(data.room.id, this.resumeSnapshot);
+      } else {
+        this.clearCachedSnapshot(data.room?.id || roomId);
+      }
       this.invites = this.invites.filter((i) => i.roomId !== data.room.id);
       if (this.toastInvite?.roomId === data.room.id) this.toastInvite = null;
       return data.room;
@@ -242,7 +351,10 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       const { data } = await api.post(`/multiplayer/rooms/${roomId}/spectate`);
       this.activeRoom = data.room;
       this.isSpectating = Boolean(data.spectator);
-      this.resumeSnapshot = data.lastSnapshot || null;
+      if (data.room?.status === 'PLAYING') {
+        const srv = data.lastSnapshot ? { ...data.lastSnapshot, roomId: data.room.id } : null;
+        this.resumeSnapshot = pickFresherSnap(this.getCachedSnapshot(data.room.id), srv);
+      }
       return data;
     },
 

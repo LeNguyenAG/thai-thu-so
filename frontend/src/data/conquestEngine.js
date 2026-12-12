@@ -119,10 +119,19 @@ export const CITY_TIER_RULES = Object.freeze({
     radius: 40,
     defenseBonus: 0.22,
     transitHealPct: 0.1,
-    turret: { kind: 'ARCHER', name: 'Tháp Canh Dã Chiến', range: 200, interval: 1.5, baseDmg: 1, splashRadius: 0, minTroops: 6 },
-    summary: 'Căn cứ dã chiến tự xây (95s): +22% thủ, 🏹 Tháp canh bắn địch, +0.75/s, tiếp tế +10%; hết hạn tự rút quân về thành kề!',
+    turret: { kind: 'ARCHER', name: 'Cung Thủ Doanh Trại', range: 195, interval: 1.35, baseDmg: 2, splashRadius: 0, minTroops: 5 },
+    summary: 'Căn cứ dã chiến tự xây (95s): +22% thủ, 🏹 Cung thủ bắn địch tầm gần (195px — thấp hơn Pháo), +0.75/s, tiếp tế +10%; hết hạn tự rút quân an toàn!',
   },
 });
+
+export function resolveAmbushCannonClash(convoy, cannon) {
+  const incoming = Math.max(1, Math.floor(convoy.troops || 0));
+  const hp = Math.max(1, Math.floor(cannon.hp || 1));
+  if (incoming <= hp) {
+    return { destroyed: false, remainingHp: Math.max(0, hp - incoming), remainingTroops: 0 };
+  }
+  return { destroyed: true, remainingHp: 0, remainingTroops: Math.max(1, incoming - hp) };
+}
 
 export function computeCitadelTurretDamage(node, hasPho1 = false) {
   const turret = CITY_TIER_RULES[node?.tier]?.turret;
