@@ -16,6 +16,7 @@ import {
   computeShiftedRiverPoints,
   evaluateNodeVisibility,
   resolveMaritimeProfile,
+  rollNextWeather,
 } from '../../frontend/src/data/conquestEngine.js';
 
 test('Sương Mù Chiến Tranh: ẩn quân số địch mặc định, lộ khi quân ta áp sát/mai phục và kích hoạt Thám Báo 7s khi địch áp đảo >= 1.5x', () => {
@@ -240,4 +241,35 @@ test('Địa hình cố định đồng bộ bản đồ chính, tên thành ngu
   });
   assert.equal(obsVis.visible, true);
   assert.equal(obsVis.reason, 'SPECTATOR');
+
+  // 4. Cắt map thông minh theo ngữ cảnh & tốc độ hành quân chậm chiến thuật:
+  assert.ok(CONQUEST_CONSTANTS.BASE_MARCH_SPEED <= 30, 'Hành quân phải chậm rãi chiến thuật (<= 30px/s)');
+  assert.ok(vsTuLe.theaterContext.hasWater === true, 'Ký Châu - Tư Lệ có Hoàng Hà -> hasWater=true');
+  assert.ok(vsTuLe.nodes.some((n) => n.tier === 'BEN_THUY_QUAN'), 'Chiến trường có sông thật mới dựng Bến Thủy Quân');
+
+  // Sa mạc khô ráo Tây Vực vs Khương (không có sông/hồ/biển): KHÔNG dựng Bến Thủy Quân & KHÔNG ra thời tiết Lũ Dâng!
+  const dryRegions = {
+    TAY_VUC: {
+      code: 'TAY_VUC',
+      name: 'Tây Vực',
+      short: 'TÂY VỰC',
+      cities: [{ id: 10, code: 'DON_HOANG', ten: 'Đôn Hoàng', toaDoX: 60, toaDoY: 2, capDoThanh: 5, danSo: 14000, loaiDiaHinh: 'SA_MAC', isCapital: true }],
+    },
+    KHUONG: regionsByCode.KHUONG,
+  };
+  const dryGraph = buildCityTheaterGraph(
+    [
+      { id: 'F1', regionCode: 'TAY_VUC', regionName: 'Tây Vực', name: 'Tây Vực', color: '#a33f55' },
+      { id: 'F2', regionCode: 'KHUONG', regionName: 'Khương', name: 'Khương', color: '#4f64b8' },
+    ],
+    dryRegions
+  );
+  assert.equal(dryGraph.theaterContext.hasWater, false);
+  assert.equal(dryGraph.theaterContext.hasDesert, true);
+  assert.equal(dryGraph.nodes.some((n) => n.tier === 'BEN_THUY_QUAN'), false);
+  for (let i = 0; i < 20; i += 1) {
+    const w = rollNextWeather('QUANG_DANG', 'TAY_BAC', 'HA', dryGraph.theaterContext);
+    assert.notEqual(w.code, 'NUOC_LEN');
+    assert.notEqual(w.code, 'NUOC_RONG');
+  }
 });

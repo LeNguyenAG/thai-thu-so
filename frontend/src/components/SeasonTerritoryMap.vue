@@ -20,6 +20,71 @@ const polyByCode = Object.fromEntries(allPolys.map((p) => [p.code, p]));
 
 const inspectedCode = ref(props.selectedRegionCode || 'TU_LE');
 const sideTab = ref('EMPIRES'); // EMPIRES | BATTLES | HOF
+const mapZoom = ref(1);
+const mapPanX = ref(0);
+const mapPanY = ref(0);
+let dragPan = null;
+let dragMoved = false;
+
+const svgViewBox = computed(() => {
+  const baseW = 120;
+  const baseH = 124;
+  const z = Math.max(1, Math.min(3.4, mapZoom.value));
+  const vw = baseW / z;
+  const vh = baseH / z;
+  const cx = 50 + mapPanX.value;
+  const cy = 48 + mapPanY.value;
+  return `${(cx - vw / 2).toFixed(2)} ${(cy - vh / 2).toFixed(2)} ${vw.toFixed(2)} ${vh.toFixed(2)}`;
+});
+
+function clampSeasonPan() {
+  const z = Math.max(1, Math.min(3.4, mapZoom.value));
+  mapZoom.value = Number(z.toFixed(2));
+  if (z <= 1.001) { mapPanX.value = 0; mapPanY.value = 0; return; }
+  const maxX = (120 * (z - 1)) / (2 * z);
+  const maxY = (124 * (z - 1)) / (2 * z);
+  mapPanX.value = Math.max(-maxX, Math.min(maxX, mapPanX.value));
+  mapPanY.value = Math.max(-maxY, Math.min(maxY, mapPanY.value));
+}
+
+function zoomSeasonMap(delta) {
+  mapZoom.value = Math.max(1, Math.min(3.4, Number((mapZoom.value + delta).toFixed(2))));
+  clampSeasonPan();
+}
+
+function resetSeasonZoom() {
+  mapZoom.value = 1;
+  mapPanX.value = 0;
+  mapPanY.value = 0;
+}
+
+function onSeasonWheel(e) {
+  e.preventDefault();
+  zoomSeasonMap(e.deltaY < 0 ? 0.35 : -0.35);
+}
+
+function onSeasonPointerDown(e) {
+  if (mapZoom.value <= 1.01) return;
+  dragPan = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: mapPanX.value, oy: mapPanY.value };
+  dragMoved = false;
+}
+
+function onSeasonPointerMove(e) {
+  if (!dragPan || dragPan.id !== e.pointerId) return;
+  const dx = e.clientX - dragPan.x;
+  const dy = e.clientY - dragPan.y;
+  if (Math.hypot(dx, dy) > 6) dragMoved = true;
+  const rect = e.currentTarget?.getBoundingClientRect?.();
+  if (!rect?.width) return;
+  const z = Math.max(1, mapZoom.value);
+  mapPanX.value = dragPan.ox - (dx / rect.width) * (120 / z);
+  mapPanY.value = dragPan.oy - (dy / rect.height) * (124 / z);
+  clampSeasonPan();
+}
+
+function onSeasonPointerUp(e) {
+  if (dragPan?.id === e.pointerId) dragPan = null;
+}
 
 const territories = computed(() => props.season?.territories || {});
 
@@ -143,6 +208,7 @@ const inspectedNeighbors = computed(() => {
 });
 
 function handlePolyClick(poly) {
+  if (dragMoved) { dragMoved = false; return; }
   inspectedCode.value = poly.code;
   emit('select-region', poly.code);
 }
@@ -195,9 +261,26 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
     </div>
 
     <div class="season-body">
-      <!-- BẢN ĐỒ 22 VÙNG TAM QUỐC (SƠN MÀU & CHIA NỬA MÀU 2 PHE) -->
+      <!-- BẢN ĐỒ 22 VÙNG TAM QUỐC (SƠN MÀU & CHIA NỬA MÀU 2 PHE · HỖ TRỢ PHÓNG TO & KÉO BẢN ĐỒ!) -->
       <div class="map-stage">
-        <svg viewBox="-10 -14 120 124" class="season-svg" role="img" aria-label="Bản đồ chiến trường Mùa Giải 22 vùng Tam Quốc">
+        <div class="svg-zoom-wrap">
+          <div class="svg-zoom-controls">
+            <button type="button" :disabled="mapZoom <= 1.01" title="Thu nhỏ bản đồ" @click="zoomSeasonMap(-0.35)">−</button>
+            <button type="button" title="Phóng to / Reset 100%" @click="mapZoom > 1.01 ? resetSeasonZoom() : zoomSeasonMap(0.6)">🔍{{ Math.round(mapZoom * 100) }}%</button>
+            <button type="button" :disabled="mapZoom >= 3.39" title="Phóng to bản đồ" @click="zoomSeasonMap(0.35)">+</button>
+          </div>
+          <svg
+            :viewBox="svgViewBox"
+            class="season-svg"
+            :class="{ zoomed: mapZoom > 1.01 }"
+            role="img"
+            aria-label="Bản đồ chiến trường Mùa Giải 22 vùng Tam Quốc"
+            @wheel="onSeasonWheel"
+            @pointerdown="onSeasonPointerDown"
+            @pointermove="onSeasonPointerMove"
+            @pointerup="onSeasonPointerUp"
+            @pointercancel="onSeasonPointerUp"
+          >
           <defs>
             <linearGradient
               v-for="grad in splitGradients"
@@ -293,6 +376,7 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
             </text>
           </g>
         </svg>
+        </div>
 
         <div class="map-legend">
           <span><i class="lg-dot full" /> Màu đồng nhất = Chiếm trọn 100%</span>
@@ -425,7 +509,14 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
 
 .season-body{display:grid;grid-template-columns:1.35fr 1fr;gap:14px;align-items:start}
 .map-stage{display:grid;gap:8px}
-.season-svg{width:100%;height:auto;max-height:460px;border-radius:11px;border:1px solid #4d412d;background:#0d131a;display:block}
+.svg-zoom-wrap{position:relative}
+.svg-zoom-controls{position:absolute;top:8px;right:8px;z-index:6;display:inline-flex;gap:3px;padding:3px;border-radius:8px;background:rgba(14,11,8,.88);border:1px solid #6b5838}
+.svg-zoom-controls button{min-width:28px;height:26px;padding:0 6px;border-radius:6px;border:1px solid #594a33;background:#221b13;color:#f6e4bc;font-size:.74rem;font-weight:800;cursor:pointer}
+.svg-zoom-controls button:hover:not(:disabled){border-color:#f0c250;color:#fff6cc}
+.svg-zoom-controls button:disabled{opacity:.4;cursor:default}
+.season-svg{width:100%;height:auto;max-height:460px;border-radius:11px;border:1px solid #4d412d;background:#0d131a;display:block;touch-action:none}
+.season-svg.zoomed{cursor:grab}
+.season-svg.zoomed:active{cursor:grabbing}
 .compact .season-svg{max-height:360px}
 .poly-group{cursor:pointer;transition:opacity .15s}
 .poly-group:hover polygon{fill-opacity:1;stroke:#fff6c8;stroke-width:1.05}

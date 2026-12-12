@@ -124,12 +124,12 @@ const zoomLevel = ref(1); // 1.0 -> 2.5 (hỗ trợ cả nút Zoom lẫn chụm 
 let camPanX = 0; // Lệch tâm camera theo tọa độ world (px)
 let camPanY = 0;
 
-// Tọa độ thế giới rộng 3200×1800, nhưng buffer pixel tối ưu theo màn hình (iPhone/Mobile giảm tải GPU 60fps tuyệt đối!)
-const W = 3200;
-const H = 1800;
+// Đại chiến trường rộng 4200×2360 (quãng đường hành quân xa & chiến thuật hơn), buffer nét căng khi zoom 1×–3.2× vẫn 60fps!
+const W = 4200;
+const H = 2360;
 let pixelScale = 0.5;
-let bufW = 1600;
-let bufH = 900;
+let bufW = 2100;
+let bufH = 1180;
 let cachedCtx = null;
 
 const heldKeys = new Map(); // code => pressTs (tránh kẹt phím do bộ gõ UniKey/Telex)
@@ -224,10 +224,10 @@ function measureAndCacheNodeLabel(node) {
   const tierInfo = CITY_TIER_RULES[node.tier] || CITY_TIER_RULES.HUYEN_THANH;
   node.labelText = `${tierInfo.icon} ${node.short}`;
   if (cachedCtx) {
-    cachedCtx.font = node.tier === 'DO_THANH' ? '900 28px system-ui, sans-serif' : '800 25px system-ui, sans-serif';
+    cachedCtx.font = node.tier === 'DO_THANH' ? '900 34px system-ui, sans-serif' : '800 30px system-ui, sans-serif';
     node.labelWidth = cachedCtx.measureText(node.labelText).width;
   } else {
-    node.labelWidth = node.labelText.length * 15;
+    node.labelWidth = node.labelText.length * 19;
   }
 }
 
@@ -252,11 +252,11 @@ function refreshStationedIcons() {
 
 function initGame() {
   const mobile = isMobileDevice.value;
-  const dprCap = mobile ? 1.15 : 1.25;
-  const maxW = mobile ? 1360 : 1880;
-  const minW = mobile ? 960 : 1280;
+  const dprCap = mobile ? 1.25 : 1.5;
+  const maxW = mobile ? 1480 : 2200;
+  const minW = mobile ? 1020 : 1400;
   const targetW = Math.min(maxW, Math.max(minW, Math.round((window.innerWidth || 1440) * Math.min(window.devicePixelRatio || 1, dprCap))));
-  pixelScale = Math.min(mobile ? 0.45 : 0.58, Math.max(0.34, Math.round((targetW / W) * 40) / 40));
+  pixelScale = Math.min(mobile ? 0.38 : 0.54, Math.max(0.28, Math.round((targetW / W) * 50) / 50));
   bufW = Math.round(W * pixelScale);
   bufH = Math.round(H * pixelScale);
 
@@ -286,7 +286,7 @@ function initGame() {
   const factionById = Object.fromEntries(factions.map((f) => [f.id, f]));
 
   const biome = resolveTheaterBiome(factions.map((f) => f.regionCode));
-  const { nodes, adjacency, edges, geoProjection, territoryPolygons } = buildCityTheaterGraph(factions, regionsByCode, W, H);
+  const { nodes, adjacency, edges, geoProjection, territoryPolygons, theaterContext } = buildCityTheaterGraph(factions, regionsByCode, W, H);
   const nodeByCode = Object.fromEntries(nodes.map((n) => [n.code, n]));
   const edgeMeta = edges.map(([a, b]) => ({ a, b, key: edgeKeyOf(a, b) }));
 
@@ -353,6 +353,7 @@ function initGame() {
     biome,
     ambient,
     terrainFeatures,
+    theaterContext: theaterContext || null,
     riverShiftPhase: 0,
     lastSeasonKey: '1-0',
     weather: CONQUEST_WEATHER_EVENTS.QUANG_DANG,
@@ -390,8 +391,14 @@ function initGame() {
   refreshStationedIcons();
   const titleRegions = factions.map((f) => f.regionName || f.baseName).join(' ⚔ ');
   bannerText.value = `${biome.icon} ${biome.name.toUpperCase()} · ${titleRegions.toUpperCase()}`;
+  const ctxFeatures = [
+    ...(theaterContext?.riverNames?.length ? [`🌊 ${theaterContext.riverNames.join(', ')}`] : []),
+    ...(theaterContext?.lakeNames?.length ? [`💧 ${theaterContext.lakeNames.join(', ')}`] : []),
+    ...(theaterContext?.mountainNames?.length ? [`⛰️ ${theaterContext.mountainNames.join(', ')}`] : []),
+    ...(theaterContext?.passNames?.length ? [`🏰 ${theaterContext.passNames.join(', ')}`] : []),
+  ];
+  pushFeed(`🗺️ Cắt map thông minh (${theaterContext?.cityCount || nodes.length} thành thật): ${ctxFeatures.length ? ctxFeatures.join(' · ') : biome.name} — Lăn chuột hoặc bấm 🔍+/− để phóng to/thu nhỏ!`);
   pushFeed(`${biome.icon} Địa hình ${biome.name}: ${biome.summary}`);
-  pushFeed('🎮 Bấm nút ⚙️ Phím/Chuột trên góc phải để đổi giữa Bàn Phím Trái (WASD), Bàn Phím Phải (↑↓←→) & Bàn Chuột (Scroll + 2 nút hông)!');
   playArenaSfx('drum', muted.value);
   setTimeout(() => { if (bannerText.value.includes(biome.name.toUpperCase())) bannerText.value = ''; }, 2600);
   refreshCachedRegen();
@@ -2169,10 +2176,10 @@ function updateSimulation(dt) {
     }
   }
 
-  // 2. CHU KỲ 8 LOẠI THỜI TIẾT ĐA DẠNG THEO MÙA & THỦY TRIỀU NƯỚC LỚN / NƯỚC RÒNG!
-  state.weatherTimer = (state.weatherTimer ?? 16) - dt;
+  // 2. CHU KỲ 8 LOẠI THỜI TIẾT ĐA DẠNG THEO MÙA & NGỮ CẢNH ĐỊA HÌNH THỰC CỦA KHUNG MAP!
+  state.weatherTimer = (state.weatherTimer ?? 18) - dt;
   if (state.weatherTimer <= 0) {
-    const nextW = rollNextWeather(state.weather?.code, state.biome?.id, cal.season.code);
+    const nextW = rollNextWeather(state.weather?.code, state.biome?.id, cal.season.code, state.theaterContext);
     state.weather = nextW;
     state.weatherTimer = nextW.durationSec;
     pushFeed(`${nextW.icon} THIÊN THỜI (${cal.shortLabel}): ${nextW.name} — ${nextW.summary}`);
@@ -2472,7 +2479,7 @@ function updateSimulation(dt) {
     faction.aiTimer -= dt;
     if (faction.aiTimer <= 0) {
       const tier = evaluateAiExperience(faction.aiExp || 0);
-      faction.aiTimer = Math.max(1.15, 2.35 - tier.level * 0.22) + Math.random() * 0.65;
+      faction.aiTimer = Math.max(2.1, 3.6 - tier.level * 0.25) + Math.random() * 0.9;
       const enemyBlocked = new Set(state.barricades.filter((b) => !isAllyOwner(b.ownerId, faction.id)).map((b) => b.edgeKey));
       const move = chooseAiConquestMove(faction, state.nodes, state.adjacency, state.convoys, enemyBlocked, state.factionById);
       if (move) dispatchMarch(faction.id, move.fromCode, move.toCode, move.ratio);
@@ -3642,7 +3649,7 @@ function drawBarricade(ctx, b) {
 }
 
 function clampCamera() {
-  const z = Math.max(1, Math.min(2.6, zoomLevel.value));
+  const z = Math.max(1, Math.min(3.2, zoomLevel.value));
   zoomLevel.value = Number(z.toFixed(2));
   if (z <= 1.001) {
     camPanX = 0;
@@ -3655,9 +3662,35 @@ function clampCamera() {
   camPanY = Math.max(-maxPanY, Math.min(maxPanY, camPanY));
 }
 
-function cycleZoom() {
-  zoomLevel.value = zoomLevel.value >= 1.9 ? 1 : zoomLevel.value >= 1.35 ? 2 : 1.45;
+function zoomBy(delta, anchorClientX = null, anchorClientY = null) {
+  const prevZ = Math.max(1, zoomLevel.value);
+  const nextZ = Math.max(1, Math.min(3.2, Number((prevZ + delta).toFixed(2))));
+  if (Math.abs(nextZ - prevZ) < 0.001) return;
+
+  if (anchorClientX !== null && anchorClientY !== null && canvasRef.value) {
+    const { rect, drawW, drawH, offX, offY } = getCanvasDrawBox();
+    const nx = Math.max(0, Math.min(1, (anchorClientX - rect.left - offX) / Math.max(1, drawW)));
+    const ny = Math.max(0, Math.min(1, (anchorClientY - rect.top - offY) / Math.max(1, drawH)));
+    const worldX = W / 2 + camPanX + (nx - 0.5) * (W / prevZ);
+    const worldY = H / 2 + camPanY + (ny - 0.5) * (H / prevZ);
+    zoomLevel.value = nextZ;
+    camPanX = worldX - W / 2 - (nx - 0.5) * (W / nextZ);
+    camPanY = worldY - H / 2 - (ny - 0.5) * (H / nextZ);
+  } else {
+    zoomLevel.value = nextZ;
+  }
   clampCamera();
+}
+
+function resetZoom() {
+  zoomLevel.value = 1;
+  camPanX = 0;
+  camPanY = 0;
+}
+
+function cycleZoom() {
+  if (zoomLevel.value >= 2.2) resetZoom();
+  else zoomBy(0.5);
 }
 
 function render() {
@@ -4097,6 +4130,13 @@ function onKeyDown(e) {
 
   if (e.repeat) return;
 
+  // Phím tắt phóng to / thu nhỏ / vừa khung bản đồ (+ / - / 0) nếu không trùng phím điều khiển
+  if (!boundKeySet.value.has(e.code)) {
+    if (e.code === 'Equal' || e.code === 'NumpadAdd') { e.preventDefault(); zoomBy(0.25); return; }
+    if (e.code === 'Minus' || e.code === 'NumpadSubtract') { e.preventDefault(); zoomBy(-0.25); return; }
+    if (e.code === 'Digit0' || e.code === 'Numpad0') { e.preventDefault(); resetZoom(); return; }
+  }
+
   const wasHeld = heldKeys.has(e.code);
   heldKeys.set(e.code, performance.now());
 
@@ -4249,14 +4289,16 @@ function onPointerMove(e) {
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   }
 
-  // Chụm 2 ngón (Pinch-to-Zoom) trên iPhone / Android
+  // Chụm 2 ngón (Pinch-to-Zoom) trên iPhone / Android — giữ đúng tâm giữa 2 ngón tay!
   if (activePointers.size === 2) {
     e.preventDefault();
     const pts = [...activePointers.values()];
     const curDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     if (pinchStartDist > 10) {
-      zoomLevel.value = Math.max(1, Math.min(2.6, pinchStartZoom * (curDist / pinchStartDist)));
-      clampCamera();
+      const targetZ = Math.max(1, Math.min(3.2, pinchStartZoom * (curDist / pinchStartDist)));
+      const midX = (pts[0].x + pts[1].x) * 0.5;
+      const midY = (pts[0].y + pts[1].y) * 0.5;
+      zoomBy(targetZ - zoomLevel.value, midX, midY);
     }
     return;
   }
@@ -4277,6 +4319,17 @@ function onPointerMove(e) {
 
   if (isSpectator.value) return;
   const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+  // Chuột giữa kéo pan bản đồ mọi lúc khi đang phóng to!
+  if (!isTouch && e.button === 1 && zoomLevel.value > 1.01) {
+    panPointerId = e.pointerId;
+    panStartClientX = e.clientX;
+    panStartClientY = e.clientY;
+    panOriginX = camPanX;
+    panOriginY = camPanY;
+    panMoved = false;
+    return;
+  }
+
   const pt = canvasCoords(e);
   const hit = findNodeAt(pt.x, pt.y, isTouch, pt.drawW, pt.z);
   if (!isTouch) hoveredCode = hit?.code || null;
@@ -4310,6 +4363,17 @@ function onPointerDown(e) {
     const pts = [...activePointers.values()];
     pinchStartDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
     pinchStartZoom = zoomLevel.value;
+    return;
+  }
+
+  // Chuột giữa kéo pan bản đồ mọi lúc khi đang phóng to!
+  if (!isTouch && e.button === 1 && zoomLevel.value > 1.01) {
+    panPointerId = e.pointerId;
+    panStartClientX = e.clientX;
+    panStartClientY = e.clientY;
+    panOriginX = camPanX;
+    panOriginY = camPanY;
+    panMoved = false;
     return;
   }
 
@@ -4494,6 +4558,17 @@ function onPointerUp(e) {
   resetDragState();
 
   const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
+  // Chuột giữa kéo pan bản đồ mọi lúc khi đang phóng to!
+  if (!isTouch && e.button === 1 && zoomLevel.value > 1.01) {
+    panPointerId = e.pointerId;
+    panStartClientX = e.clientX;
+    panStartClientY = e.clientY;
+    panOriginX = camPanX;
+    panOriginY = camPanY;
+    panMoved = false;
+    return;
+  }
+
   const pt = canvasCoords(e);
   const hit = findNodeAt(pt.x, pt.y, isTouch, pt.drawW, pt.z);
   const cur = state.cursors[fid];
@@ -4547,16 +4622,23 @@ const myMobileFactionHud = computed(() => {
 
 function onCanvasWheel(e) {
   if (!state || isModalBlocking()) return;
-  const wheelCode = e.deltaY < 0 ? 'WheelUp' : 'WheelDown';
-  for (const fid of activeHumanFids.value) {
-    const profile = profileForFid(fid);
-    const actionId = resolveActionForInput(profile, wheelCode);
-    if (actionId) {
-      e.preventDefault();
-      triggerControlAction(fid, actionId);
-      return;
+  e.preventDefault();
+
+  // Giữ phím Ctrl/Shift hoặc chạm trackpad pinch HOẶC ở chế độ Quan Sát -> luôn Zoom mượt theo vị trí con trỏ chuột!
+  const forceZoom = e.ctrlKey || e.shiftKey || isObserver.value;
+  if (!forceZoom) {
+    const wheelCode = e.deltaY < 0 ? 'WheelUp' : 'WheelDown';
+    for (const fid of activeHumanFids.value) {
+      const profile = profileForFid(fid);
+      const actionId = resolveActionForInput(profile, wheelCode);
+      if (actionId) {
+        triggerControlAction(fid, actionId);
+        return;
+      }
     }
   }
+  const step = e.deltaY < 0 ? 0.25 : -0.25;
+  zoomBy(step, e.clientX, e.clientY);
 }
 
 // Chặn tuyệt đối trình duyệt Back/Forward khi bấm 2 nút hông chuột (Mouse3 & Mouse4)
@@ -4778,9 +4860,11 @@ onBeforeUnmount(() => {
         <button v-if="!isOnline" class="ctrl-btn" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Chiến báo trận đánh" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" title="Luật chơi & Phím đang dùng" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
-        <button class="ctrl-btn zoom-btn" tabindex="-1" title="Phóng to / thu nhỏ bản đồ" @click="cycleZoom">
-          🔍{{ Math.round(zoomLevel * 100) }}%
-        </button>
+        <div class="zoom-group" title="Phóng to / Thu nhỏ bản đồ (hoặc lăn chuột / chụm 2 ngón / bấm + - 0)">
+          <button class="ctrl-btn z-step" tabindex="-1" :disabled="zoomLevel <= 1.01" @click="zoomBy(-0.25)">−</button>
+          <button class="ctrl-btn zoom-btn" tabindex="-1" @click="zoomLevel > 1.01 ? resetZoom() : zoomBy(0.5)">🔍{{ Math.round(zoomLevel * 100) }}%</button>
+          <button class="ctrl-btn z-step" tabindex="-1" :disabled="zoomLevel >= 3.19" @click="zoomBy(0.25)">+</button>
+        </div>
         <button class="ctrl-btn gold" tabindex="-1" title="Toàn màn hình 100% (ẩn hết bảng chèn)" @click="toggleFullscreen"><component :is="(isBrowserFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="13" /></button>
         <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
         <button v-if="!isObserver" class="ctrl-btn" tabindex="-1" :disabled="outgoingDrawPending" title="Cầu Hòa / Đình chiến chia đất theo thành đang nắm" @click="declareCeasefireDraw">
@@ -4827,7 +4911,9 @@ onBeforeUnmount(() => {
           <button class="fs-chip gold" tabindex="-1" title="Mở/Đóng bảng thông tin các thế lực" @click="showFactionsDrawer = !showFactionsDrawer">
             📊 {{ hud.factions.filter((x) => !x.eliminated).length }}
           </button>
-          <button class="fs-chip" tabindex="-1" title="Phóng to / Thu nhỏ bản đồ" @click="cycleZoom">🔍{{ Math.round(zoomLevel * 100) }}%</button>
+          <button class="fs-chip" tabindex="-1" title="Thu nhỏ bản đồ" :disabled="zoomLevel <= 1.01" @click="zoomBy(-0.3)">−</button>
+          <button class="fs-chip" tabindex="-1" title="Phóng to / Reset 100%" @click="zoomLevel > 1.01 ? resetZoom() : zoomBy(0.5)">🔍{{ Math.round(zoomLevel * 100) }}%</button>
+          <button class="fs-chip" tabindex="-1" title="Phóng to bản đồ" :disabled="zoomLevel >= 3.19" @click="zoomBy(0.3)">+</button>
           <button v-if="!isObserver" class="fs-chip" :class="{ gold: showTouchDock }" tabindex="-1" title="Ẩn/Hiện thanh lệnh nhanh" @click="showTouchDock = !showTouchDock">🎛️</button>
           <button v-if="!isOnline" class="fs-chip" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
           <button class="fs-chip" tabindex="-1" title="Chiến báo" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
@@ -5097,7 +5183,10 @@ onBeforeUnmount(() => {
 
 .hud-controls{display:flex;align-items:center;gap:4px;flex-shrink:0;pointer-events:auto;flex-wrap:nowrap}
 .clock-pill{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;min-width:74px;padding:0 8px;border-radius:8px;background:rgba(24,19,13,.92);border:1px solid #6b5838;color:#ffe69e;font-size:.78rem;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
-.zoom-btn{min-width:64px;font-variant-numeric:tabular-nums}
+.zoom-group{display:inline-flex;align-items:center;gap:2px}
+.z-step{min-width:26px;padding:0 6px;font-weight:900;font-size:.9rem}
+.z-step:disabled,.fs-chip:disabled{opacity:.42;cursor:default}
+.zoom-btn{min-width:60px;font-variant-numeric:tabular-nums}
 .ctrl-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;min-width:32px;padding:0 8px;border:1px solid #63543a;border-radius:8px;background:rgba(28,22,16,.92);color:#ecd9b3;font-size:.73rem;font-weight:700;cursor:pointer;white-space:nowrap;touch-action:manipulation}
 .ctrl-btn:hover{border-color:#e5bd57;color:#fff4cc}
 .ctrl-btn.gold{border-color:#d4ab48;background:#35270f;color:#ffeba6}
