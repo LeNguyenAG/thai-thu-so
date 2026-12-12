@@ -16,6 +16,7 @@ import {
   X,
 } from '@lucide/vue';
 import { applyGeneralDamage, evaluateAiExperience, playArenaSfx } from '../data/arenaEngine.js';
+import { unlockWarAudio } from '../data/warAudioEngine.js';
 import { acquireFocusMode, deepClone } from '../utils/activityManager.js';
 import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import ConquestControlModal from './ConquestControlModal.vue';
@@ -77,6 +78,7 @@ const emit = defineEmits(['match-end', 'match-recorded', 'exit', 'update-control
 const mp = useMultiplayerStore();
 let unsubMp = null;
 let netSyncAccum = 0;
+let guestSyncWatchdog = 0;
 let hostSyncHoldTimer = 0; // Giữ không cho Host vừa mount ghi đè snapshot rỗng lên server trước khi nhận MP_RESUME_SNAPSHOT!
 
 const shellRef = ref(null);
@@ -331,6 +333,7 @@ function initGame() {
     scorchMarks: [],
     muzzleFlashes: [],
     floats: [],
+    netFxQueue: [],
     feed: [],
     cursors,
   };
@@ -392,7 +395,18 @@ function spawnSmoke(x, y, count = 4, dark = false) {
   }
 }
 
-function spawnExplosion(x, y, maxR = 64, color = '#ff7b24', leaveScorch = true) {
+function queueNetFx(ev) {
+  if (!state || !isOnline.value || !props.onlineCtx?.isHost || isSpectator.value) return;
+  if (!state.netFxQueue) state.netFxQueue = [];
+  if (state.netFxQueue.length < 22) state.netFxQueue.push(ev);
+}
+
+function playSyncSfx(type) {
+  playArenaSfx(type, muted.value);
+  queueNetFx({ k: 'sfx', s: type });
+}
+
+function spawnExplosion(x, y, maxR = 64, color = '#ff7b24', leaveScorch = true, fromNet = false) {
   if (state.explosions.length > 18) state.explosions.shift();
   state.explosions.push({ x, y, r: 10, maxR, color, life: 0.42, maxLife: 0.42 });
   spawnRing(x, y, '#ffd87a', maxR * 1.35);
@@ -401,9 +415,10 @@ function spawnExplosion(x, y, maxR = 64, color = '#ff7b24', leaveScorch = true) 
     if (state.scorchMarks.length > 26) state.scorchMarks.shift();
     state.scorchMarks.push({ x, y, r: maxR * 0.55, life: 18, maxLife: 18, seed: Math.random() * 6.28 });
   }
+  if (!fromNet) queueNetFx({ k: 'ex', x: Math.round(x), y: Math.round(y), r: Math.round(maxR), c: color });
 }
 
-function spawnClashSlashes(x, y, color = '#fff2c2', count = 2) {
+function spawnClashSlashes(x, y, color = '#fff2c2', count = 2, fromNet = false) {
   for (let i = 0; i < count; i += 1) {
     if (state.slashes.length > 22) state.slashes.shift();
     state.slashes.push({
@@ -416,11 +431,13 @@ function spawnClashSlashes(x, y, color = '#fff2c2', count = 2) {
       maxLife: 0.24,
     });
   }
+  if (!fromNet) queueNetFx({ k: 'sl', x: Math.round(x), y: Math.round(y), c: color, n: count });
 }
 
-function spawnMuzzleFlash(x, y, angle) {
+function spawnMuzzleFlash(x, y, angle, fromNet = false) {
   if (state.muzzleFlashes.length > 16) state.muzzleFlashes.shift();
   state.muzzleFlashes.push({ x, y, angle, life: 0.14, maxLife: 0.14 });
+  if (!fromNet) queueNetFx({ k: 'mf', x: Math.round(x), y: Math.round(y), a: Number(angle.toFixed(2)) });
 }
 
 function spawnRing(x, y, color, maxR = 72) {
@@ -442,9 +459,10 @@ function spawnVolley(x1, y1, x2, y2, color = '#ffcf70', count = 3) {
   }
 }
 
-function spawnFloat(x, y, text, color = '#ffe59c') {
+function spawnFloat(x, y, text, color = '#ffe59c', fromNet = false) {
   if (state.floats.length > 22) state.floats.shift();
   state.floats.push({ x, y, text, color, life: 1.65, maxLife: 1.65 });
+  if (!fromNet) queueNetFx({ k: 'fl', x: Math.round(x), y: Math.round(y), t: text, c: color });
 }
 
 function isAllyOwner(ownerIdA, ownerIdB) {
@@ -788,6 +806,9 @@ function massRally(factionId, targetCode) {
   if (sent > 0) {
     spawnFloat(target.x, target.y - 44, `📯 DỒN QUÂN TỔNG LỰC ×${sent} HƯỚNG!`, '#ffe59c');
     pushFeed(`📯 ${state.factionById[factionId]?.baseName} dồn quân từ ${sent} thành vào ${target.name}!`);
+    playSyncSfx('march');
+  } else {
+    spawnFloat(target.x, target.y - 40, '⚠ Cần ít nhất 1 thành ta kề cạnh (≥6 quân) để dồn quân!', '#ffad99');
   }
 }
 
@@ -1204,7 +1225,7 @@ function activateCursorAction(factionId) {
   if (ok || focused.ownerId === factionId) cur.sourceCode = null;
 }
 
-function triggerControlAction(factionId, actionId) {
+function triggerControlAction(factionId, actionId, itemIdx = 0) {
   const cur = state?.cursors?.[factionId];
   if (!cur || !actionId) return false;
   if (actionId === 'ratioDown') {
@@ -1226,7 +1247,11 @@ function triggerControlAction(factionId, actionId) {
       factionId,
       focusCode: cur.focusCode,
       sourceCode: cur.sourceCode,
+      itemIdx,
     });
+    const fn = cur.focusCode ? state.nodeByCode[cur.focusCode] : null;
+    if (fn) spawnRing(fn.x, fn.y, '#ffe685', 52);
+    playArenaSfx(actionId === 'massRally' ? 'march' : 'shoot', muted.value);
     return true;
   }
   if (actionId === 'deployGeneral') {
@@ -1238,7 +1263,7 @@ function triggerControlAction(factionId, actionId) {
     return true;
   }
   if (actionId === 'useItem') {
-    useTacticalItem(factionId, 0);
+    useTacticalItem(factionId, itemIdx);
     return true;
   }
   if (actionId === 'buildRoad') {
@@ -1472,56 +1497,76 @@ function refreshCachedRegen() {
   }
 }
 
-function buildOnlineSnapshotPayload() {
+function buildOnlineSnapshotPayload(includeFullNodeMeta = false) {
   if (!state) return null;
+  const fx = (state.netFxQueue || []).splice(0, 20);
   return {
-    elapsed: state.elapsed,
-    nodes: state.nodes.map((n) => ({
-      code: n.code, name: n.name, short: n.short, tier: n.tier, x: Math.round(n.x), y: Math.round(n.y),
-      ownerId: n.ownerId, troops: Math.floor(n.troops), cachedRegen: n.cachedRegen,
-      wallHp: Math.round(n.wallHp ?? n.wallMaxHp ?? 55),
-      wallMaxHp: Math.round(n.wallMaxHp ?? 55),
-      wounded: n.wounded, tempTimer: n.tempTimer, tempMax: n.tempMax,
-      huntBuff: n.huntBuff ? { code: n.huntBuff.code, icon: n.huntBuff.icon, name: n.huntBuff.name } : null,
-      cannonAngle: Number((n.cannonAngle || 0).toFixed(2)),
-      stationedIcons: n.stationedIcons || '',
-    })),
+    elapsed: Number(state.elapsed.toFixed(2)),
+    nodes: state.nodes.map((n) => {
+      const base = {
+        code: n.code,
+        ownerId: n.ownerId,
+        troops: Math.floor(n.troops),
+        cachedRegen: Number((n.cachedRegen || 0).toFixed(1)),
+        wallHp: Math.round(n.wallHp ?? n.wallMaxHp ?? 55),
+        wallMaxHp: Math.round(n.wallMaxHp ?? 55),
+        wounded: n.wounded || 0,
+        cannonAngle: Number((n.cannonAngle || 0).toFixed(2)),
+        stationedIcons: n.stationedIcons || '',
+      };
+      if (n.tempTimer !== undefined) { base.tempTimer = Math.ceil(n.tempTimer); base.tempMax = n.tempMax; }
+      if (n.huntBuff) base.huntBuff = { code: n.huntBuff.code, icon: n.huntBuff.icon, name: n.huntBuff.name };
+      if (includeFullNodeMeta || n.tier === 'DOANH_TRAI_TAM') {
+        base.name = n.name; base.short = n.short; base.tier = n.tier;
+        base.x = Math.round(n.x); base.y = Math.round(n.y);
+      }
+      return base;
+    }),
     convoys: state.convoys.map((c) => ({
-      id: c.id, ownerId: c.ownerId, color: c.color, isBandit: c.isBandit, edgeKey: c.edgeKey,
+      id: c.id, ownerId: c.ownerId, color: c.color, isBandit: Boolean(c.isBandit), edgeKey: c.edgeKey,
       fromCode: c.fromCode, toCode: c.toCode, isReinforce: Boolean(c.isReinforce),
       x: Math.round(c.x), y: Math.round(c.y), tx: Math.round(c.tx), ty: Math.round(c.ty),
-      troops: c.troops, speed: c.speed, attackBonus: c.attackBonus, phase: c.phase,
-      general: c.general ? { ...c.general, hp: Math.round(c.general.hp) } : null,
+      troops: c.troops, speed: Math.round(c.speed), attackBonus: Number((c.attackBonus || 0).toFixed(2)), phase: Number((c.phase || 0).toFixed(2)),
+      general: c.general ? { role: c.general.role, name: c.general.name, hp: Math.round(c.general.hp), maxHp: Math.round(c.general.maxHp) } : null,
     })),
+    projectiles: state.projectiles.slice(-26).map((p) => ({
+      sx: Math.round(p.sx), sy: Math.round(p.sy), tx: Math.round(p.tx), ty: Math.round(p.ty),
+      t: Number(Math.max(0, Math.min(1, p.t)).toFixed(2)),
+      duration: Number((p.duration || 0.35).toFixed(2)),
+      arc: Math.round(p.arc || 24),
+      color: p.color,
+      fire: Boolean(p.fire),
+      isCannon: Boolean(p.isCannon),
+    })),
+    fx,
     barricades: state.barricades.map((b) => ({
-      id: b.id, edgeKey: b.edgeKey, x: Math.round(b.x), y: Math.round(b.y), angle: b.angle,
+      id: b.id, edgeKey: b.edgeKey, x: Math.round(b.x), y: Math.round(b.y), angle: Number((b.angle || 0).toFixed(2)),
       ownerId: b.ownerId, color: b.color, hp: b.hp, timer: Math.ceil(b.timer),
     })),
     ambushCannons: state.ambushCannons.map((ac) => ({
       id: ac.id, ownerId: ac.ownerId, color: ac.color, edgeKey: ac.edgeKey, aCode: ac.aCode, bCode: ac.bCode,
       x: Math.round(ac.x), y: Math.round(ac.y), angle: Number((ac.angle || 0).toFixed(2)),
       hp: ac.hp, maxHp: ac.maxHp, timer: Math.ceil(ac.timer), maxTimer: ac.maxTimer,
-      range: ac.range, interval: ac.interval, damage: ac.damage, splashRadius: ac.splashRadius,
-      revealedTimer: Number((ac.revealedTimer || 0).toFixed(1)),
+      range: ac.range, revealedTimer: Number((ac.revealedTimer || 0).toFixed(1)),
     })),
     customRoads: state.customRoads,
     roadProjects: state.roadProjects,
     factions: state.factions.map((f) => ({
-      id: f.id, items: f.items, speedBoostTimer: f.speedBoostTimer, eliminated: f.eliminated, surrendered: f.surrendered,
+      id: f.id, items: f.items, speedBoostTimer: Math.ceil(f.speedBoostTimer || 0), eliminated: f.eliminated, surrendered: f.surrendered,
       citiesCaptured: f.citiesCaptured, banditsCleared: f.banditsCleared, enemyTroopsDefeated: f.enemyTroopsDefeated,
       generals: (f.generals || []).map((g) => ({
         role: g.role, name: g.name, hp: Math.round(g.hp ?? g.maxHp ?? 120), maxHp: Math.round(g.maxHp ?? 120),
         status: g.status, stationedCode: g.stationedCode, recovering: Boolean(g.recovering), marchingConvoyId: g.marchingConvoyId || null,
       })),
     })),
-    feed: state.feed.slice(0, 12),
+    feed: state.feed.slice(0, 8),
   };
 }
 
 function broadcastOnlineSnapshot(useBeacon = false) {
   if (!state || !props.onlineCtx?.isHost || !props.onlineCtx?.roomId) return;
   if (!useBeacon && hostSyncHoldTimer > 0 && state.elapsed < 1.5) return;
-  const snapshot = buildOnlineSnapshotPayload();
+  const snapshot = buildOnlineSnapshotPayload(useBeacon);
   if (!snapshot) return;
   mp.cacheSnapshot(props.onlineCtx.roomId, 'CONQUEST', snapshot);
   mp.sendPacket('MP_CONQUEST_STATE', {
@@ -1537,6 +1582,7 @@ function applyOnlineSnapshot(snap) {
   if (!state || !snap) return;
   state.elapsed = snap.elapsed ?? state.elapsed;
   hostSyncHoldTimer = 0;
+  guestSyncWatchdog = 0;
   const incomingCodes = new Set();
   for (const sn of snap.nodes || []) {
     incomingCodes.add(sn.code);
@@ -1544,23 +1590,39 @@ function applyOnlineSnapshot(snap) {
     if (!node) {
       node = {
         ...sn, regionCode: 'CAMP', regionName: '', trait: 'QUAN_AI', terrain: 'DONG_BANG',
-        troopFrac: 0, woundedFrac: 0, farmedOnce: false, pulse: 0, flash: 0, siegeShake: 0,
+        troopFrac: 0, woundedFrac: 0, farmedOnce: false, pulse: 0, flash: 0.3, siegeShake: 0, burnTimer: 0,
       };
       measureAndCacheNodeLabel(node);
       state.nodes.push(node);
       state.nodeByCode[node.code] = node;
     } else {
+      const ownerChanged = node.ownerId !== sn.ownerId;
+      const wallDamaged = sn.wallHp !== undefined && node.wallHp !== undefined && sn.wallHp < node.wallHp - 1;
+      const troopsLost = sn.troops < node.troops - 2 && !ownerChanged;
       node.ownerId = sn.ownerId;
       node.troops = sn.troops;
       node.cachedRegen = sn.cachedRegen;
       if (sn.wallHp !== undefined) node.wallHp = sn.wallHp;
       if (sn.wallMaxHp !== undefined) node.wallMaxHp = sn.wallMaxHp;
-      node.wounded = sn.wounded;
+      node.wounded = sn.wounded || 0;
       node.tempTimer = sn.tempTimer;
       node.tempMax = sn.tempMax;
-      node.huntBuff = sn.huntBuff;
-      node.cannonAngle = sn.cannonAngle;
+      node.huntBuff = sn.huntBuff || null;
+      if (sn.cannonAngle !== undefined) node.cannonAngle = sn.cannonAngle;
       node.stationedIcons = sn.stationedIcons || '';
+      if (ownerChanged) {
+        node.siegeShake = 1.2;
+        node.flash = 0.6;
+        node.burnTimer = 4.5;
+        spawnRing(node.x, node.y, '#ffe078', 78);
+        playArenaSfx('capture', muted.value);
+      } else if (wallDamaged) {
+        node.siegeShake = 0.9;
+        node.burnTimer = Math.max(node.burnTimer || 0, 2.2);
+        playArenaSfx(sn.wallHp <= 0 ? 'wall_break' : 'wall_hit', muted.value);
+      } else if (troopsLost && state.convoys.some((c) => Math.hypot(c.x - node.x, c.y - node.y) < 95)) {
+        node.siegeShake = 0.7;
+      }
     }
   }
   for (let i = state.nodes.length - 1; i >= 0; i -= 1) {
@@ -1569,23 +1631,63 @@ function applyOnlineSnapshot(snap) {
       state.nodes.splice(i, 1);
     }
   }
-  state.convoys = (snap.convoys || []).map((c) => ({
-    ...c,
-    healedAtRelays: new Set(),
-    dustTimer: 0.25,
-    volleyTimer: 0.5,
-    hitShake: 0,
-    hitFlash: 0,
-  }));
+  const prevConvoyById = Object.fromEntries((state.convoys || []).map((c) => [c.id, c]));
+  state.convoys = (snap.convoys || []).map((c) => {
+    const old = prevConvoyById[c.id];
+    const tookDmg = old && c.troops < old.troops;
+    return {
+      ...c,
+      healedAtRelays: new Set(),
+      dustTimer: 0.25,
+      volleyTimer: 0.5,
+      hitShake: tookDmg ? 0.95 : (old?.hitShake || 0),
+      hitFlash: tookDmg ? 0.45 : (old?.hitFlash || 0),
+    };
+  });
+  if (Array.isArray(snap.projectiles)) {
+    const prevCount = state.projectiles.length;
+    state.projectiles = snap.projectiles.map((p) => ({
+      sx: p.sx, sy: p.sy, tx: p.tx, ty: p.ty,
+      t: p.t, duration: p.duration || 0.35, arc: p.arc || 24,
+      color: p.color || '#ffe49e', fire: Boolean(p.fire), isCannon: Boolean(p.isCannon),
+    }));
+    if (state.projectiles.length > prevCount) {
+      const hasCannon = state.projectiles.some((p) => p.isCannon && p.t < 0.25);
+      playArenaSfx(hasCannon ? 'cannon' : 'shoot', muted.value);
+    }
+  }
+  if (Array.isArray(snap.fx)) {
+    for (const ev of snap.fx) {
+      if (ev.k === 'ex') {
+        spawnExplosion(ev.x, ev.y, ev.r || 64, ev.c || '#ff7b24', true, true);
+        spawnParticles(ev.x, ev.y, ev.c || '#ff9436', 10, 1.1, true);
+      } else if (ev.k === 'sl') {
+        spawnClashSlashes(ev.x, ev.y, ev.c || '#fff2c2', ev.n || 2, true);
+      } else if (ev.k === 'mf') {
+        spawnMuzzleFlash(ev.x, ev.y, ev.a || 0, true);
+      } else if (ev.k === 'fl') {
+        spawnFloat(ev.x, ev.y, ev.t, ev.c || '#ffe59c', true);
+      } else if (ev.k === 'sfx' && ev.s) {
+        playArenaSfx(ev.s, muted.value);
+      }
+    }
+  }
   state.barricades = (snap.barricades || []).map((b) => ({ ...b, hitShake: 0 }));
   state.ambushCannons = (snap.ambushCannons || []).map((ac) => ({ ...ac, recoil: 0, hitShake: 0, cd: ac.cd ?? 0.6 }));
   state.customRoads = snap.customRoads || [];
   state.roadProjects = snap.roadProjects || [];
+  const existingEdges = new Set(state.edgeMeta.map((e) => e.key));
   for (const cr of state.customRoads) {
     if (!state.adjacency.has(cr.aCode)) state.adjacency.set(cr.aCode, new Set());
     if (!state.adjacency.has(cr.bCode)) state.adjacency.set(cr.bCode, new Set());
     state.adjacency.get(cr.aCode).add(cr.bCode);
     state.adjacency.get(cr.bCode).add(cr.aCode);
+    const ek = cr.key || edgeKeyOf(cr.aCode, cr.bCode);
+    if (!existingEdges.has(ek)) {
+      existingEdges.add(ek);
+      state.edges.push([cr.aCode, cr.bCode]);
+      state.edgeMeta.push({ a: cr.aCode, b: cr.bCode, key: ek });
+    }
   }
   for (const sf of snap.factions || []) {
     const f = state.factionById[sf.id];
@@ -1620,19 +1722,73 @@ function applyOnlineSnapshot(snap) {
 function updateSimulation(dt) {
   if (!state || isModalBlocking()) return;
   if (isOnlineGuest.value) {
-    // Máy khách chạy nội suy mượt 60fps giữa các gói snapshot từ Host!
+    // Máy khách (điện thoại/PC Guest) chạy nội suy mượt 60fps ĐẦY ĐỦ: lính chạy, đạn bay, nổ, rung cục bộ, khói lửa!
     state.elapsed += dt;
+    guestSyncWatchdog += dt;
+    if (guestSyncWatchdog >= 2.2 && props.onlineCtx?.roomId) {
+      guestSyncWatchdog = 0;
+      mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
+    }
     updateKeyboardNavigation(dt);
     updateAmbientLife(state.ambient, W, H, state.elapsed, dt);
+    for (let i = 0; i < state.nodes.length; i += 1) {
+      const n = state.nodes[i];
+      if (n.flash > 0) n.flash = Math.max(0, n.flash - dt);
+      if (n.siegeShake > 0) n.siegeShake = Math.max(0, n.siegeShake - dt * 3.2);
+      if (n.burnTimer > 0) n.burnTimer = Math.max(0, n.burnTimer - dt);
+      if (n.cannonRecoil > 0) n.cannonRecoil = Math.max(0, n.cannonRecoil - dt * 4);
+      if (n.huntBuff) n.pulse += dt * 4;
+    }
     for (let i = 0; i < state.convoys.length; i += 1) {
       const c = state.convoys[i];
+      if (c.hitShake > 0) c.hitShake = Math.max(0, c.hitShake - dt * 5);
+      if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt * 4);
       const dx = c.tx - c.x;
       const dy = c.ty - c.y;
       const d = Math.hypot(dx, dy);
-      if (d > 14) {
+      if (d > 10) {
         c.x += (dx / d) * c.speed * dt;
         c.y += (dy / d) * c.speed * dt;
       }
+    }
+    for (let i = state.projectiles.length - 1; i >= 0; i -= 1) {
+      const p = state.projectiles[i];
+      p.t += dt / Math.max(0.12, p.duration || 0.35);
+      if (p.t >= 1) {
+        if (p.isCannon) spawnExplosion(p.tx, p.ty, 68, '#ff6d1f', true, true);
+        state.projectiles.splice(i, 1);
+      }
+    }
+    for (let i = state.rings.length - 1; i >= 0; i -= 1) {
+      const r = state.rings[i];
+      r.life -= dt;
+      r.r += (r.maxR - r.r) * Math.min(1, dt * 9);
+      if (r.life <= 0) state.rings.splice(i, 1);
+    }
+    for (let i = state.explosions.length - 1; i >= 0; i -= 1) {
+      const ex = state.explosions[i];
+      ex.life -= dt;
+      ex.r += (ex.maxR - ex.r) * Math.min(1, dt * 11);
+      if (ex.life <= 0) state.explosions.splice(i, 1);
+    }
+    for (let i = state.slashes.length - 1; i >= 0; i -= 1) {
+      state.slashes[i].life -= dt;
+      if (state.slashes[i].life <= 0) state.slashes.splice(i, 1);
+    }
+    for (let i = state.muzzleFlashes.length - 1; i >= 0; i -= 1) {
+      state.muzzleFlashes[i].life -= dt;
+      if (state.muzzleFlashes[i].life <= 0) state.muzzleFlashes.splice(i, 1);
+    }
+    for (let i = state.scorchMarks.length - 1; i >= 0; i -= 1) {
+      state.scorchMarks[i].life -= dt;
+      if (state.scorchMarks[i].life <= 0) state.scorchMarks.splice(i, 1);
+    }
+    for (let i = state.particles.length - 1; i >= 0; i -= 1) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt;
+      if (pt.gravity) pt.vy += pt.gravity * dt;
+      pt.vx *= 0.92; pt.vy *= 0.92; pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
     }
     for (let i = state.floats.length - 1; i >= 0; i -= 1) {
       state.floats[i].y -= 26 * dt;
@@ -3596,6 +3752,7 @@ function onPointerMove(e) {
 }
 
 function onPointerDown(e) {
+  unlockWarAudio();
   if (!state || isModalBlocking()) return;
   const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
   if (isTouch || e.button >= 1) e.preventDefault();
@@ -3667,6 +3824,7 @@ function onPointerDown(e) {
       inspectedCityCode.value = hit.code;
 
       // ĐÃ CHỌN THÀNH NGUỒN -> CHẠM VÀO THÀNH KHÁC LÀ LẬP TỨC XUẤT QUÂN!
+      // (Nếu chưa có đường nối sang thành địch -> GIỮ NGUYÊN cur.sourceCode để bấm nút 🛤️ Mở Đường mở thẳng tới thành vừa chạm!)
       if (cur.sourceCode && cur.sourceCode !== hit.code) {
         const ratio = CONQUEST_CONSTANTS.SEND_RATIOS[cur.ratioIdx] || 0.5;
         const ok = dispatchMarch(fid, cur.sourceCode, hit.code, ratio);
@@ -3674,8 +3832,6 @@ function onPointerDown(e) {
           cur.sourceCode = null;
         } else if (hit.ownerId === fid) {
           cur.sourceCode = hit.code;
-        } else {
-          cur.sourceCode = null;
         }
         syncHud();
         return;
@@ -3789,11 +3945,18 @@ function setTouchRatio(idx) {
   if (fid && state?.cursors?.[fid]) state.cursors[fid].ratioIdx = idx;
 }
 
-function triggerTouchCmd(cmd) {
+function triggerTouchCmd(cmd, itemIdx = 0) {
+  unlockWarAudio();
   const fid = primaryMobileFid.value;
   if (!fid || isSpectator.value) return;
-  triggerControlAction(fid, cmd);
+  triggerControlAction(fid, cmd, itemIdx);
 }
+
+const myMobileFactionHud = computed(() => {
+  const fid = primaryMobileFid.value;
+  if (!fid) return null;
+  return hud.value.factions.find((f) => f.id === fid) || null;
+});
 
 function onCanvasWheel(e) {
   if (!state || isModalBlocking()) return;
@@ -3872,9 +4035,11 @@ onMounted(() => {
   if (isOnline.value) {
     mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
     unsubMp = mp.onPacket(({ type, payload }) => {
-      if (!state || payload?.roomId !== props.onlineCtx?.roomId) return;
+      const pRid = String(payload?.roomId || '').toUpperCase();
+      const myRid = String(props.onlineCtx?.roomId || '').toUpperCase();
+      if (!state || !pRid || pRid !== myRid) return;
       if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_SYNC_REQUEST') {
-        if (state.elapsed > 0.8) broadcastOnlineSnapshot();
+        broadcastOnlineSnapshot(true);
       } else if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_CONQUEST_CMD') {
         const fid = payload.factionId;
         const cur = state.cursors[fid];
@@ -3883,7 +4048,7 @@ onMounted(() => {
         if (payload.cmd === 'MARCH') dispatchMarch(fid, payload.fromCode, payload.toCode, payload.ratio || 0.5);
         else if (payload.cmd === 'deployGeneral') deployGeneralToNode(fid, payload.focusCode);
         else if (payload.cmd === 'massRally') massRally(fid, payload.focusCode);
-        else if (payload.cmd === 'useItem') useTacticalItem(fid, 0);
+        else if (payload.cmd === 'useItem') useTacticalItem(fid, Number(payload.itemIdx || 0));
         else if (payload.cmd === 'buildRoad') buildCustomRoad(fid);
         else if (payload.cmd === 'buildCamp') buildTempCamp(fid);
         else if (payload.cmd === 'buildCannon') buildAmbushCannon(fid);
@@ -3974,7 +4139,7 @@ onBeforeUnmount(() => {
             :disabled="f.isAi"
             tabindex="-1"
             :title="`${it.name} — Bấm hoặc nhấn ${formatBindingLabel(controlProfiles[f.id]?.bindings?.useItem)}!`"
-            @click="!f.isAi && useTacticalItem(f.id, iIdx)"
+            @click="!f.isAi && triggerControlAction(f.id, 'useItem', iIdx)"
           >
             {{ it.icon }}
           </button>
@@ -3983,7 +4148,7 @@ onBeforeUnmount(() => {
             class="eng-btn"
             tabindex="-1"
             :title="`Mở Đường Mới (${formatBindingLabel(controlProfiles[f.id]?.bindings?.buildRoad)})`"
-            @click="buildCustomRoad(f.id)"
+            @click="triggerControlAction(f.id, 'buildRoad')"
           >🛤️</button>
           <button
             v-if="!f.isAi && !f.eliminated"
@@ -4076,7 +4241,7 @@ onBeforeUnmount(() => {
               <span class="fd-stats">{{ f.territories }}🏰 · ⚔️{{ f.totalTroops }} · <b>+{{ f.totalRegen }}/s</b></span>
             </div>
             <div v-if="!f.isAi && !f.eliminated" class="fd-actions">
-              <button v-for="(it, iIdx) in f.items" :key="`${it.code}-${iIdx}`" class="item-btn" @click="useTacticalItem(f.id, iIdx)">{{ it.icon }} {{ it.name }}</button>
+              <button v-for="(it, iIdx) in f.items" :key="`${it.code}-${iIdx}`" class="item-btn" @click="triggerControlAction(f.id, 'useItem', iIdx)">{{ it.icon }} {{ it.name }}</button>
               <button class="surr-ico" title="Đầu hàng" @click="surrenderFaction(f.id)"><Flag :size="12" /> Hàng</button>
             </div>
           </div>
@@ -4129,12 +4294,18 @@ onBeforeUnmount(() => {
           >{{ Math.round(r * 100) }}%</button>
         </div>
         <div class="cmd-dock">
-          <button @click="triggerTouchCmd('massRally')" title="Tổng lực">⚔️</button>
-          <button @click="triggerTouchCmd('deployGeneral')" title="Điều Tướng">🎖️</button>
-          <button @click="triggerTouchCmd('buildRoad')" title="Mở đường">🛤️</button>
-          <button @click="triggerTouchCmd('buildCamp')" title="Lập trại cung">🏕️</button>
-          <button @click="triggerTouchCmd('buildCannon')" title="Đặt pháo mai phục">💣</button>
-          <button @click="triggerTouchCmd('useItem')" title="Dùng vật phẩm">⚡</button>
+          <button @click="triggerTouchCmd('massRally')" title="Dồn quân tổng lực từ các thành kề">⚔️Dồn</button>
+          <button @click="triggerTouchCmd('deployGeneral')" title="Điều Tướng trấn thủ thành đang chọn">🎖️Tướng</button>
+          <button @click="triggerTouchCmd('buildRoad')" title="Công binh mở đường mới giữa 2 thành">🛤️Đường</button>
+          <button @click="triggerTouchCmd('buildCamp')" title="Lập Doanh Trại Tạm có Cung Thủ">🏕️Trại</button>
+          <button @click="triggerTouchCmd('buildCannon')" title="Đặt Pháo Mai Phục dọc đường">💣Pháo</button>
+          <button
+            :class="{ active: (myMobileFactionHud?.items?.length || 0) > 0 }"
+            @click="triggerTouchCmd('useItem', 0)"
+            title="Dùng vật phẩm (🚧 Cự Mã chặn đường / 🔥 Hỏa Công / 📯 Thần Tốc)"
+          >
+            {{ myMobileFactionHud?.items?.[0] ? `${myMobileFactionHud.items[0].icon}${myMobileFactionHud.items.length > 1 ? `(${myMobileFactionHud.items.length})` : 'Dùng'}` : '🚧Đồ' }}
+          </button>
           <button class="dock-close" title="Ẩn thanh lệnh" @click="showTouchDock = false"><X :size="14" /></button>
         </div>
       </div>
@@ -4241,7 +4412,7 @@ onBeforeUnmount(() => {
 .touch-dock-float::-webkit-scrollbar{display:none}
 .ratio-dock,.cmd-dock{display:flex;gap:4px;flex-wrap:nowrap;flex-shrink:0}
 .ratio-dock button,.cmd-dock button{min-width:34px;min-height:34px;padding:4px 8px;border-radius:8px;border:1px solid #5f4f36;background:#221b13;color:#f5e4be;font-size:.78rem;font-weight:800;cursor:pointer;white-space:nowrap;touch-action:manipulation;display:inline-flex;align-items:center;justify-content:center}
-.ratio-dock button.active{border-color:#f5c852;background:#4a3510;color:#fff4be}
+.ratio-dock button.active,.cmd-dock button.active{border-color:#f5c852;background:#4a3510;color:#fff4be}
 .cmd-dock .dock-close{border-color:#8a443c;background:#2e1613;color:#f7b0a6}
 
 .f-pill.dead{opacity:.36}

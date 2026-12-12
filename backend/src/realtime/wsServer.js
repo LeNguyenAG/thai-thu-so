@@ -130,11 +130,14 @@ export function getOnlineUserIds() {
   return out;
 }
 
-function parseClientFrames(client) {
+const MAX_WS_MESSAGE_BYTES = 512 * 1024;
+
+export function parseClientFrames(client) {
   let buf = client.buffer;
   while (buf.length >= 2) {
     const firstByte = buf[0];
     const secondByte = buf[1];
+    const fin = Boolean(firstByte & 0x80);
     const opcode = firstByte & 0x0f;
     const masked = Boolean(secondByte & 0x80);
     let payloadLen = secondByte & 0x7f;
@@ -151,7 +154,7 @@ function parseClientFrames(client) {
     }
 
     // Chặn gói quá lớn (> 512 KB) để tránh DoS bộ nhớ
-    if (payloadLen > 512 * 1024) {
+    if (payloadLen > MAX_WS_MESSAGE_BYTES) {
       sendRawFrame(client.socket, 0x8);
       client.socket.destroy();
       return;
@@ -172,19 +175,55 @@ function parseClientFrames(client) {
 
     buf = buf.subarray(frameLen);
 
+    // Control frames (Close/Ping/Pong) có thể chen vào giữa các fragmented frames theo RFC 6455
     if (opcode === 0x8) {
-      // Close frame
       sendRawFrame(client.socket, 0x8);
       client.socket.end();
       break;
     } else if (opcode === 0x9) {
-      // Ping -> Pong
       sendRawFrame(client.socket, 0xA, payload);
+      continue;
     } else if (opcode === 0xA) {
       client.alive = true;
-    } else if (opcode === 0x1) {
+      continue;
+    }
+
+    // Hỗ trợ đầy đủ RFC 6455 Multi-Frame Fragmentation (Render/Cloudflare Proxy hay tách gói JSON lớn thành FIN=0 + opcode=0x0!)
+    let fullPayload = null;
+    if (opcode === 0x1 || opcode === 0x2) {
+      if (fin) {
+        client.fragChunks = null;
+        client.fragBytes = 0;
+        client.fragOpcode = 0;
+        if (opcode === 0x1) fullPayload = payload;
+      } else {
+        client.fragOpcode = opcode;
+        client.fragChunks = [payload];
+        client.fragBytes = payload.length;
+      }
+    } else if (opcode === 0x0 && client.fragChunks) {
+      client.fragBytes = (client.fragBytes || 0) + payload.length;
+      if (client.fragBytes > MAX_WS_MESSAGE_BYTES) {
+        client.fragChunks = null;
+        client.fragBytes = 0;
+        sendRawFrame(client.socket, 0x8);
+        client.socket.destroy();
+        return;
+      }
+      client.fragChunks.push(payload);
+      if (fin) {
+        if (client.fragOpcode === 0x1) {
+          fullPayload = Buffer.concat(client.fragChunks, client.fragBytes);
+        }
+        client.fragChunks = null;
+        client.fragBytes = 0;
+        client.fragOpcode = 0;
+      }
+    }
+
+    if (fullPayload) {
       try {
-        const parsed = JSON.parse(payload.toString('utf8'));
+        const parsed = JSON.parse(fullPayload.toString('utf8'));
         if (parsed?.type === 'PING') {
           sendWsEvent(client, 'PONG', { clientTs: parsed.payload?.clientTs || Date.now() });
         } else if (messageHandler) {
@@ -260,6 +299,9 @@ export function attachWebSocketServer(httpServer) {
       socket,
       user: userInfo,
       buffer: Buffer.alloc(0),
+      fragChunks: null,
+      fragBytes: 0,
+      fragOpcode: 0,
       alive: true,
     };
 

@@ -7,6 +7,7 @@
 let ctx = null;
 let masterOut = null;
 let noiseBuffer = null;
+let unlockBound = false;
 const lastPlayedAt = new Map();
 
 function ensureAudio() {
@@ -23,7 +24,7 @@ function ensureAudio() {
     comp.release.setValueAtTime(0.18, ctx.currentTime);
 
     const masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(0.72, ctx.currentTime);
+    masterGain.gain.setValueAtTime(0.76, ctx.currentTime);
     comp.connect(masterGain);
     masterGain.connect(ctx.destination);
     masterOut = comp;
@@ -36,10 +37,45 @@ function ensureAudio() {
       data[i] = Math.random() * 2 - 1;
     }
   }
-  if (ctx.state === 'suspended') {
+  if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
     ctx.resume().catch(() => {});
   }
   return ctx;
+}
+
+/**
+ * Mở khóa tuyệt đối Web Audio API trên iPhone / iPad Safari (bắt buộc chạy trong cử chỉ chạm đầu tiên của người dùng!).
+ */
+export function unlockWarAudio() {
+  const audio = ensureAudio();
+  if (!audio) return;
+  try {
+    if (audio.state !== 'running') {
+      audio.resume().catch(() => {});
+    }
+    const silent = audio.createBuffer(1, 1, audio.sampleRate || 22050);
+    const src = audio.createBufferSource();
+    src.buffer = silent;
+    src.connect(audio.destination);
+    src.start(0);
+  } catch { /* ignore */ }
+}
+
+if (typeof window !== 'undefined' && !unlockBound) {
+  unlockBound = true;
+  const onFirstGesture = () => {
+    unlockWarAudio();
+    if (ctx && ctx.state === 'running') {
+      window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('mousedown', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
+    }
+  };
+  window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+  window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+  window.addEventListener('mousedown', onFirstGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
 }
 
 function playNoiseBurst(audio, {

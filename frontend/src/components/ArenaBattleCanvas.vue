@@ -19,6 +19,7 @@ import {
   Zap,
 } from '@lucide/vue';
 import { ARENA_CONSTANTS, evaluateAiExperience, evaluateGrainStatus, playArenaSfx } from '../data/arenaEngine.js';
+import { unlockWarAudio } from '../data/warAudioEngine.js';
 import { GENERAL_GARRISON_BUFFS } from '../data/conquestEngine.js';
 import { drawGeneralUnit } from '../data/conquestRenderer.js';
 import { acquireFocusMode } from '../utils/activityManager.js';
@@ -54,6 +55,7 @@ const emit = defineEmits(['round-end', 'round-recorded', 'exit', 'update-control
 const mp = useMultiplayerStore();
 let unsubMp = null;
 let netAccum = 0;
+let guestSyncWatchdog = 0;
 let hostSyncHoldTimer = 0;
 
 const shellRef = ref(null);
@@ -971,6 +973,7 @@ function broadcastArenaState(useBeacon = false) {
 function applyArenaState(snap) {
   if (!state || !snap) return;
   hostSyncHoldTimer = 0;
+  guestSyncWatchdog = 0;
   state.phase = snap.phase;
   state.openingTimer = snap.openingTimer;
   state.elapsedSeconds = snap.elapsedSeconds;
@@ -1035,6 +1038,11 @@ function applyArenaState(snap) {
 function updatePhysics(dt) {
   if (!state || isModalBlocking()) return;
   if (isOnlineGuest.value) {
+    guestSyncWatchdog += dt;
+    if (guestSyncWatchdog >= 2.2 && props.onlineCtx?.roomId) {
+      guestSyncWatchdog = 0;
+      mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
+    }
     updateLauncherInput(state.right, state.left, dt);
     updateAmbientLife(state.ambient, W, H, state.elapsedSeconds, dt);
     for (const sideObj of [state.left, state.right]) {
@@ -2226,6 +2234,7 @@ function onPointerMove(e) {
 }
 
 function onPointerDown(e) {
+  unlockWarAudio();
   if (!state || isModalBlocking()) return;
   const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
   if (isTouch || e.button >= 1) e.preventDefault();
@@ -2338,9 +2347,11 @@ onMounted(() => {
   if (isOnline.value) {
     mp.sendPacket('MP_SYNC_REQUEST', { roomId: props.onlineCtx.roomId });
     unsubMp = mp.onPacket(({ type, payload }) => {
-      if (!state || payload?.roomId !== props.onlineCtx?.roomId) return;
+      const pRid = String(payload?.roomId || '').toUpperCase();
+      const myRid = String(props.onlineCtx?.roomId || '').toUpperCase();
+      if (!state || !pRid || pRid !== myRid) return;
       if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_SYNC_REQUEST') {
-        if (state.elapsedSeconds > 0.8 || state.phase === 'FIGHT') broadcastArenaState();
+        broadcastArenaState();
       } else if (props.onlineCtx.isHost && !isSpectator.value && type === 'MP_ARENA_INPUT') {
         const rl = state.right.launcher;
         if (typeof payload.x === 'number') rl.x = payload.x;
