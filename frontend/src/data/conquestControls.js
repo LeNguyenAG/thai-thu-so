@@ -10,6 +10,7 @@ export const CONTROL_ACTIONS = Object.freeze([
   { id: 'buildRoad', label: '🛤️ Mở Đường Mới', category: 'ENG', hint: 'Cử công binh mở Sạn Đạo nối 2 thành' },
   { id: 'buildCamp', label: '🏕️ Lập Doanh Trại Tạm', category: 'ENG', hint: 'Dựng căn cứ dã chiến 95s có Cung Thủ tầm gần' },
   { id: 'buildCannon', label: '💣 Đặt Pháo Mai Phục', category: 'ENG', hint: 'Đặt ụ Pháo ẩn bên tuyến quan đạo bắn nổ lan tầm xa (330px)' },
+  { id: 'deployAmbush', label: '🥷 Cử Quân Mai Phục', category: 'TACTIC', hint: 'Cử đạo quân ẩn nấp giữa đường để tập kích (+35% ST) hoặc chặn đường lui' },
   { id: 'up', label: 'Di chuyển trỏ: Lên', category: 'MOVE', hint: 'Chỉ cần cho bàn phím (chế độ Chuột tự trỏ theo con trỏ chuột)' },
   { id: 'down', label: 'Di chuyển trỏ: Xuống', category: 'MOVE', hint: 'Chỉ cần cho bàn phím' },
   { id: 'left', label: 'Di chuyển trỏ: Trái', category: 'MOVE', hint: 'Chỉ cần cho bàn phím' },
@@ -38,6 +39,7 @@ export const CONTROL_PRESETS = Object.freeze({
       buildRoad: 'KeyC',
       buildCamp: 'KeyV',
       buildCannon: 'KeyB',
+      deployAmbush: 'KeyX',
     },
     altBindings: {
       selectSend: ['KeyF'],
@@ -64,6 +66,7 @@ export const CONTROL_PRESETS = Object.freeze({
       buildRoad: 'Numpad1',
       buildCamp: 'Numpad3',
       buildCannon: 'Numpad2',
+      deployAmbush: 'Numpad4',
     },
     altBindings: {
       selectSend: ['Enter', 'NumpadEnter', 'NumpadDecimal', 'Insert', 'Slash'],
@@ -97,6 +100,7 @@ export const CONTROL_PRESETS = Object.freeze({
       buildRoad: 'Mouse3',
       buildCamp: 'KeyV',
       buildCannon: 'KeyB',
+      deployAmbush: 'KeyX',
     },
     altBindings: {},
   },

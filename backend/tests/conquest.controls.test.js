@@ -14,7 +14,7 @@ test('đủ 3 bộ điều khiển chuẩn: Bàn Phím Trái (WASD), Bàn Phím 
   assert.ok(CONTROL_PRESETS.LEFT_KB);
   assert.ok(CONTROL_PRESETS.RIGHT_KB);
   assert.ok(CONTROL_PRESETS.MOUSE);
-  assert.equal(CONTROL_ACTIONS.length, 13);
+  assert.equal(CONTROL_ACTIONS.length, 14);
 
   const left = applyPresetToProfile('LEFT_KB');
   assert.equal(left.usesMouseAim, false);
@@ -22,6 +22,7 @@ test('đủ 3 bộ điều khiển chuẩn: Bàn Phím Trái (WASD), Bàn Phím 
   assert.equal(resolveActionForInput(left, 'Space'), 'selectSend');
   assert.equal(resolveActionForInput(left, 'KeyF'), 'selectSend'); // phím phụ F vẫn ăn
   assert.equal(resolveActionForInput(left, 'KeyB'), 'buildCannon');
+  assert.equal(resolveActionForInput(left, 'KeyX'), 'deployAmbush');
 
   const right = applyPresetToProfile('RIGHT_KB');
   assert.equal(resolveActionForInput(right, 'ArrowRight'), 'right');

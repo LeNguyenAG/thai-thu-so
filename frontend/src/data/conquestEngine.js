@@ -4,7 +4,7 @@ export const CONQUEST_CONSTANTS = Object.freeze({
   BASE_REGEN_PER_SEC: 1.0,
   UNLIMITED_TROOPS: true, // Giới hạn lính tối đa = VÔ HẠN!
   BANDIT_MAX_TROOPS: 65,
-  BASE_MARCH_SPEED: 52, // Hành quân chậm rãi chiến thuật (~9-18s/tuyến) để kịp chặn đánh & nả đại bác dọc đường!
+  BASE_MARCH_SPEED: 38, // Hành quân chậm rãi chiến thuật (~12-24s/tuyến) để kịp chặn đánh, mai phục & bọc hậu!
   WOUNDED_RECOVERY_SHARE: 0.25,
   PHO2_WOUNDED_SHARE: 0.38,
   SURPLUS_TRANSFER_RATE: 0.5,
@@ -1038,4 +1038,326 @@ export function chooseAiConquestMove(faction, allNodes, adjacency, activeConvoys
     }
   }
   return bestMove;
+}
+
+// ============================================================================
+// HỆ THỐNG THỜI TIẾT ĐỘNG, SÔNG CHẮN NGANG, NÚI HIỂM YẾU, SƯƠNG MÙ & MAI PHỤC!
+// ============================================================================
+
+export const CONQUEST_WEATHER_EVENTS = Object.freeze({
+  QUANG_DANG: {
+    code: 'QUANG_DANG',
+    name: 'Quang Đãng',
+    icon: '☀️',
+    color: '#ffe699',
+    durationSec: 22,
+    marchSpeedMult: 1.0,
+    riverSpeedMult: 0.78, // Bình thường qua sông chậm 22%
+    mountainSpeedMult: 0.85,
+    regenMult: 1.0,
+    scoutRadius: 275,
+    cannonDmgMult: 1.0,
+    riverWidthScale: 1.0,
+    windX: 0,
+    summary: 'Trời quang mây tạnh · Hành quân & trinh sát ổn định (vượt sông chậm 22%).',
+  },
+  NUOC_LEN: {
+    code: 'NUOC_LEN',
+    name: 'Nước Lên · Lũ Dâng',
+    icon: '🌊',
+    color: '#5ed6ff',
+    durationSec: 17,
+    marchSpeedMult: 0.94,
+    riverSpeedMult: 0.56, // Lũ dâng qua sông cực chậm -44%!
+    mountainSpeedMult: 0.84,
+    regenMult: 0.95,
+    scoutRadius: 245,
+    cannonDmgMult: 0.9,
+    riverWidthScale: 1.48,
+    windX: 0,
+    summary: 'Sông dâng rộng & chảy xiết: vượt sông chậm -44% (rất dễ bị phục kích & đại bác tỉa ven sông)!',
+  },
+  BAO_TUYET: {
+    code: 'BAO_TUYET',
+    name: 'Bão Tuyết',
+    icon: '❄️',
+    color: '#c9ecff',
+    durationSec: 16,
+    marchSpeedMult: 0.72, // Toàn bản đồ chậm -28%!
+    riverSpeedMult: 0.85, // Mặt sông đóng băng nhẹ dễ vượt hơn lũ
+    mountainSpeedMult: 0.68, // Đèo núi tuyết cực chậm!
+    regenMult: 0.85,
+    scoutRadius: 215,
+    cannonDmgMult: 0.88,
+    riverWidthScale: 0.95,
+    windX: -0.6,
+    summary: 'Bão tuyết phủ kín: hành quân chậm -28%, đèo núi đóng băng -32%, hồi lính -15% — ưu thế phòng thủ!',
+  },
+  BAO_CAT: {
+    code: 'BAO_CAT',
+    name: 'Bão Cát Mù Mịt',
+    icon: '🏜️',
+    color: '#f5c26b',
+    durationSec: 15,
+    marchSpeedMult: 0.84,
+    riverSpeedMult: 0.76,
+    mountainSpeedMult: 0.8,
+    regenMult: 0.92,
+    scoutRadius: 165, // Sương mù cát che khuất tầm nhìn!
+    cannonDmgMult: 0.78, // Pháo bắn giảm độ chuẩn -22%
+    riverWidthScale: 0.9,
+    windX: 1.0,
+    summary: 'Bão cát giảm mạnh tầm trinh sát (165px) & giảm -22% sát thương pháo — thời cơ vàng để giấu quân Mai Phục!',
+  },
+  THUAN_PHONG: {
+    code: 'THUAN_PHONG',
+    name: 'Cuồng Phong · Gió Đông',
+    icon: '🌪️',
+    color: '#9ef5c8',
+    durationSec: 15,
+    marchSpeedMult: 1.05,
+    riverSpeedMult: 0.75,
+    mountainSpeedMult: 0.86,
+    regenMult: 1.05,
+    scoutRadius: 285,
+    cannonDmgMult: 1.15, // Gió mạnh trợ hỏa pháo +15%!
+    riverWidthScale: 1.05,
+    windX: 1.1,
+    summary: 'Gió lớn thổi từ Tây sang Đông: quân đi xuôi gió +22% tốc, đi ngược gió -14%, pháo & hỏa công +15% lực!',
+  },
+});
+
+export function rollNextWeather(prevCode = 'QUANG_DANG', biomeId = '') {
+  if (prevCode !== 'QUANG_DANG') return CONQUEST_WEATHER_EVENTS.QUANG_DANG;
+  const pool = ['NUOC_LEN', 'BAO_TUYET', 'BAO_CAT', 'THUAN_PHONG'];
+  if (biomeId === 'GIANG_NAM' || biomeId === 'NAM_MAN') pool.push('NUOC_LEN', 'THUAN_PHONG');
+  else if (biomeId === 'TAY_BAC' || biomeId === 'BAC_CUONG') pool.push('BAO_TUYET', 'BAO_CAT');
+  else if (biomeId === 'TAY_THUC') pool.push('NUOC_LEN', 'BAO_TUYET');
+  const picked = pool[Math.floor(Math.random() * pool.length)] || 'NUOC_LEN';
+  return CONQUEST_WEATHER_EVENTS[picked];
+}
+
+/**
+ * Sinh Sông Chắn Ngang + Dãy Núi Hiểm Yếu tạo bàn đạp chiến thuật thực thụ trên sa bàn W×H!
+ */
+export function buildTacticalTerrainFeatures(W, H, biome, nodes = []) {
+  const seed = String(biome?.id || 'TRUNG_NGUYEN').split('').reduce((s, ch) => s + ch.charCodeAt(0) * 19, 101);
+  // 1. Sông chắn ngang chia cắt trung tuyến (uốn lượn mềm mại dọc từ Bắc xuống Nam)
+  const riverPoints = [];
+  const riverBaseX = W * (0.47 + ((seed % 7) - 3) * 0.015);
+  const amp = 140 + (seed % 4) * 24;
+  for (let i = 0; i <= 14; i += 1) {
+    const t = i / 14;
+    const y = -40 + t * (H + 80);
+    const x = riverBaseX + Math.sin(t * Math.PI * 2.1 + (seed % 5)) * amp;
+    riverPoints.push({ x: Math.round(x), y: Math.round(y) });
+  }
+  const riverWidth = biome?.id === 'GIANG_NAM' ? 92 : biome?.id === 'TAY_BAC' ? 68 : 78;
+
+  // 2. 3 Cụm Núi Hiểm Yếu / Đèo Cao đặt tránh đè trực tiếp lên tâm thành, nhưng kề sát các nút chốt chặn!
+  const candidateCenters = [
+    { x: W * 0.31, y: H * 0.28, r: 122 },
+    { x: W * 0.69, y: H * 0.72, r: 126 },
+    { x: W * 0.50, y: H * 0.19, r: 108 },
+    { x: W * 0.51, y: H * 0.82, r: 112 },
+  ];
+  const mountains = [];
+  for (let i = 0; i < candidateCenters.length && mountains.length < 3; i += 1) {
+    const c = candidateCenters[(i + seed) % candidateCenters.length];
+    let mx = c.x;
+    let my = c.y;
+    for (let tries = 0; tries < 5; tries += 1) {
+      const clash = nodes.find((n) => Math.hypot(n.x - mx, n.y - my) < 118);
+      if (!clash) break;
+      mx += (mx < W * 0.5 ? -55 : 55);
+      my += (my < H * 0.5 ? 45 : -45);
+    }
+    mountains.push({
+      x: Math.round(Math.max(180, Math.min(W - 180, mx))),
+      y: Math.round(Math.max(150, Math.min(H - 150, my))),
+      r: c.r,
+      name: i === 0 ? 'Đèo Hổ Cứ' : i === 1 ? 'Núi Kỳ Sơn' : 'Ải Kiếm Các',
+    });
+  }
+
+  return {
+    river: { points: riverPoints, baseWidth: riverWidth, name: biome?.id === 'GIANG_NAM' ? 'Trường Giang' : 'Hoàng Hà Chi Lưu' },
+    mountains,
+  };
+}
+
+export function distancePointToPolyline(px, py, pts) {
+  let minDist = Infinity;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / len2));
+    const d = Math.hypot(px - (a.x + dx * t), py - (a.y + dy * t));
+    if (d < minDist) minDist = d;
+  }
+  return minDist;
+}
+
+/**
+ * Tính hệ số tốc độ hành quân thực tế tại điểm (x, y) dựa trên Sông, Núi & Thời Tiết Động!
+ */
+export function computePointTerrainEffect(x, y, dirX, terrainFeatures, weather = CONQUEST_WEATHER_EVENTS.QUANG_DANG) {
+  const w = weather || CONQUEST_WEATHER_EVENTS.QUANG_DANG;
+  let speedMult = w.marchSpeedMult ?? 1.0;
+  let onRiver = false;
+  let onMountain = false;
+
+  if (terrainFeatures?.river?.points?.length) {
+    const effHalfW = ((terrainFeatures.river.baseWidth || 78) * (w.riverWidthScale || 1)) * 0.55;
+    if (distancePointToPolyline(x, y, terrainFeatures.river.points) <= effHalfW) {
+      onRiver = true;
+      speedMult *= (w.riverSpeedMult ?? 0.78);
+    }
+  }
+  if (terrainFeatures?.mountains?.length) {
+    for (let i = 0; i < terrainFeatures.mountains.length; i += 1) {
+      const m = terrainFeatures.mountains[i];
+      if (Math.hypot(x - m.x, y - m.y) <= m.r * 1.05) {
+        onMountain = true;
+        speedMult *= (w.mountainSpeedMult ?? 0.85);
+        break;
+      }
+    }
+  }
+  if (w.code === 'THUAN_PHONG' && Math.abs(dirX) > 0.15) {
+    speedMult *= dirX > 0 ? 1.22 : 0.86;
+  }
+  return {
+    speedMult: Math.max(0.32, Math.min(1.5, speedMult)),
+    onRiver,
+    onMountain,
+  };
+}
+
+// === SƯƠNG MÙ CHIẾN TRANH (FOG OF WAR) & QUY LUẬT THÁM BÁO CÔNG BẰNG ===
+export const FOG_OF_WAR_RULES = Object.freeze({
+  BASE_SCOUT_RADIUS: 275,
+  SCOUT_MEMORY_SEC: 8, // Giữ thông tin thành địch 8s sau khi quân trinh sát đi qua hoặc công thành
+  OVERWHELM_RATIO: 1.5, // Nếu quân địch > 1.5x quân ta kề cạnh (cao hơn ta 1 nửa!) -> Thám báo khẩn cấp lộ tin!
+  OVERWHELM_MIN_TROOPS: 24,
+  OVERWHELM_REVEAL_SEC: 7, // Lộ rõ trong 7 giây vàng để người chơi ghi nhớ & điều binh
+  OVERWHELM_COOLDOWN_SEC: 18, // Sau khi ẩn đi phải chờ 18s mới kích hoạt thám báo áp đảo lại
+});
+
+export function evaluateNodeVisibility({
+  node,
+  viewerFactionId,
+  factionById = {},
+  nodes = [],
+  convoys = [],
+  ambushes = [],
+  adjacency = new Map(),
+  intelMemory = {},
+  elapsed = 0,
+  weather = CONQUEST_WEATHER_EVENTS.QUANG_DANG,
+}) {
+  if (!node) return { visible: false, reason: 'NONE', remainingSec: 0 };
+  if (!viewerFactionId) return { visible: true, reason: 'SPECTATOR', remainingSec: 0 };
+
+  const viewerF = factionById[viewerFactionId];
+  const isAlly = (oid) => {
+    if (!oid) return false;
+    if (oid === viewerFactionId) return true;
+    return Boolean(viewerF && factionById[oid] && areAlliedFactions(viewerF, factionById[oid]));
+  };
+
+  if (isAlly(node.ownerId)) {
+    return { visible: true, reason: 'ALLY', remainingSec: 0 };
+  }
+
+  const scoutR = weather?.scoutRadius || FOG_OF_WAR_RULES.BASE_SCOUT_RADIUS;
+  const memKey = `${viewerFactionId}::${node.code}`;
+  let mem = intelMemory[memKey];
+  if (!mem) {
+    mem = { revealUntil: 0, reason: '', overwhelmCdUntil: 0 };
+    intelMemory[memKey] = mem;
+  }
+
+  // 1. Đoàn quân phe ta/đồng minh đi gần thành hoặc đang công thành -> soi rõ & gia hạn bộ nhớ tình báo 8s!
+  const nearbyFriendly = convoys.some(
+    (c) => !c.isBandit && isAlly(c.ownerId) && (c.toCode === node.code || Math.hypot(c.x - node.x, c.y - node.y) <= scoutR)
+  );
+  if (nearbyFriendly) {
+    mem.revealUntil = Math.max(mem.revealUntil, elapsed + FOG_OF_WAR_RULES.SCOUT_MEMORY_SEC);
+    mem.reason = 'SCOUT';
+    return { visible: true, reason: 'SCOUT', remainingSec: Math.ceil(mem.revealUntil - elapsed) };
+  }
+
+  // 2. Đạo quân Mai Phục phe ta ẩn trên tuyến đường nối trực tiếp thành này -> tiền trạm trinh sát!
+  const ambushScout = ambushes.some(
+    (am) => isAlly(am.ownerId) && am.status === 'HIDDEN' && (am.aCode === node.code || am.bCode === node.code)
+  );
+  if (ambushScout) {
+    mem.revealUntil = Math.max(mem.revealUntil, elapsed + 4);
+    mem.reason = 'AMBUSH_SCOUT';
+    return { visible: true, reason: 'AMBUSH_SCOUT', remainingSec: 0 };
+  }
+
+  // 3. Ký ức tình báo đang còn hiệu lực (từ công thành / đi ngang / thám báo khẩn cấp)
+  if (mem.revealUntil > elapsed) {
+    return { visible: true, reason: mem.reason || 'INTEL', remainingSec: Math.ceil(mem.revealUntil - elapsed) };
+  }
+
+  // 4. Quy luật Thám Báo Khẩn Cấp: Thành địch giáp biên có quân số CAO HƠN TA ÍT NHẤT 1 NỬA (>= 1.5x) & >= 24 quân!
+  if (elapsed >= (mem.overwhelmCdUntil || 0) && Math.floor(node.troops || 0) >= FOG_OF_WAR_RULES.OVERWHELM_MIN_TROOPS) {
+    const neighborCodes = Array.from(adjacency.get(node.code) || []);
+    const myBorderCities = neighborCodes
+      .map((c) => nodes.find((n) => n.code === c))
+      .filter((n) => n && isAlly(n.ownerId));
+    if (myBorderCities.length > 0) {
+      const weakestAllyTroops = Math.max(1, Math.min(...myBorderCities.map((n) => Math.floor(n.troops || 1))));
+      if (Math.floor(node.troops) >= weakestAllyTroops * FOG_OF_WAR_RULES.OVERWHELM_RATIO) {
+        mem.revealUntil = elapsed + FOG_OF_WAR_RULES.OVERWHELM_REVEAL_SEC;
+        mem.overwhelmCdUntil = elapsed + FOG_OF_WAR_RULES.OVERWHELM_REVEAL_SEC + FOG_OF_WAR_RULES.OVERWHELM_COOLDOWN_SEC;
+        mem.reason = 'OVERWHELM_INTEL';
+        return {
+          visible: true,
+          reason: 'OVERWHELM_INTEL',
+          remainingSec: FOG_OF_WAR_RULES.OVERWHELM_REVEAL_SEC,
+          justTriggered: true,
+        };
+      }
+    }
+  }
+
+  return { visible: false, reason: 'FOG', remainingSec: 0 };
+}
+
+// === TÍNH NĂNG MAI PHỤC DỌC ĐƯỜNG (ROADSIDE AMBUSH SQUAD) ===
+export const AMBUSH_RULES = Object.freeze({
+  MAX_PER_FACTION: 3,
+  MIN_TROOPS: 10,
+  STRIKE_RANGE: 265, // Tầm phát hiện & tập kích đoàn địch đi ngang
+  STRIKE_ATTACK_BONUS: 0.35, // +35% sát thương Tập Kích bất ngờ!
+  SORTIE_SPEED_MULT: 1.28, // +28% tốc độ xung phong khi xuất kích đánh úp thành rỗng / chặn đường lui!
+  DURATION_SEC: 120,
+});
+
+export function canDeployAmbushSquad({ fromNode, toNode, factionId, adjacency, existingAmbushes = 0, ratio = 0.5 }) {
+  if (!fromNode || fromNode.ownerId !== factionId) {
+    return { ok: false, reason: 'Hãy chọn thành phe mình trước để cử quân mai phục!' };
+  }
+  if (!toNode || fromNode.code === toNode.code) {
+    return { ok: false, reason: 'Hãy chọn 1 tuyến đường / thành nối liền để đặt điểm mai phục!' };
+  }
+  if (!adjacency?.get(fromNode.code)?.has(toNode.code)) {
+    return { ok: false, reason: 'Chỉ đặt quân mai phục trên tuyến quan đạo nối liền!' };
+  }
+  if (existingAmbushes >= AMBUSH_RULES.MAX_PER_FACTION) {
+    return { ok: false, reason: `Tối đa ${AMBUSH_RULES.MAX_PER_FACTION} đạo quân mai phục cùng lúc!` };
+  }
+  const available = Math.floor(fromNode.troops || 0);
+  const sendCount = Math.min(available - 1, Math.max(AMBUSH_RULES.MIN_TROOPS, Math.floor(available * ratio)));
+  if (available < AMBUSH_RULES.MIN_TROOPS + 1 || sendCount < AMBUSH_RULES.MIN_TROOPS) {
+    return { ok: false, reason: `Cần ít nhất ${AMBUSH_RULES.MIN_TROOPS + 1} quân tại thành để cử đội mai phục!` };
+  }
+  return { ok: true, sendCount };
 }
