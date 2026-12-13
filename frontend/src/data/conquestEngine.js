@@ -1522,12 +1522,13 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
     }
   }
 
-  // 8. Tạo ĐƯỜNG HÀNH QUÂN UỐN LƯỢN THỰC TẾ (cong quanh núi/hồ, ngã 3-4-5, phân biệt Quan Đạo đất liền & Thủy Lộ biển!)
+  // 8. Tạo ĐƯỜNG HÀNH QUÂN UỐN LƯỢN THỰC TẾ (cong quanh núi/hồ, ngã 3-4-5, CHỈ vẽ Thủy Lộ biển khi chiến trường thực sự có biển!)
   const nodeMapForRoads = Object.fromEntries(nodes.map((n) => [n.code, n]));
   const roadObstacles = [
-    ...MAP_MOUNTAINS.map((mr) => ({ ...projectGeo(mr.at[0], mr.at[1]), r: 150 })),
-    ...MAP_LAKES.map((lk) => ({ ...projectGeo(lk.x, lk.y), r: Math.max(85, lk.rx * effScale * 0.9) })),
+    ...MAP_MOUNTAINS.map((mr) => ({ ...projectGeo(mr.at[0], mr.at[1]), r: 170 })),
+    ...MAP_LAKES.map((lk) => ({ ...projectGeo(lk.x, lk.y), r: Math.max(95, lk.rx * effScale * 0.9) })),
   ];
+  const anyTrueSeaCity = nodes.some((n) => isTrueSeaCity(n));
   const edgeWaypoints = {};
   const edgeSeaFlags = {};
   for (let i = 0; i < edges.length; i += 1) {
@@ -1539,13 +1540,17 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
     const seedVal = (aCode.charCodeAt(0) * 31 + bCode.charCodeAt(bCode.length - 1) * 17 + i * 13);
     const pts = buildCurvedRoadWaypoints(na, nb, roadObstacles, seedVal);
     edgeWaypoints[ek] = pts;
-    // Kiểm tra đoạn đường có vượt biển hay không để vẽ Thủy Lộ nét đứt xanh-vàng
-    let seaSamples = 0;
-    for (let s = 1; s < pts.length - 1; s += 1) {
-      const ag = unprojectToAtlas(pts[s].x, pts[s].y);
-      if (isAtlasGeoPointInSea(ag.geoX, ag.svgY)) seaSamples += 1;
+    // TUYỆT ĐỐI KHÔNG đánh dấu Thủy Lộ biển trên các chiến trường nội địa!
+    if (anyTrueSeaCity) {
+      let seaSamples = 0;
+      for (let s = 1; s < pts.length - 1; s += 1) {
+        const ag = unprojectToAtlas(pts[s].x, pts[s].y);
+        if (isAtlasGeoPointInSea(ag.geoX, ag.svgY)) seaSamples += 1;
+      }
+      edgeSeaFlags[ek] = seaSamples >= 1 || (isTrueSeaCity(na) && isTrueSeaCity(nb));
+    } else {
+      edgeSeaFlags[ek] = false;
     }
-    edgeSeaFlags[ek] = seaSamples >= 1 || (na.terrain === 'BIEN' && nb.terrain === 'BIEN');
   }
   const junctions = detectRoadJunctions(edges, edgeWaypoints, nodeMapForRoads);
 
@@ -2228,6 +2233,168 @@ export function isAtlasGeoPointInSea(geoX, svgY) {
   return false;
 }
 
+// Các vùng 100% NỘI ĐỊA trên bản đồ Tam Quốc — KHÔNG BAO GIỜ bị vẽ biển hay đặt thành ngoài đảo!
+export const STRICT_INLAND_REGIONS = Object.freeze(new Set([
+  'NAM_MAN', 'ICH_CHAU', 'KHUONG', 'TAY_VUC', 'LUONG_CHAU',
+  'TU_LE', 'KINH_CHAU', 'DU_CHAU', 'DUYEN_CHAU', 'TINH_CHAU',
+  'KY_CHAU', 'HUNG_NO', 'TIEN_TI', 'O_HOAN',
+]));
+
+/**
+ * Xác định chính xác 1 thành có THẬT SỰ nằm ngoài biển / ven hải đảo theo địa lý DB hay không:
+ * - Thành thuộc vùng nội địa (Tương Dương, Thành Đô, Lạc Dương, Nam Man, Khương...) có địa hình đất liền => LUÔN LÀ ĐẤT LIỀN!
+ * - Chỉ thành có loaiDiaHinh === 'BIEN' HOẶC tọa độ DB gốc thật sự nằm trên biển của vùng duyên hải mới tính là thành biển/đảo!
+ */
+export function isTrueSeaCity(node) {
+  if (!node) return false;
+  if (node.terrain === 'BIEN') return true;
+  const regCode = node.originRegionCode || node.regionCode;
+  if (!regCode || STRICT_INLAND_REGIONS.has(regCode)) return false;
+  const gx = Number(node.geoX);
+  const gsy = Number.isFinite(Number(node.geoSvgY)) ? Number(node.geoSvgY) : (Number.isFinite(Number(node.geoY)) ? 100 - Number(node.geoY) : NaN);
+  if (Number.isFinite(gx) && Number.isFinite(gsy)) {
+    return isAtlasGeoPointInSea(gx, gsy);
+  }
+  return false;
+}
+
+/**
+ * Phân loại 7 HỆ SINH THÁI ĐỊA HÌNH CHIẾN TRƯỜNG ĐẶC THÙ theo đúng các vùng đang giao chiến
+ * (không còn mặc định 1 kiểu map giống nhau hay trận nào cũng có biển!):
+ */
+export function resolveTheaterTerrainArchetype(regionCodes = [], nodes = []) {
+  const set = new Set(regionCodes || []);
+  const has = (...codes) => codes.some((c) => set.has(c));
+  const hasRealSeaCity = (nodes || []).some((n) => isTrueSeaCity(n));
+
+  if (has('NAM_MAN')) {
+    return {
+      code: 'DAI_SON_NAM_MAN',
+      name: 'Đại Sơn & Rừng Đầm Lầy Nam Man',
+      icon: '⛰️🌿',
+      giantMountains: true,
+      hasSwamps: true,
+      hasJungles: true,
+      hasDunes: false,
+      hasMeadows: false,
+      mountainNames: ['Đại Tuyết Sơn', 'Hoàng Liên Lĩnh', 'Ngũ Độc Sơn', 'Đèo Bàn Xà'],
+    };
+  }
+  if (has('ICH_CHAU', 'TINH_CHAU')) {
+    return {
+      code: 'DAI_SON_HIEM_DIA',
+      name: 'Đại Sơn Hiểm Địa · Thục Đạo / Thái Hành',
+      icon: '🏔️',
+      giantMountains: true,
+      hasSwamps: false,
+      hasJungles: has('ICH_CHAU'),
+      hasDunes: false,
+      hasMeadows: false,
+      mountainNames: has('ICH_CHAU')
+        ? ['Ba Thục Quần Sơn', 'Đỉnh Kiếm Các', 'Đại Ba Sơn', 'Ngũ Đinh Lĩnh']
+        : ['Thái Hành Đại Sơn', 'Lữ Lương Sơn', 'Hằng Sơn Hiểm Đạo', 'Đèo Nhạn Môn'],
+    };
+  }
+  if (has('TAY_VUC', 'LUONG_CHAU', 'KHUONG')) {
+    return {
+      code: 'SA_MAC_OC_DAO',
+      name: 'Sa Mạc Cồn Cát · Hẻm Núi & Ốc Đảo',
+      icon: '🏜️',
+      giantMountains: has('KHUONG'),
+      hasSwamps: false,
+      hasJungles: false,
+      hasDunes: true,
+      hasMeadows: false,
+      mountainNames: ['Kỳ Liên Tuyết Sơn', 'Côn Lôn Sơn Mạch', 'Hắc Thạch Lĩnh'],
+    };
+  }
+  if (has('GIAO_CHAU', 'SON_VIET')) {
+    return {
+      code: 'RUNG_NHIET_DOI',
+      name: 'Rừng Rậm Nhiệt Đới · Núi Đá Vôi & Đầm Lầy',
+      icon: '🌴',
+      giantMountains: false,
+      hasSwamps: true,
+      hasJungles: true,
+      hasDunes: false,
+      hasMeadows: false,
+      mountainNames: ['Nam Lĩnh Sơn', 'Ngũ Lĩnh Đá Vôi', 'Trường Sơn Đèo'],
+    };
+  }
+  if (has('HUNG_NO', 'TIEN_TI', 'O_HOAN')) {
+    return {
+      code: 'THAO_NGUYEN_TUYET',
+      name: 'Thảo Nguyên Bạt Ngàn & Tuyết Lĩnh Phương Bắc',
+      icon: '❄️🐎',
+      giantMountains: false,
+      hasSwamps: false,
+      hasJungles: false,
+      hasDunes: false,
+      hasMeadows: true,
+      mountainNames: ['Âm Sơn Đại Lĩnh', 'Yên Sơn Tuyết Phong', 'Lang Cư Tư Sơn'],
+    };
+  }
+  if (hasRealSeaCity && has('LAM_AP', 'CAO_CAU_LY', 'THANH_CHAU', 'U_CHAU', 'DUONG_CHAU')) {
+    return {
+      code: 'HAI_VUC_QUAN_DAO',
+      name: 'Duyên Hải & Quần Đảo Thủy Chiến',
+      icon: '⛵',
+      giantMountains: false,
+      hasSwamps: false,
+      hasJungles: has('LAM_AP'),
+      hasDunes: false,
+      hasMeadows: false,
+      mountainNames: ['Thái Sơn Lĩnh', 'Hải Đảo Đá Ngầm'],
+    };
+  }
+  if (has('KINH_CHAU', 'DUONG_CHAU')) {
+    return {
+      code: 'GIANG_HA_DAM_HO',
+      name: 'Giang Hà · Đầm Hồ & Đồng Bằng Phù Sa',
+      icon: '🌊🌾',
+      giantMountains: false,
+      hasSwamps: false,
+      hasJungles: true,
+      hasDunes: false,
+      hasMeadows: true,
+      mountainNames: ['Đại Biệt Sơn', 'Mạc Phụ Sơn', 'Núi Xích Bích'],
+    };
+  }
+  return {
+    code: 'TRUNG_NGUYEN_BINH_NGUYEN',
+    name: 'Trung Nguyên Đại Bình Nguyên & Gò Đồi',
+    icon: '🌾',
+    giantMountains: false,
+    hasSwamps: false,
+    hasJungles: false,
+    hasDunes: false,
+    hasMeadows: true,
+    mountainNames: ['Tung Sơn', 'Tần Lĩnh', 'Hàm Cốc Đồi'],
+  };
+}
+
+/**
+ * Uốn lại các tuyến quan đạo vòng qua Núi Khổng Lồ, Đầm Lầy & Hồ Nước vừa được sinh ra
+ * => Đường hành quân thực sự vòng quanh chân núi cực to chứ không xuyên thẳng qua đỉnh núi!
+ */
+export function rerouteRoadsAroundObstacles(edgeWaypoints, edgeMeta = [], nodeByCode = {}, terrainFeatures = null) {
+  if (!edgeWaypoints || !terrainFeatures) return;
+  const obstacles = [
+    ...(terrainFeatures.mountains || []).map((m) => ({ x: m.x, y: m.y, r: m.r * (m.tier === 'GIANT' ? 1.05 : 0.92) })),
+    ...(terrainFeatures.lakes || []).map((l) => ({ x: l.x, y: l.y, r: Math.max(l.rx, l.ry) * 1.05 })),
+    ...(terrainFeatures.swamps || []).map((s) => ({ x: s.x, y: s.y, r: Math.max(s.rx, s.ry) * 0.95 })),
+  ];
+  if (!obstacles.length) return;
+  for (let i = 0; i < edgeMeta.length; i += 1) {
+    const em = edgeMeta[i];
+    const na = nodeByCode[em.a];
+    const nb = nodeByCode[em.b];
+    if (!na || !nb) continue;
+    const seedVal = (em.a.charCodeAt(0) * 31 + em.b.charCodeAt(em.b.length - 1) * 17 + i * 13);
+    edgeWaypoints[em.key] = buildCurvedRoadWaypoints(na, nb, obstacles, seedVal);
+  }
+}
+
 export function buildIslandContour(cx, cy, radius = 110, seed = 1) {
   const pts = [];
   const count = 14;
@@ -2254,19 +2421,30 @@ export function buildCurvedRoadWaypoints(nodeA, nodeB, obstacles = [], seed = 1)
   const px = -uy;
   const py = ux;
 
-  // Độ cong tự nhiên né chướng ngại vật (núi, hồ) + uốn nhẹ theo địa thế thực (không bao giờ thẳng đơ!)
-  let bend = ((seed % 2 === 0 ? 1 : -1) * Math.min(135, Math.max(42, dist * 0.11))) * (0.75 + ((seed % 5) * 0.1));
+  // Độ cong tự nhiên né chướng ngại vật (đặc biệt Núi Khổng Lồ r=260-360px, Hồ, Đầm Lầy!) — KHÔNG BAO GIỜ thẳng đơ!
+  let bend = ((seed % 2 === 0 ? 1 : -1) * Math.min(145, Math.max(46, dist * 0.12))) * (0.78 + ((seed % 5) * 0.09));
   const midX = (nodeA.x + nodeB.x) * 0.5;
   const midY = (nodeA.y + nodeB.y) * 0.5;
+  let worstOb = null;
+  let worstOverlap = 0;
   for (let i = 0; i < obstacles.length; i += 1) {
     const ob = obstacles[i];
-    const dToMid = Math.hypot(ob.x - midX, ob.y - midY);
-    if (dToMid < (ob.r || 130) + 120) {
-      // Đẩy đường uốn vòng sang phía đối diện núi/hồ!
-      const side = ((ob.x - midX) * px + (ob.y - midY) * py) >= 0 ? -1 : 1;
-      bend = side * Math.max(Math.abs(bend), (ob.r || 130) + 75);
-      break;
+    const obR = ob.r || 130;
+    // Kiểm tra khoảng cách từ tâm chướng ngại vật tới đoạn thẳng nối A-B
+    const tProj = Math.max(0.15, Math.min(0.85, ((ob.x - nodeA.x) * dx + (ob.y - nodeA.y) * dy) / (dist * dist)));
+    const qx = nodeA.x + dx * tProj;
+    const qy = nodeA.y + dy * tProj;
+    const dLine = Math.hypot(ob.x - qx, ob.y - qy);
+    const overlap = (obR + 95) - dLine;
+    if (overlap > worstOverlap) {
+      worstOverlap = overlap;
+      worstOb = ob;
     }
+  }
+  if (worstOb) {
+    const side = ((worstOb.x - midX) * px + (worstOb.y - midY) * py) >= 0 ? -1 : 1;
+    const detour = Math.min(540, Math.max(Math.abs(bend), (worstOb.r || 160) + 125));
+    bend = side * detour;
   }
   const sCurve = ((seed % 3) - 1) * Math.min(55, dist * 0.055);
   const c1x = nodeA.x + dx * 0.33 + px * (bend * 0.82 + sCurve);
@@ -2565,38 +2743,33 @@ export function buildTacticalTerrainFeatures(
     }
   }
 
-  // 4. Bờ Biển & Quần Đảo ĐỒNG BỘ 100% BẢN ĐỒ GỐC (/assets/han-imperial-atlas-v1.5.1.png):
-  // - Khi có geoProjection: TUYỆT ĐỐI KHÔNG vẽ dải biển giả bên phải làm ngập Tương Dương!
-  //   Chỉ những thành thật sự nằm ngoài biển trên bản đồ gốc (hoặc loaiDiaHinh==='BIEN') mới được đắp Đảo/Bán đảo 3D!
+  const archetype = resolveTheaterTerrainArchetype(allCodes, nodes);
+
+  // 4. Bờ Biển & Quần Đảo THẬT SỰ CHÍNH XÁC (TUYỆT ĐỐI KHÔNG đặt thành nội địa ra biển hay vẽ biển giả!):
+  // - Khi có geoProjection: CHỈ bật biển nếu CÓ ÍT NHẤT 1 thành thật sự là thành biển/đảo (isTrueSeaCity === true)!
+  // - Mọi trận giữa các vùng nội địa (Nam Man, Ích Châu, Tư Lệ, Kinh Châu, Khương, Tây Vực, Tịnh Châu...) => sea = null 100%!
   let sea = null;
   if (geoProjection?.unproject) {
     const islands = [];
     for (let idx = 0; idx < (nodes || []).length; idx += 1) {
       const n = nodes[idx];
-      const ag = geoProjection.unproject(n.x, n.y);
-      const onAtlasSea = isAtlasGeoPointInSea(ag.geoX, ag.svgY);
-      if (onAtlasSea || n.terrain === 'BIEN') {
-        const islR = (CITY_TIER_RULES[n.tier]?.radius || 64) + 74;
+      if (!n.isDbCity) continue;
+      if (isTrueSeaCity(n)) {
+        const gsy = Number.isFinite(Number(n.geoSvgY)) ? Number(n.geoSvgY) : (100 - Number(n.geoY || 50));
+        const onAtlasSea = isAtlasGeoPointInSea(Number(n.geoX), gsy);
+        const islR = (CITY_TIER_RULES[n.tier]?.radius || 64) + 78;
         islands.push({
           code: n.code,
           name: n.short || n.name,
           x: Math.round(n.x),
           y: Math.round(n.y),
           r: islR,
-          isPeninsula: n.terrain === 'BIEN' && !onAtlasSea,
+          isPeninsula: !onAtlasSea,
           contour: buildIslandContour(n.x, n.y, islR, idx + seed),
         });
       }
     }
-    // Kiểm tra xem trong khung cắt bản đồ gốc có phần biển nào hiện diện không
-    let seaCells = 0;
-    for (let gx = 0; gx <= 6; gx += 1) {
-      for (let gy = 0; gy <= 4; gy += 1) {
-        const ag = geoProjection.unproject((gx / 6) * W, (gy / 4) * H);
-        if (isAtlasGeoPointInSea(ag.geoX, ag.svgY)) seaCells += 1;
-      }
-    }
-    if (islands.length > 0 || seaCells > 0) {
+    if (islands.length > 0) {
       sea = {
         name: maritime.seaName,
         islandHeavy: maritime.islandHeavy || islands.length >= 2,
@@ -2627,6 +2800,139 @@ export function buildTacticalTerrainFeatures(
     sea = { name: maritime.seaName, islandHeavy: maritime.islandHeavy, useAtlasSea: false, coastStartX, coastPoints, islands };
   }
 
+  // 5. CÁC DÃY NÚI KHỔNG LỒ CHẮN ĐƯỜNG (tùy đặc thù địa hình từng vùng: Nam Man / Ba Thục / Tịnh Châu núi CỰC TO r=250-350px!)
+  const mountains = [];
+  if (geoProjection?.project) {
+    const mPadGeo = 7.5;
+    for (const mr of MAP_MOUNTAINS) {
+      const mxGeo = Number(mr.at[0]);
+      const mySvg = 100 - Number(mr.at[1]);
+      if (
+        mxGeo < geoProjection.minGX - mPadGeo
+        || mxGeo > geoProjection.maxGX + mPadGeo
+        || mySvg < geoProjection.minSY - mPadGeo
+        || mySvg > geoProjection.maxSY + mPadGeo
+      ) continue;
+      const p = geoProjection.project(mxGeo, mr.at[1]);
+      const isGiant = Boolean(archetype.giantMountains);
+      const r = isGiant
+        ? Math.max(245, Math.min(355, Math.round(255 * (mr.scale || 1))))
+        : Math.max(135, Math.min(225, Math.round(145 * (mr.scale || 1))));
+      // Tránh đặt núi đè trực tiếp lên tâm thành phố
+      let mx = Math.round(Math.max(240, Math.min(W - 240, p.x)));
+      let my = Math.round(Math.max(220, Math.min(H - 220, p.y)));
+      for (let tries = 0; tries < 6; tries += 1) {
+        const clash = (nodes || []).find((n) => Math.hypot(n.x - mx, n.y - my) < r + 115);
+        if (!clash) break;
+        const ang = Math.atan2(my - clash.y, mx - clash.x) || 0.7;
+        mx = Math.round(Math.max(240, Math.min(W - 240, mx + Math.cos(ang) * 145)));
+        my = Math.round(Math.max(220, Math.min(H - 220, my + Math.sin(ang) * 145)));
+      }
+      mountains.push({
+        x: mx,
+        y: my,
+        r,
+        tier: isGiant ? 'GIANT' : 'NORMAL',
+        snowy: allCodes.some((c) => ['U_CHAU', 'KHUONG', 'TINH_CHAU', 'HUNG_NO', 'TIEN_TI', 'O_HOAN', 'NAM_MAN'].includes(c)),
+        jungleSlopes: Boolean(archetype.hasJungles),
+        name: mr.name,
+      });
+    }
+  }
+
+  // Với các vùng Đại Sơn (Nam Man / Ích Châu / Tịnh Châu / Khương), luôn đảm bảo có 2-3 ĐỈNH NÚI CỰC TO chắn ngang tuyến tiến quân!
+  const desiredGiantCount = archetype.giantMountains ? 3 : (mountains.length === 0 ? (maritime.islandHeavy ? 2 : 3) : 0);
+  if (desiredGiantCount > 0 && mountains.length < desiredGiantCount) {
+    const spotPool = [
+      { x: W * 0.48, y: H * 0.42 },
+      { x: W * 0.34, y: H * 0.28 },
+      { x: W * 0.65, y: H * 0.66 },
+      { x: W * 0.52, y: H * 0.76 },
+      { x: W * 0.28, y: H * 0.68 },
+      { x: W * 0.70, y: H * 0.26 },
+    ];
+    for (let i = 0; i < spotPool.length && mountains.length < desiredGiantCount; i += 1) {
+      const c = spotPool[(i + seed) % spotPool.length];
+      const isGiant = Boolean(archetype.giantMountains);
+      const r = isGiant ? 275 + ((i * 37) % 70) : 145 + ((i * 23) % 45);
+      let mx = Math.round(c.x);
+      let my = Math.round(c.y);
+      let safe = false;
+      for (let tries = 0; tries < 10; tries += 1) {
+        const clashNode = (nodes || []).find((n) => Math.hypot(n.x - mx, n.y - my) < r + 135);
+        const clashMtn = mountains.find((m) => Math.hypot(m.x - mx, m.y - my) < r + m.r + 120);
+        if (!clashNode && !clashMtn) { safe = true; break; }
+        const ref = clashNode || clashMtn;
+        const ang = Math.atan2(my - ref.y, mx - ref.x) + tries * 0.45;
+        mx = Math.round(Math.max(280, Math.min(W - 280, mx + Math.cos(ang) * 185)));
+        my = Math.round(Math.max(250, Math.min(H - 250, my + Math.sin(ang) * 165)));
+      }
+      if (!safe && mountains.length > 0) continue;
+      const mNames = archetype.mountainNames || ['Đèo Hổ Cứ', 'Núi Kỳ Sơn', 'Ải Kiếm Các'];
+      mountains.push({
+        x: mx,
+        y: my,
+        r,
+        tier: isGiant ? 'GIANT' : 'NORMAL',
+        snowy: allCodes.some((cd) => ['NAM_MAN', 'KHUONG', 'TINH_CHAU', 'U_CHAU', 'HUNG_NO', 'TIEN_TI'].includes(cd)),
+        jungleSlopes: Boolean(archetype.hasJungles),
+        name: mNames[mountains.length % mNames.length],
+      });
+    }
+  }
+
+  // 5c. CÁC ĐỊA VẬT ĐẶC THÙ TỪNG VÙNG (Đầm Lầy Nam Man/Giao Châu, Rừng Rậm Nhiệt Đới, Cồn Cát Sa Mạc, Thảo Nguyên/Đồng Lúa!)
+  const swamps = [];
+  if (archetype.hasSwamps) {
+    const swampCand = [
+      { x: W * 0.40, y: H * 0.62, rx: 165, ry: 105, name: 'Đầm Lầy Lam Chướng' },
+      { x: W * 0.62, y: H * 0.34, rx: 155, ry: 98, name: 'Vũng Lầy Độc Thủy' },
+    ];
+    for (const sc of swampCand) {
+      const blocked = (nodes || []).some((n) => Math.hypot(n.x - sc.x, n.y - sc.y) < 230)
+        || mountains.some((m) => Math.hypot(m.x - sc.x, m.y - sc.y) < m.r + 140);
+      if (!blocked) swamps.push({ ...sc, x: Math.round(sc.x), y: Math.round(sc.y) });
+    }
+  }
+
+  const jungles = [];
+  if (archetype.hasJungles) {
+    const jCand = [
+      { x: W * 0.26, y: H * 0.44, r: 165, name: 'Rừng Già Nguyên Sinh' },
+      { x: W * 0.72, y: H * 0.56, r: 160, name: 'Rừng Rậm Mê Vụ' },
+      { x: W * 0.50, y: H * 0.22, r: 150, name: 'Rừng Trúc Ngàn Năm' },
+    ];
+    for (const jc of jCand) {
+      const blocked = (nodes || []).some((n) => Math.hypot(n.x - jc.x, n.y - jc.y) < 210);
+      if (!blocked) jungles.push({ ...jc, x: Math.round(jc.x), y: Math.round(jc.y) });
+    }
+  }
+
+  const dunes = [];
+  if (archetype.hasDunes) {
+    const dCand = [
+      { x: W * 0.36, y: H * 0.32, rx: 240, ry: 120, name: 'Đồi Cát Lưu Sa' },
+      { x: W * 0.64, y: H * 0.68, rx: 255, ry: 125, name: 'Bãi Cát Gobi' },
+      { x: W * 0.50, y: H * 0.50, rx: 210, ry: 110, name: 'Hẻm Gió Tây Vực' },
+    ];
+    for (const dc of dCand) {
+      const blocked = (nodes || []).some((n) => Math.hypot(n.x - dc.x, n.y - dc.y) < 220);
+      if (!blocked) dunes.push({ ...dc, x: Math.round(dc.x), y: Math.round(dc.y) });
+    }
+  }
+
+  const meadows = [];
+  if (archetype.hasMeadows) {
+    const mdCand = [
+      { x: W * 0.42, y: H * 0.36, rx: 250, ry: 135, isSteppe: archetype.code === 'THAO_NGUYEN_TUYET', name: archetype.code === 'THAO_NGUYEN_TUYET' ? 'Thảo Nguyên Kỵ Mã' : 'Bình Nguyên Lúa Vàng' },
+      { x: W * 0.60, y: H * 0.64, rx: 240, ry: 130, isSteppe: archetype.code === 'THAO_NGUYEN_TUYET', name: archetype.code === 'THAO_NGUYEN_TUYET' ? 'Bãi Cỏ Mục Trường' : 'Đồng Bằng Phù Sa' },
+    ];
+    for (const mc of mdCand) {
+      const blocked = (nodes || []).some((n) => Math.hypot(n.x - mc.x, n.y - mc.y) < 200);
+      if (!blocked) meadows.push({ ...mc, x: Math.round(mc.x), y: Math.round(mc.y) });
+    }
+  }
+
   // 5b. Bụi Rừng Mai Phục tự nhiên ven các khúc cua quan đạo (cấp điểm ẩn nấp +15% sát thương phục kích!)
   const ambushBushes = [];
   if (edgeWaypoints && typeof edgeWaypoints === 'object') {
@@ -2641,7 +2947,7 @@ export function buildTacticalTerrainFeatures(
         const bx = Math.round(sp.x - sp.uy * 58 * side);
         const by = Math.round(sp.y + sp.ux * 58 * side);
         if (bx < 160 || bx > W - 160 || by < 160 || by > H - 160) continue;
-        if (geoProjection?.unproject) {
+        if (sea && geoProjection?.unproject) {
           const ag = geoProjection.unproject(bx, by);
           if (isAtlasGeoPointInSea(ag.geoX, ag.svgY)) continue;
         }
@@ -2654,61 +2960,17 @@ export function buildTacticalTerrainFeatures(
     }
   }
 
-  // 5. Các Dãy Núi Hiểm Yếu CỐ ĐỊNH từ bản đồ chính (Thái Hành Sơn, Tần Lĩnh, Ba Thục quần sơn, Kỳ Sơn, Đại Ba Sơn, Nam Lĩnh!)
-  const mountains = [];
-  if (geoProjection?.project) {
-    const mPadGeo = 7.5;
-    for (const mr of MAP_MOUNTAINS) {
-      const mxGeo = Number(mr.at[0]);
-      const mySvg = 100 - Number(mr.at[1]);
-      if (
-        mxGeo < geoProjection.minGX - mPadGeo
-        || mxGeo > geoProjection.maxGX + mPadGeo
-        || mySvg < geoProjection.minSY - mPadGeo
-        || mySvg > geoProjection.maxSY + mPadGeo
-      ) continue;
-      const p = geoProjection.project(mxGeo, mr.at[1]);
-      const r = Math.max(104, Math.min(185, Math.round(115 * (mr.scale || 1))));
-      mountains.push({
-        x: Math.round(Math.max(170, Math.min(W - 170, p.x))),
-        y: Math.round(Math.max(150, Math.min(H - 150, p.y))),
-        r,
-        name: mr.name,
-      });
-    }
-  }
-  if (!mountains.length) {
-    const candidateCenters = [
-      { x: W * 0.30, y: H * 0.25, r: 120 },
-      { x: W * 0.68, y: H * 0.74, r: 122 },
-      { x: W * 0.49, y: H * 0.18, r: 106 },
-      { x: W * 0.49, y: H * 0.83, r: 110 },
-    ];
-    for (let i = 0; i < candidateCenters.length && mountains.length < (maritime.islandHeavy ? 2 : 3); i += 1) {
-      const c = candidateCenters[(i + seed) % candidateCenters.length];
-      let mx = c.x;
-      let my = c.y;
-      for (let tries = 0; tries < 5; tries += 1) {
-        const clash = nodes.find((n) => Math.hypot(n.x - mx, n.y - my) < 122);
-        if (!clash) break;
-        mx += (mx < W * 0.5 ? -55 : 55);
-        my += (my < H * 0.5 ? 45 : -45);
-      }
-      mountains.push({
-        x: Math.round(Math.max(180, Math.min(W - 180, mx))),
-        y: Math.round(Math.max(150, Math.min(H - 150, my))),
-        r: c.r,
-        name: i === 0 ? 'Đèo Hổ Cứ' : i === 1 ? 'Núi Kỳ Sơn' : 'Ải Kiếm Các',
-      });
-    }
-  }
-
   return {
+    archetype,
     river,
     rivers,
     lakes,
     sea,
     mountains,
+    swamps,
+    jungles,
+    dunes,
+    meadows,
     ambushBushes,
     terrainPolys,
     territoryPolygons: territoryPolygons || [],
@@ -2755,6 +3017,8 @@ export function computeShiftedRiverPoints(river, W = 3200, H = 1800, shiftPhase 
 }
 
 export function isPointInSea(x, y, sea, terrainFeatures = null, nodes = null) {
+  // Nếu trận đấu NỘI ĐỊA không có biển (sea === null) => TUYỆT ĐỐI KHÔNG BAO GIỜ tính là biển!
+  if (!sea) return false;
   // 1. Trong bán kính đất liền / đảo của bất kỳ thành trì nào -> LUÔN LÀ ĐẤT LIỀN (xuống thuyền đi bộ ngay!)
   if (Array.isArray(nodes)) {
     for (let i = 0; i < nodes.length; i += 1) {
@@ -2881,17 +3145,71 @@ export function computePointTerrainEffect(
       }
     }
   }
-  if (!onCityLand && (terrainFeatures?.sea || terrainFeatures?.waterMask) && isPointInSea(x, y, terrainFeatures.sea, terrainFeatures, nodes)) {
+  if (!onCityLand && terrainFeatures?.sea && isPointInSea(x, y, terrainFeatures.sea, terrainFeatures, nodes)) {
     onSea = true;
     const seaMult = hasNavalDock ? 1.18 : (w.code === 'NUOC_LEN' ? 0.66 : 0.84);
     speedMult *= seaMult;
   }
+  let onSwamp = false;
+  let onDune = false;
+  let onMeadow = false;
   if (!onSea && terrainFeatures?.mountains?.length) {
     for (let i = 0; i < terrainFeatures.mountains.length; i += 1) {
       const m = terrainFeatures.mountains[i];
-      if (Math.hypot(x - m.x, y - m.y) <= m.r * 1.05) {
+      const d = Math.hypot(x - m.x, y - m.y);
+      if (d <= m.r * 1.04) {
         onMountain = true;
-        speedMult *= (w.mountainSpeedMult ?? 0.85);
+        // Núi Khổng Lồ (Nam Man / Ba Thục / Tịnh Châu): leo qua đỉnh bị giảm tốc cực mạnh (×0.48), sườn núi ×0.66!
+        const mtnFactor = m.tier === 'GIANT'
+          ? (d <= m.r * 0.62 ? 0.48 : 0.66)
+          : (w.mountainSpeedMult ?? 0.85);
+        speedMult *= Math.min(w.mountainSpeedMult ?? 0.85, mtnFactor);
+        break;
+      }
+    }
+  }
+  if (!onSea && !onRiver && terrainFeatures?.swamps?.length) {
+    for (let i = 0; i < terrainFeatures.swamps.length; i += 1) {
+      const sw = terrainFeatures.swamps[i];
+      const nx = (x - sw.x) / Math.max(1, sw.rx);
+      const ny = (y - sw.y) / Math.max(1, sw.ry);
+      if (nx * nx + ny * ny <= 1) {
+        onSwamp = true;
+        speedMult *= 0.62;
+        break;
+      }
+    }
+  }
+  if (!onSea && !onRiver && !onMountain && terrainFeatures?.dunes?.length) {
+    for (let i = 0; i < terrainFeatures.dunes.length; i += 1) {
+      const dn = terrainFeatures.dunes[i];
+      const nx = (x - dn.x) / Math.max(1, dn.rx);
+      const ny = (y - dn.y) / Math.max(1, dn.ry);
+      if (nx * nx + ny * ny <= 1) {
+        onDune = true;
+        speedMult *= 0.78;
+        break;
+      }
+    }
+  }
+  if (!onSea && terrainFeatures?.jungles?.length) {
+    for (let i = 0; i < terrainFeatures.jungles.length; i += 1) {
+      const jg = terrainFeatures.jungles[i];
+      if (Math.hypot(x - jg.x, y - jg.y) <= jg.r) {
+        inBush = true;
+        speedMult *= 0.88;
+        break;
+      }
+    }
+  }
+  if (!onSea && !onMountain && !onSwamp && !onDune && terrainFeatures?.meadows?.length) {
+    for (let i = 0; i < terrainFeatures.meadows.length; i += 1) {
+      const md = terrainFeatures.meadows[i];
+      const nx = (x - md.x) / Math.max(1, md.rx);
+      const ny = (y - md.y) / Math.max(1, md.ry);
+      if (nx * nx + ny * ny <= 1) {
+        onMeadow = true;
+        speedMult *= 1.12;
         break;
       }
     }
@@ -2915,6 +3233,9 @@ export function computePointTerrainEffect(
     onSea,
     onWater,
     onMountain,
+    onSwamp,
+    onDune,
+    onMeadow,
     nearLake,
     inBush,
     tideWidthScale,

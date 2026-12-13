@@ -1484,41 +1484,184 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     ctx.restore();
   }
 
+  // 1d. BÌNH NGUYÊN / THẢO NGUYÊN KỴ MÃ (+12% tốc hành quân!)
+  if (terrainFeatures.meadows?.length) {
+    ctx.save();
+    for (const md of terrainFeatures.meadows) {
+      ctx.fillStyle = md.isSteppe ? 'rgba(92, 138, 72, 0.22)' : 'rgba(196, 166, 68, 0.2)';
+      ctx.strokeStyle = md.isSteppe ? 'rgba(136, 188, 102, 0.42)' : 'rgba(235, 202, 96, 0.42)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([16, 12]);
+      ctx.beginPath(); ctx.ellipse(md.x, md.y, md.rx, md.ry, -0.15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = '800 22px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = 'rgba(12, 10, 6, 0.85)';
+      const tag = `${md.isSteppe ? '🐎' : '🌾'} ${md.name} (+12% tốc)`;
+      ctx.strokeText(tag, md.x, md.y);
+      ctx.fillStyle = md.isSteppe ? '#c6f5b0' : '#ffea9c';
+      ctx.fillText(tag, md.x, md.y);
+    }
+    ctx.restore();
+  }
+
+  // 1e. CỒN CÁT SA MẠC LƯU SA (−22% tốc hành quân, phải đi vòng hoặc bám đường ốc đảo!)
+  if (terrainFeatures.dunes?.length) {
+    ctx.save();
+    for (const dn of terrainFeatures.dunes) {
+      ctx.fillStyle = 'rgba(212, 162, 74, 0.34)';
+      ctx.beginPath(); ctx.ellipse(dn.x, dn.y, dn.rx, dn.ry, 0.12, 0, Math.PI * 2); ctx.fill();
+      // 3 dải sống cồn cát vàng óng uốn lượn
+      for (let k = -1; k <= 1; k += 1) {
+        const oy = k * dn.ry * 0.42;
+        ctx.strokeStyle = 'rgba(255, 224, 146, 0.65)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(dn.x - dn.rx * 0.72, dn.y + oy + 8);
+        ctx.quadraticCurveTo(dn.x - dn.rx * 0.15, dn.y + oy - 22, dn.x + dn.rx * 0.72, dn.y + oy + 6);
+        ctx.stroke();
+      }
+      ctx.font = '800 24px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(24, 14, 4, 0.9)';
+      ctx.strokeText(`🏜️ ${dn.name} (−22% tốc)`, dn.x, dn.y + dn.ry * 0.65);
+      ctx.fillStyle = '#ffe194';
+      ctx.fillText(`🏜️ ${dn.name} (−22% tốc)`, dn.x, dn.y + dn.ry * 0.65);
+    }
+    ctx.restore();
+  }
+
+  // 1f. ĐẦM LẦY LAM CHƯỚNG (Nam Man / Giao Châu · −38% tốc hành quân!)
+  if (terrainFeatures.swamps?.length) {
+    ctx.save();
+    for (const sw of terrainFeatures.swamps) {
+      ctx.fillStyle = 'rgba(32, 54, 34, 0.62)';
+      ctx.strokeStyle = 'rgba(104, 148, 72, 0.58)';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.ellipse(sw.x, sw.y, sw.rx, sw.ry, -0.1, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      // Vũng nước bùn xanh rêu & bong bóng sương mù
+      ctx.fillStyle = 'rgba(66, 108, 62, 0.58)';
+      ctx.beginPath(); ctx.ellipse(sw.x - sw.rx * 0.28, sw.y - 8, sw.rx * 0.44, sw.ry * 0.36, 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(sw.x + sw.rx * 0.3, sw.y + 12, sw.rx * 0.38, sw.ry * 0.32, -0.2, 0, Math.PI * 2); ctx.fill();
+      const mist = 0.2 + Math.abs(Math.sin(elapsed * 1.8 + sw.x)) * 0.2;
+      ctx.fillStyle = `rgba(176, 224, 152, ${mist})`;
+      ctx.beginPath(); ctx.ellipse(sw.x + Math.sin(elapsed + sw.y) * 14, sw.y - 12, sw.rx * 0.55, sw.ry * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.font = '900 24px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(8, 16, 10, 0.94)';
+      ctx.strokeText(`🫧 ${sw.name} (−38% tốc)`, sw.x, sw.y + 6);
+      ctx.fillStyle = '#c4f59a';
+      ctx.fillText(`🫧 ${sw.name} (−38% tốc)`, sw.x, sw.y + 6);
+    }
+    ctx.restore();
+  }
+
+  // 1g. RỪNG RẬM NGUYÊN SINH (ẩn quân mai phục +22% ST!)
+  if (terrainFeatures.jungles?.length) {
+    ctx.save();
+    for (const jg of terrainFeatures.jungles) {
+      ctx.fillStyle = 'rgba(18, 48, 22, 0.44)';
+      ctx.beginPath(); ctx.arc(jg.x, jg.y, jg.r, 0, Math.PI * 2); ctx.fill();
+      for (let k = 0; k < 7; k += 1) {
+        const a = (k / 7) * Math.PI * 2 + 0.4;
+        const dist = k === 0 ? 0 : jg.r * 0.52;
+        const tx = jg.x + Math.cos(a) * dist;
+        const ty = jg.y + Math.sin(a) * dist * 0.78;
+        const tr = k === 0 ? jg.r * 0.42 : jg.r * 0.34;
+        ctx.fillStyle = k % 2 === 0 ? '#1e5426' : '#2a6b31';
+        ctx.strokeStyle = '#0e2912';
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(tx, ty, tr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
+      ctx.font = '800 23px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(6, 16, 8, 0.92)';
+      ctx.strokeText(`🌿 ${jg.name}`, jg.x, jg.y + jg.r * 0.62);
+      ctx.fillStyle = '#a4f5b4';
+      ctx.fillText(`🌿 ${jg.name}`, jg.x, jg.y + jg.r * 0.62);
+    }
+    ctx.restore();
+  }
+
+  // 1h. DÃY NÚI & ĐẠI SƠN KHỔNG LỒ CHẮN ĐƯỜNG (Nam Man / Ba Thục / Tịnh Châu r=250–355px, mây vờn đỉnh núi!)
   for (const m of terrainFeatures.mountains || []) {
+    const isGiant = m.tier === 'GIANT';
     ctx.save();
     ctx.translate(m.x, m.y);
-    ctx.fillStyle = 'rgba(16, 14, 12, 0.46)';
-    ctx.beginPath(); ctx.ellipse(4, 18, m.r * 0.96, m.r * 0.58, 0, 0, Math.PI * 2); ctx.fill();
-    const peaks = [
-      { ox: -m.r * 0.34, oy: 12, w: m.r * 0.64, h: m.r * 0.72, col: '#4a4d49' },
-      { ox: m.r * 0.32, oy: 16, w: m.r * 0.58, h: m.r * 0.65, col: '#555852' },
-      { ox: 0, oy: 8, w: m.r * 0.78, h: m.r * 0.96, col: '#63665e' },
-    ];
+    // Vùng chân núi dốc & bóng đổ hùng vĩ
+    ctx.fillStyle = isGiant ? 'rgba(14, 12, 10, 0.58)' : 'rgba(16, 14, 12, 0.46)';
+    ctx.beginPath(); ctx.ellipse(8, 24, m.r * 1.04, m.r * 0.64, 0, 0, Math.PI * 2); ctx.fill();
+    if (m.jungleSlopes) {
+      ctx.fillStyle = 'rgba(32, 68, 34, 0.52)';
+      ctx.beginPath(); ctx.ellipse(0, 14, m.r * 0.98, m.r * 0.56, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    const peaks = isGiant
+      ? [
+        { ox: -m.r * 0.52, oy: 22, w: m.r * 0.52, h: m.r * 0.66, col: '#434742', shade: '#2b2e2a' },
+        { ox: m.r * 0.50, oy: 24, w: m.r * 0.50, h: m.r * 0.62, col: '#4b4f48', shade: '#313530' },
+        { ox: -m.r * 0.24, oy: 12, w: m.r * 0.62, h: m.r * 0.88, col: '#555952', shade: '#353833' },
+        { ox: m.r * 0.26, oy: 16, w: m.r * 0.58, h: m.r * 0.82, col: '#5d6159', shade: '#393d37' },
+        { ox: 0, oy: 6, w: m.r * 0.72, h: m.r * 1.12, col: '#6b6f66', shade: '#3e423c' },
+      ]
+      : [
+        { ox: -m.r * 0.34, oy: 12, w: m.r * 0.64, h: m.r * 0.72, col: '#4a4d49', shade: '#2f322e' },
+        { ox: m.r * 0.32, oy: 16, w: m.r * 0.58, h: m.r * 0.65, col: '#555852', shade: '#353833' },
+        { ox: 0, oy: 8, w: m.r * 0.78, h: m.r * 0.96, col: '#63665e', shade: '#3b3e39' },
+      ];
+
     for (const pk of peaks) {
+      // Sườn núi sáng (mặt đón nắng)
       ctx.fillStyle = pk.col;
-      ctx.strokeStyle = '#252623';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#1f211e';
+      ctx.lineWidth = isGiant ? 3.8 : 2.6;
       ctx.beginPath();
-      ctx.moveTo(pk.ox - pk.w, pk.oy + 18);
+      ctx.moveTo(pk.ox - pk.w, pk.oy + 24);
       ctx.lineTo(pk.ox, pk.oy - pk.h);
-      ctx.lineTo(pk.ox + pk.w, pk.oy + 18);
+      ctx.lineTo(pk.ox + pk.w, pk.oy + 24);
       ctx.closePath();
       ctx.fill(); ctx.stroke();
-      ctx.fillStyle = isSnow ? '#edf7ff' : 'rgba(232, 224, 206, 0.45)';
+
+      // Sườn núi tối (tạo khối 3D sắc cạnh!)
+      ctx.fillStyle = pk.shade;
       ctx.beginPath();
       ctx.moveTo(pk.ox, pk.oy - pk.h);
-      ctx.lineTo(pk.ox - pk.w * 0.3, pk.oy - pk.h * 0.55);
-      ctx.lineTo(pk.ox + pk.w * 0.24, pk.oy - pk.h * 0.62);
+      ctx.lineTo(pk.ox + pk.w * 0.14, pk.oy + 24);
+      ctx.lineTo(pk.ox + pk.w, pk.oy + 24);
+      ctx.closePath();
+      ctx.fill();
+
+      // Đỉnh tuyết trắng hoặc đá vôi sáng
+      ctx.fillStyle = (isSnow || m.snowy) ? 'rgba(238, 248, 255, 0.88)' : 'rgba(232, 224, 206, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(pk.ox, pk.oy - pk.h);
+      ctx.lineTo(pk.ox - pk.w * 0.34, pk.oy - pk.h * 0.54);
+      ctx.lineTo(pk.ox - pk.w * 0.08, pk.oy - pk.h * 0.64);
+      ctx.lineTo(pk.ox + pk.w * 0.28, pk.oy - pk.h * 0.58);
       ctx.closePath();
       ctx.fill();
     }
-    ctx.font = '900 30px system-ui, sans-serif';
+
+    // Dải mây mù vờn quanh sườn núi khổng lồ!
+    if (isGiant) {
+      const drift = Math.sin(elapsed * 0.8 + m.x * 0.01) * 26;
+      ctx.fillStyle = 'rgba(235, 244, 248, 0.26)';
+      ctx.beginPath(); ctx.ellipse(-m.r * 0.22 + drift, -m.r * 0.34, m.r * 0.58, 24, -0.08, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(m.r * 0.28 - drift * 0.7, -m.r * 0.12, m.r * 0.46, 20, 0.06, 0, Math.PI * 2); ctx.fill();
+    }
+
+    ctx.font = isGiant ? '900 36px system-ui, sans-serif' : '900 30px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = '#000d';
-    ctx.strokeText(`⛰️ ${m.name}`, 0, m.r * 0.52);
-    ctx.fillStyle = '#f2e8ce';
-    ctx.fillText(`⛰️ ${m.name}`, 0, m.r * 0.52);
+    ctx.lineWidth = isGiant ? 7.5 : 6;
+    ctx.strokeStyle = '#000e';
+    const labelTxt = isGiant ? `⛰️ ${m.name} (Núi Cao −52%)` : `⛰️ ${m.name}`;
+    ctx.strokeText(labelTxt, 0, m.r * 0.54);
+    ctx.fillStyle = isGiant ? '#fff2c2' : '#f2e8ce';
+    ctx.fillText(labelTxt, 0, m.r * 0.54);
     ctx.restore();
   }
 }

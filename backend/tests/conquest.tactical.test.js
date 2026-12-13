@@ -24,7 +24,10 @@ import {
   findAlliedRoadPath,
   getTerrainTacticalInfo,
   isAtlasGeoPointInSea,
+  isTrueSeaCity,
+  rerouteRoadsAroundObstacles,
   resolveMaritimeProfile,
+  resolveTheaterTerrainArchetype,
   rollNextWeather,
 } from '../../frontend/src/data/conquestEngine.js';
 
@@ -453,4 +456,56 @@ test('Bản đồ gốc Đại Hán: Tương Dương 100% đất liền, tàu l�
   );
   const f1KyCities = partialGraph.nodes.filter((n) => n.ownerId === 'F1' && n.originRegionCode === 'KY_CHAU').map((n) => n.code).sort();
   assert.deepEqual(f1KyCities, ['KY_CULOC', 'KY_NAMBI', 'KY_NGHIEP'], 'Đúng 3 thành đã chiếm của Ký Châu phải xuất hiện trong phe Khương ở trận sau!');
+});
+
+test('Trận nội địa TUYỆT ĐỐI KHÔNG CÓ BIỂN; Nam Man sinh Núi Khổng Lồ chắn đường (-52% tốc), Đầm Lầy & Rừng Rậm; Sa Mạc sinh Cồn Cát', () => {
+  // 1. Nam Man vs Ích Châu (2 vùng nội địa) -> KHÔNG CÓ BIỂN (sea = null), CÓ NÚI KHỔNG LỒ (r >= 245px) & ĐẦM LẦY & RỪNG RẬM!
+  const nmRegions = {
+    NAM_MAN: {
+      code: 'NAM_MAN', name: 'Nam Man', short: 'Nam Man',
+      cities: [
+        { id: 1, code: 'NM_1', ten: 'Ngân Khang Động', toaDoX: 12, toaDoY: 16, capDoThanh: 5, danSo: 12000, loaiDiaHinh: 'NUI', isCapital: true },
+        { id: 2, code: 'NM_2', ten: 'Đào Hoa Độ', toaDoX: 18, toaDoY: 20, capDoThanh: 4, danSo: 9000, loaiDiaHinh: 'RUNG' },
+      ],
+    },
+    ICH_CHAU: {
+      code: 'ICH_CHAU', name: 'Ích Châu', short: 'Ích',
+      cities: [
+        { id: 3, code: 'IC_1', ten: 'Thành Đô', toaDoX: 31, toaDoY: 28, capDoThanh: 7, danSo: 24000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+        { id: 4, code: 'IC_2', ten: 'Kiến Ninh', toaDoX: 25, toaDoY: 19, capDoThanh: 4, danSo: 11000, loaiDiaHinh: 'NUI' },
+      ],
+    },
+  };
+  const gNm = buildCityTheaterGraph(
+    [
+      { id: 'F1', regionCode: 'NAM_MAN', regionName: 'Nam Man', name: 'Nam Man', color: '#a13f78' },
+      { id: 'F2', regionCode: 'ICH_CHAU', regionName: 'Ích Châu', name: 'Ích Châu', color: '#a84464' },
+    ],
+    nmRegions
+  );
+  const tfNm = buildTacticalTerrainFeatures(5400, 3040, { id: 'BA_THUC' }, gNm.nodes, ['NAM_MAN', 'ICH_CHAU'], gNm.geoProjection, gNm.territoryPolygons, gNm.edgeWaypoints);
+  assert.equal(tfNm.sea, null, 'Nam Man vs Ích Châu là chiến trường NỘI ĐỊA -> tuyệt đối KHÔNG có biển!');
+  assert.equal(tfNm.archetype.code, 'DAI_SON_NAM_MAN');
+  assert.ok(tfNm.mountains.some((m) => m.tier === 'GIANT' && m.r >= 245), 'Nam Man phải có Núi Khổng Lồ r >= 245px chắn đường!');
+  assert.ok(tfNm.jungles.length >= 1, 'Nam Man phải có Rừng Rậm Nguyên Sinh!');
+  assert.ok(Object.values(gNm.edgeSeaFlags).every((v) => v === false), 'Trận nội địa không được có Thủy Lộ biển!');
+
+  // Kiểm tra leo qua đỉnh Núi Khổng Lồ bị giảm tốc cực mạnh (<= 0.52)
+  const giantMtn = tfNm.mountains.find((m) => m.tier === 'GIANT');
+  const climbFx = computePointTerrainEffect(giantMtn.x, giantMtn.y, 1, tfNm, CONQUEST_WEATHER_EVENTS.QUANG_DANG, { nodes: gNm.nodes });
+  assert.equal(climbFx.onMountain, true);
+  assert.ok(climbFx.speedMult <= 0.52, `Leo qua đỉnh Núi Khổng Lồ phải giảm tốc mạnh (nhận ${climbFx.speedMult})`);
+
+  // Kiểm tra uốn đường vòng qua Núi Khổng Lồ hoạt động không lỗi
+  const emList = gNm.edges.map(([a, b]) => ({ a, b, key: a < b ? `${a}::${b}` : `${b}::${a}` }));
+  rerouteRoadsAroundObstacles(gNm.edgeWaypoints, emList, Object.fromEntries(gNm.nodes.map((n) => [n.code, n])), tfNm);
+
+  // 2. Tư Lệ vs Kinh Châu (cả Tương Dương!) -> 100% đất liền + sông hồ, KHÔNG có biển!
+  assert.equal(isTrueSeaCity({ originRegionCode: 'KINH_CHAU', terrain: 'DONG_BANG', geoX: 45, geoY: 45 }), false);
+  assert.equal(isTrueSeaCity({ originRegionCode: 'LAM_AP', terrain: 'BIEN', geoX: -4.8, geoY: 58.2 }), true);
+
+  // 3. Tây Vực vs Khương -> Sa Mạc Cồn Cát (hasDunes = true), sea = null!
+  const archDesert = resolveTheaterTerrainArchetype(['TAY_VUC', 'KHUONG'], []);
+  assert.equal(archDesert.code, 'SA_MAC_OC_DAO');
+  assert.equal(archDesert.hasDunes, true);
 });

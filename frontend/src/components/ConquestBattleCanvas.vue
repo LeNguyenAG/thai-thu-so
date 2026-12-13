@@ -74,6 +74,7 @@ import {
   findNearestPointOnPolyline,
   getTerrainTacticalInfo,
   initGeneralCombatState,
+  rerouteRoadsAroundObstacles,
   resolveAmbushCannonClash,
   resolveBarricadeImpact,
   resolveConquestArrival,
@@ -375,8 +376,12 @@ function initGame() {
     edgeWaypoints
   );
 
-  // Nạp & cắt chuẩn bản đồ gốc Đại Hán (/assets/han-imperial-atlas-v1.5.1.png) theo đúng geoProjection
-  // + trích Water Mask 180×100 pixel để thuyền CHỈ chạy trên nước thật, lên bờ lập tức đi bộ!
+  // Uốn lại các tuyến quan đạo vòng qua Núi Khổng Lồ (Nam Man/Ba Thục/Tịnh Châu), Đầm Lầy & Hồ Nước!
+  rerouteRoadsAroundObstacles(edgeWaypoints, edgeMeta, nodeByCode, terrainFeatures);
+
+  // Nạp & cắt chuẩn bản đồ gốc Đại Hán (/assets/han-imperial-atlas-v1.5.1.png):
+  // - Trận NỘI ĐỊA (!terrainFeatures.sea): kẹp lát cắt 100% trong đất liền, KHÔNG bao giờ kéo mép biển vào map!
+  // - Trận DUYÊN HẢI / HẢI ĐẢO (terrainFeatures.sea): trích Water Mask 180×100 để thuyền chỉ chạy đúng trên biển!
   paintOfficialAtlasOntoBg(geoProjection, terrainFeatures);
 
   state = {
@@ -425,17 +430,19 @@ function initGame() {
 
   refreshStationedIcons();
   const titleRegions = factions.map((f) => f.regionName || f.baseName).join(' ⚔ ');
-  bannerText.value = `${biome.icon} ${biome.name.toUpperCase()} · ${titleRegions.toUpperCase()}`;
+  const arch = terrainFeatures?.archetype;
+  bannerText.value = `${arch?.icon || biome.icon} ${(arch?.name || biome.name).toUpperCase()} · ${titleRegions.toUpperCase()}`;
   const ctxFeatures = [
+    ...(arch?.name ? [`${arch.icon} ${arch.name}`] : []),
     ...(theaterContext?.riverNames?.length ? [`🌊 ${theaterContext.riverNames.join(', ')}`] : []),
     ...(theaterContext?.lakeNames?.length ? [`💧 ${theaterContext.lakeNames.join(', ')}`] : []),
-    ...(theaterContext?.mountainNames?.length ? [`⛰️ ${theaterContext.mountainNames.join(', ')}`] : []),
+    ...(terrainFeatures?.mountains?.length ? [`⛰️ ${terrainFeatures.mountains.map((m) => m.name).slice(0, 3).join(', ')}`] : []),
     ...(theaterContext?.passNames?.length ? [`🏰 ${theaterContext.passNames.join(', ')}`] : []),
   ];
-  pushFeed(`🗺️ Cắt map thông minh (${theaterContext?.cityCount || nodes.length} thành thật): ${ctxFeatures.length ? ctxFeatures.join(' · ') : biome.name} — Lăn chuột hoặc bấm 🔍+/− để phóng to/thu nhỏ!`);
+  pushFeed(`🗺️ Chiến trường địa lý thật (${theaterContext?.cityCount || nodes.length} thành): ${ctxFeatures.join(' · ')}`);
   pushFeed(`${biome.icon} Địa hình ${biome.name}: ${biome.summary}`);
   playArenaSfx('drum', muted.value);
-  setTimeout(() => { if (bannerText.value.includes(biome.name.toUpperCase())) bannerText.value = ''; }, 2600);
+  setTimeout(() => { if (bannerText.value.includes(titleRegions.toUpperCase())) bannerText.value = ''; }, 2600);
   refreshCachedRegen();
   syncHud();
 }
@@ -451,10 +458,23 @@ function paintOfficialAtlasOntoBg(geoProjection, terrainFeatures) {
     const br = geoProjection.unproject(W, H);
     const imgW = img.naturalWidth;
     const imgH = img.naturalHeight;
-    const u0 = (tl.geoX - ATLAS_MAP_BOUNDS.minX) / ATLAS_MAP_BOUNDS.width;
-    const v0 = (tl.svgY - ATLAS_MAP_BOUNDS.minY) / ATLAS_MAP_BOUNDS.height;
-    const u1 = (br.geoX - ATLAS_MAP_BOUNDS.minX) / ATLAS_MAP_BOUNDS.width;
-    const v1 = (br.svgY - ATLAS_MAP_BOUNDS.minY) / ATLAS_MAP_BOUNDS.height;
+    let u0 = (tl.geoX - ATLAS_MAP_BOUNDS.minX) / ATLAS_MAP_BOUNDS.width;
+    let v0 = (tl.svgY - ATLAS_MAP_BOUNDS.minY) / ATLAS_MAP_BOUNDS.height;
+    let u1 = (br.geoX - ATLAS_MAP_BOUNDS.minX) / ATLAS_MAP_BOUNDS.width;
+    let v1 = (br.svgY - ATLAS_MAP_BOUNDS.minY) / ATLAS_MAP_BOUNDS.height;
+
+    const isInlandOnly = !terrainFeatures?.sea;
+    if (isInlandOnly) {
+      // KẸP CHẶT KHUNG CẮT ẢNH TRONG ĐẤT LIỀN (u <= 0.72, v <= 0.76) để các trận nội địa KHÔNG BAO GIỜ dính mép biển xanh!
+      const maxU = 0.72;
+      const maxV = 0.76;
+      const spanU = Math.max(0.18, Math.min(maxU - 0.04, u1 - u0));
+      const spanV = Math.max(0.18, Math.min(maxV - 0.04, v1 - v0));
+      u0 = Math.max(0.02, Math.min(maxU - spanU, u0));
+      u1 = u0 + spanU;
+      v0 = Math.max(0.02, Math.min(maxV - spanV, v0));
+      v1 = v0 + spanV;
+    }
 
     const sx = Math.max(0, Math.min(imgW - 4, u0 * imgW));
     const sy = Math.max(0, Math.min(imgH - 4, v0 * imgH));
@@ -475,29 +495,30 @@ function paintOfficialAtlasOntoBg(geoProjection, terrainFeatures) {
     bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
     bctx.restore();
 
-    // Trích Water Mask 180×100 trực tiếp từ pixel biển xanh của ảnh bản đồ gốc => 100% CHUẨN BỜ BIỂN THẬT!
-    try {
-      const cols = 180;
-      const rows = 100;
-      const sampleC = document.createElement('canvas');
-      sampleC.width = cols;
-      sampleC.height = rows;
-      const sctx = sampleC.getContext('2d', { willReadFrequently: true });
-      sctx.drawImage(img, sx, sy, sw, sh, (destX / bgCanvas.width) * cols, (destY / bgCanvas.height) * rows, (destW / bgCanvas.width) * cols, (destH / bgCanvas.height) * rows);
-      const px = sctx.getImageData(0, 0, cols, rows).data;
-      const mask = new Uint8Array(cols * rows);
-      for (let i = 0; i < cols * rows; i += 1) {
-        const r = px[i * 4];
-        const g = px[i * 4 + 1];
-        const b = px[i * 4 + 2];
-        // Biển xanh lam/xanh xám của bản đồ gốc: kênh Blue cao hơn hẳn Red và sáng hơn đất tối
-        if (b > r + 7 && b >= 76 && g >= r + 2) mask[i] = 1;
-      }
-      if (terrainFeatures) {
+    // CHỈ trích Water Mask biển khi trận đấu THỰC SỰ CÓ BIỂN (terrainFeatures.sea != null)!
+    if (terrainFeatures?.sea) {
+      try {
+        const cols = 180;
+        const rows = 100;
+        const sampleC = document.createElement('canvas');
+        sampleC.width = cols;
+        sampleC.height = rows;
+        const sctx = sampleC.getContext('2d', { willReadFrequently: true });
+        sctx.drawImage(img, sx, sy, sw, sh, (destX / bgCanvas.width) * cols, (destY / bgCanvas.height) * rows, (destW / bgCanvas.width) * cols, (destH / bgCanvas.height) * rows);
+        const px = sctx.getImageData(0, 0, cols, rows).data;
+        const mask = new Uint8Array(cols * rows);
+        for (let i = 0; i < cols * rows; i += 1) {
+          const r = px[i * 4];
+          const g = px[i * 4 + 1];
+          const b = px[i * 4 + 2];
+          if (b > r + 7 && b >= 76 && g >= r + 2) mask[i] = 1;
+        }
         terrainFeatures.waterMask = { cols, rows, W, H, data: mask };
+      } catch {
+        // Fallback sang đa giác biển isAtlasGeoPointInSea nếu trình duyệt hạn chế getImageData
       }
-    } catch {
-      // Fallback sang đa giác biển isAtlasGeoPointInSea nếu trình duyệt hạn chế getImageData
+    } else if (terrainFeatures) {
+      terrainFeatures.waterMask = null;
     }
   };
 
