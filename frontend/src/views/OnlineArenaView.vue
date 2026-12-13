@@ -34,6 +34,7 @@ import { buildGridFromPreset } from '../data/arenaEngine.js';
 import { loadControlProfiles, saveControlProfiles } from '../data/conquestControls.js';
 import { loadArenaControls, saveArenaControls } from '../data/arenaControls.js';
 import {
+  autoBalanceTeams,
   computeEmpireAttackableTargets,
   isRegionFullyOwnedClient,
   resolveControllingEmpireClient,
@@ -498,7 +499,30 @@ async function handleChangeSlotCount(n) {
 async function handleChangeTeamMode(mode) {
   if (!activeRoom.value || !isHost.value) return;
   error.value = '';
-  try { await mp.updateSlots(activeRoom.value.id, { teamMode: mode }); } catch (err) { error.value = apiError(err, 'Không thể đổi chế độ Liên Minh.'); }
+  try {
+    if (mode === 'ALLIANCE_2' || mode === 'ALLIANCE_3') {
+      const k = mode === 'ALLIANCE_3' ? 3 : 2;
+      const codes = activeRoom.value.slots.map((s) => s.regionCode);
+      const balanced = autoBalanceTeams(codes, k, mp.season, regionsByCode.value);
+      const slotUpdates = activeRoom.value.slots.map((s, idx) => ({
+        slotIdx: s.slotIdx,
+        teamId: balanced.teamAssignments[idx] || 'TEAM_1',
+      }));
+      await mp.updateSlots(activeRoom.value.id, { teamMode: mode, slotUpdates });
+      const desc = balanced.teamTotals.map((t, i) => `Đội ${i + 1} (${t.pct}%): ${t.names.join(' + ')}`).join(' ⚔ ');
+      notice.value = `⚖️ Đã tự chia ${k} Liên Minh cân bằng (${balanced.balanceScore}%): ${desc}`;
+      return;
+    }
+    await mp.updateSlots(activeRoom.value.id, { teamMode: mode });
+  } catch (err) {
+    error.value = apiError(err, 'Không thể đổi chế độ Liên Minh.');
+  }
+}
+
+async function handleAutoBalanceRoomTeams() {
+  if (!activeRoom.value || !isHost.value) return;
+  const k = activeRoom.value.teamMode === 'ALLIANCE_3' ? 3 : 2;
+  await handleChangeTeamMode(k === 3 ? 'ALLIANCE_3' : 'ALLIANCE_2');
 }
 
 async function handleFillAi() {
@@ -805,6 +829,7 @@ onBeforeUnmount(() => {
               <button :class="{ active: activeRoom.teamMode === 'FFA' }" @click="handleChangeTeamMode('FFA')">⚔️ Tự Do</button>
               <button :class="{ active: activeRoom.teamMode === 'ALLIANCE_2' }" @click="handleChangeTeamMode('ALLIANCE_2')">🤝 2 Liên Minh</button>
               <button :class="{ active: activeRoom.teamMode === 'ALLIANCE_3' }" @click="handleChangeTeamMode('ALLIANCE_3')">🛡️ 3 Liên Minh</button>
+              <button v-if="activeRoom.slots.length >= 3" class="active" title="Tự động cân chia các vùng mạnh/yếu đều đều giữa các Team" @click="handleAutoBalanceRoomTeams">⚖️ Chia Đều Team</button>
             </div>
           </div>
 

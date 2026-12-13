@@ -166,3 +166,76 @@ export function validateClientMatchup(season, regionCodes = [], regionsByCode = 
   }
   return { ok: true };
 }
+
+/**
+ * Tính điểm thực lực tương đối của 1 vùng / Đế chế (cộng cả vùng trực thuộc & số thành thật)
+ * để chia cặp / chia tổ đội (2 Team hoặc 3 Team) ĐỀU SỨC NHẤT!
+ */
+export function computeRegionPowerRating(season, regionCode, regionsByCode = {}, fallbackLocalRecords = null) {
+  const bundle = resolveEmpireBundleClient(season, regionCode, regionsByCode, fallbackLocalRecords);
+  const reg = regionsByCode[regionCode];
+  const baseCities = Array.isArray(reg?.cities) ? reg.cities.length : 4;
+  const avgLv = reg?.cities?.length
+    ? reg.cities.reduce((s, c) => s + Number(c.capDoThanh || 3), 0) / reg.cities.length
+    : 4;
+  let extraWeight = 0;
+  for (const ex of bundle.extraRegionShares || []) {
+    extraWeight += Math.max(0.25, Number(ex.share || 50) / 100);
+  }
+  const milScore = Number(fallbackLocalRecords?.[regionCode]?.militaryScore || 0);
+  return Math.round(60 + baseCities * 14 + avgLv * 6 + extraWeight * 65 + Math.min(80, milScore * 0.15));
+}
+
+/**
+ * Thuật toán chia Team cân bằng thực lực (Greedy LPT):
+ * Xếp các thế lực từ mạnh nhất -> yếu nhất, luôn gán vào đội đang có tổng thực lực thấp nhất (và còn chỗ)
+ * => Đội 1 / Đội 2 (/ Đội 3) cân kèo sát nút (~48%–52%), không bị lệch 1 bên toàn đế chế lớn!
+ */
+export function autoBalanceTeams(regionCodes = [], teamCount = 2, season = null, regionsByCode = {}, fallbackLocalRecords = null) {
+  const n = regionCodes.length;
+  const k = Math.max(2, Math.min(3, Math.floor(teamCount) || 2));
+  const maxPerTeam = Math.ceil(n / k);
+  const items = regionCodes.map((code, idx) => ({
+    idx,
+    code,
+    name: regionsByCode[code]?.name || code,
+    power: computeRegionPowerRating(season, code, regionsByCode, fallbackLocalRecords),
+  })).sort((a, b) => b.power - a.power);
+
+  const buckets = Array.from({ length: k }, (_, ti) => ({
+    teamId: `TEAM_${ti + 1}`,
+    totalPower: 0,
+    members: [],
+  }));
+
+  for (const item of items) {
+    const eligible = buckets
+      .filter((b) => b.members.length < maxPerTeam)
+      .sort((a, b) => a.totalPower - b.totalPower || a.members.length - b.members.length);
+    const pick = eligible[0] || buckets[0];
+    pick.members.push(item);
+    pick.totalPower += item.power;
+  }
+
+  const teamAssignments = new Array(n).fill('TEAM_1');
+  const sumPower = Math.max(1, buckets.reduce((s, b) => s + b.totalPower, 0));
+  const teamTotals = buckets.map((b) => {
+    for (const m of b.members) teamAssignments[m.idx] = b.teamId;
+    return {
+      teamId: b.teamId,
+      totalPower: b.totalPower,
+      pct: Math.round((b.totalPower / sumPower) * 100),
+      names: b.members.map((m) => m.name),
+    };
+  });
+  const powers = teamTotals.map((t) => t.totalPower);
+  const maxP = Math.max(...powers, 1);
+  const minP = powers.length ? Math.min(...powers) : 0;
+  const balanceScore = Math.round((minP / maxP) * 100);
+  return {
+    teamAssignments,
+    teamTotals,
+    balanceScore,
+    isBalanced: balanceScore >= 82,
+  };
+}

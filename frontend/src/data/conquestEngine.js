@@ -1522,6 +1522,39 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
     }
   }
 
+  // 7e. CÂN BẰNG QUÂN LỰC KHỞI ĐẦU CÔNG BẰNG (Fair-Start Equalizer):
+  // Nếu 1 phe / liên minh có ít thành hơn phe địch (VD: 1 vùng đấu Đế chế đã chiếm 3 vùng),
+  // tự động phân bổ lại quân đồn trú khởi đầu để tổng binh lực mỗi bên/liên minh sát nhau (~88–100%),
+  // tránh tình trạng bị ép 1 chiều ngay 30 giây đầu trận mà vẫn giữ đúng địa lý & số thành thật!
+  const sideGroups = new Map();
+  for (const f of selectedFactions) {
+    const sk = f.teamId && f.teamId !== 'FFA' ? f.teamId : f.id;
+    if (!sideGroups.has(sk)) sideGroups.set(sk, []);
+    sideGroups.get(sk).push(f.id);
+  }
+  if (sideGroups.size >= 2) {
+    const sideTotals = [];
+    for (const [sk, fids] of sideGroups.entries()) {
+      const fSet = new Set(fids);
+      const sideNodes = nodes.filter((n) => n.isDbCity && fSet.has(n.ownerId));
+      const totalTroops = sideNodes.reduce((s, n) => s + Number(n.troops || 0), 0);
+      sideTotals.push({ sk, sideNodes, totalTroops });
+    }
+    const avgSideTroops = sideTotals.reduce((s, st) => s + st.totalTroops, 0) / sideTotals.length;
+    const targetBaseline = Math.max(85, Math.round(avgSideTroops));
+    for (const st of sideTotals) {
+      if (!st.sideNodes.length || st.totalTroops <= 0) continue;
+      const ratio = targetBaseline / st.totalTroops;
+      // Chỉ cân chỉnh khi lệch > 14% (kéo phe yếu lên + giữ phe quá đông ở mức chiến thuật hợp lý!)
+      if (ratio > 1.14 || ratio < 0.86) {
+        const clampedScale = Math.max(0.76, Math.min(1.85, ratio));
+        for (const n of st.sideNodes) {
+          n.troops = Math.max(12, Math.round(n.troops * clampedScale));
+        }
+      }
+    }
+  }
+
   // 8. Tạo ĐƯỜNG HÀNH QUÂN UỐN LƯỢN THỰC TẾ (cong quanh núi/hồ, ngã 3-4-5, CHỈ vẽ Thủy Lộ biển khi chiến trường thực sự có biển!)
   const nodeMapForRoads = Object.fromEntries(nodes.map((n) => [n.code, n]));
   const roadObstacles = [

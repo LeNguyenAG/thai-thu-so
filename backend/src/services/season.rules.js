@@ -69,6 +69,7 @@ export function createFreshSeason(seasonNumber = 1, hallOfFame = []) {
   }
   return {
     seasonNumber: Math.max(1, Number(seasonNumber) || 1),
+    seasonName: `Mùa ${Math.max(1, Number(seasonNumber) || 1)}`,
     status: 'ACTIVE', // ACTIVE | UNIFIED
     startedAt: new Date().toISOString(),
     unifiedAt: null,
@@ -82,6 +83,21 @@ export function createFreshSeason(seasonNumber = 1, hallOfFame = []) {
 export function computeSeasonEmpires(season) {
   const map = new Map();
   const territories = season?.territories || {};
+  const battleStats = new Map();
+
+  for (const b of season?.battles || []) {
+    const isDraw = b?.outcome === 'DRAW';
+    for (const p of b?.participants || []) {
+      const empCode = p?.empireCode || p?.regionCode;
+      if (!empCode || !REGION_BY_CODE[empCode]) continue;
+      if (!battleStats.has(empCode)) battleStats.set(empCode, { wins: 0, losses: 0, draws: 0, battles: 0 });
+      const st = battleStats.get(empCode);
+      st.battles += 1;
+      if (isDraw) st.draws += 1;
+      else if (p.won) st.wins += 1;
+      else st.losses += 1;
+    }
+  }
 
   for (const r of ARENA_REGIONS) {
     const terr = territories[r.code];
@@ -125,17 +141,26 @@ export function computeSeasonEmpires(season) {
         .map((c) => REGION_BY_CODE[c]?.name || c);
       const splitNames = emp.partialRegions.map((p) => `${p.share}% ${p.regionName}`);
       const extraParts = [...conqueredNames, ...splitNames];
+      const st = battleStats.get(emp.empireCode) || { wins: 0, losses: 0, draws: 0, battles: 0 };
+      const winRate = st.battles > 0 ? Math.round((st.wins / st.battles) * 100) : 0;
+      const seasonPoints = Math.round(rounded * 100 + st.wins * 40 + st.draws * 12);
       return {
         ...emp,
         weightedRegions: rounded,
         sharePct: Math.round((rounded / ARENA_REGIONS.length) * 1000) / 10,
         allOwnedCodes,
+        wins: st.wins,
+        losses: st.losses,
+        draws: st.draws,
+        battles: st.battles,
+        winRate,
+        seasonPoints,
         displayTitle: extraParts.length
           ? `${emp.empireName} (${extraParts.slice(0, 3).join(', ')}${extraParts.length > 3 ? ` +${extraParts.length - 3}` : ''})`
           : emp.empireName,
       };
     })
-    .sort((a, b) => b.weightedRegions - a.weightedRegions || b.fullRegions.length - a.fullRegions.length);
+    .sort((a, b) => b.weightedRegions - a.weightedRegions || b.seasonPoints - a.seasonPoints || b.wins - a.wins);
 }
 
 export function resolveControllingEmpire(season, regionCode) {
@@ -594,4 +619,61 @@ export function startNextSeasonState(currentSeason) {
   }
 
   return createFreshSeason((currentSeason?.seasonNumber || 1) + 1, hallOfFame.slice(0, 20));
+}
+
+/**
+ * Đặt lại (Reset) toàn bộ mùa hiện tại về vạch xuất phát 22 vùng độc lập (dùng sau khi test Mùa 1 hoặc muốn xóa dữ liệu thử nghiệm!)
+ */
+export function resetSeasonState(currentSeason, { seasonNumber = null, seasonName = null, clearHallOfFame = false } = {}) {
+  const targetNum = Math.max(1, Number(seasonNumber ?? currentSeason?.seasonNumber ?? 1) || 1);
+  const nextHof = clearHallOfFame ? [] : [...(currentSeason?.hallOfFame || [])];
+  const fresh = createFreshSeason(targetNum, nextHof);
+  if (seasonName && String(seasonName).trim()) {
+    fresh.seasonName = String(seasonName).trim().slice(0, 80);
+  }
+  return fresh;
+}
+
+/**
+ * Sửa thông tin mùa hiện tại (đổi số mùa/tên mùa, xóa từng trận test, xóa mục Bảng Vàng test, hoặc gán lại chủ sở hữu từng vùng!)
+ */
+export function patchSeasonState(currentSeason, patch = {}) {
+  const season = JSON.parse(JSON.stringify(currentSeason || createFreshSeason(1)));
+  const nowIso = new Date().toISOString();
+
+  if (patch.seasonNumber !== undefined && Number.isFinite(Number(patch.seasonNumber))) {
+    season.seasonNumber = Math.max(1, Math.min(999, Math.floor(Number(patch.seasonNumber))));
+  }
+  if (typeof patch.seasonName === 'string' && patch.seasonName.trim()) {
+    season.seasonName = patch.seasonName.trim().slice(0, 80);
+  }
+  if (patch.clearBattles) {
+    season.battles = [];
+  } else if (patch.deleteBattleId) {
+    season.battles = (season.battles || []).filter((b) => b.id !== patch.deleteBattleId);
+  }
+  if (patch.clearHallOfFame) {
+    season.hallOfFame = [];
+  } else if (patch.deleteHallOfFameIndex !== undefined && Number.isInteger(Number(patch.deleteHallOfFameIndex))) {
+    const idx = Number(patch.deleteHallOfFameIndex);
+    if (idx >= 0 && idx < (season.hallOfFame || []).length) {
+      season.hallOfFame.splice(idx, 1);
+    }
+  }
+  if (Array.isArray(patch.regionOwnerUpdates)) {
+    for (const upd of patch.regionOwnerUpdates) {
+      const rCode = upd?.regionCode;
+      const oCode = upd?.ownerEmpireCode || rCode;
+      if (!rCode || !season.territories?.[rCode] || !REGION_BY_CODE[oCode]) continue;
+      const updated = setTerritoryShares(season, rCode, [{ empireCode: oCode, share: 100 }], nowIso);
+      if (updated) updated.cityOwners = {};
+    }
+  }
+  const empires = computeSeasonEmpires(season);
+  if (empires.length > 1 && season.status === 'UNIFIED') {
+    season.status = 'ACTIVE';
+    season.unifiedAt = null;
+    season.champion = null;
+  }
+  return { season, empires };
 }

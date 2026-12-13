@@ -30,6 +30,10 @@ import {
   resolveTheaterTerrainArchetype,
   rollNextWeather,
 } from '../../frontend/src/data/conquestEngine.js';
+import {
+  autoBalanceTeams,
+  computeRegionPowerRating,
+} from '../../frontend/src/data/seasonMatchLogic.js';
 
 test('Sương Mù Chiến Tranh: ẩn quân số địch mặc định, lộ khi quân ta áp sát/mai phục và kích hoạt Thám Báo 7s khi địch áp đảo >= 1.5x', () => {
   const nodes = [
@@ -508,4 +512,62 @@ test('Trận nội địa TUYỆT ĐỐI KHÔNG CÓ BIỂN; Nam Man sinh Núi Kh
   const archDesert = resolveTheaterTerrainArchetype(['TAY_VUC', 'KHUONG'], []);
   assert.equal(archDesert.code, 'SA_MAC_OC_DAO');
   assert.equal(archDesert.hasDunes, true);
+});
+
+test('Chia Team Cân Bằng tự động (Greedy LPT) & Fair-Start Equalizer khi hai bên lệch số thành quá lớn', () => {
+  const mockRegions = {
+    TU_LE: {
+      code: 'TU_LE', name: 'Tư Lệ', short: 'Tư Lệ',
+      cities: [
+        { id: 1, code: 'TL_1', ten: 'Lạc Dương', toaDoX: 54, toaDoY: 46, capDoThanh: 9, danSo: 40000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+        { id: 2, code: 'TL_2', ten: 'Trường An', toaDoX: 44, toaDoY: 45, capDoThanh: 8, danSo: 32000, loaiDiaHinh: 'DONG_BANG' },
+        { id: 3, code: 'TL_3', ten: 'Hồng Nông', toaDoX: 49, toaDoY: 46, capDoThanh: 6, danSo: 18000, loaiDiaHinh: 'NUI' },
+      ],
+    },
+    KY_CHAU: {
+      code: 'KY_CHAU', name: 'Ký Châu', short: 'Ký',
+      cities: [
+        { id: 4, code: 'KY_1', ten: 'Nghiệp Thành', toaDoX: 66, toaDoY: 57, capDoThanh: 8, danSo: 28000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+        { id: 5, code: 'KY_2', ten: 'Nam Bì', toaDoX: 74, toaDoY: 66, capDoThanh: 5, danSo: 16000, loaiDiaHinh: 'SONG' },
+      ],
+    },
+    DU_CHAU: {
+      code: 'DU_CHAU', name: 'Dự Châu', short: 'Dự',
+      cities: [
+        { id: 6, code: 'DU_1', ten: 'Hứa Xương', toaDoX: 60, toaDoY: 41, capDoThanh: 6, danSo: 20000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+      ],
+    },
+    KHUONG: {
+      code: 'KHUONG', name: 'Khương', short: 'Khương',
+      cities: [
+        { id: 7, code: 'KH_1', ten: 'Tây Khương', toaDoX: 30, toaDoY: 44, capDoThanh: 4, danSo: 10000, loaiDiaHinh: 'NUI', isCapital: true },
+      ],
+    },
+  };
+
+  // 1. Auto-balance 4 thế lực lệch sức mạnh thành 2 Team -> phải ghép Tư Lệ (mạnh nhất) với Khương (yếu nhất) đấu Ký Châu + Dự Châu!
+  const pTuLe = computeRegionPowerRating(null, 'TU_LE', mockRegions);
+  const pKhuong = computeRegionPowerRating(null, 'KHUONG', mockRegions);
+  assert.ok(pTuLe > pKhuong, 'Tư Lệ nhiều thành & cấp cao phải có điểm sức mạnh lớn hơn Khương');
+
+  const balanced2 = autoBalanceTeams(['TU_LE', 'KY_CHAU', 'DU_CHAU', 'KHUONG'], 2, null, mockRegions);
+  assert.equal(balanced2.teamTotals.length, 2);
+  assert.equal(balanced2.teamTotals[0].names.length, 2);
+  assert.equal(balanced2.teamTotals[1].names.length, 2);
+  assert.equal(balanced2.teamAssignments[0], balanced2.teamAssignments[3], 'Thế lực mạnh nhất (idx 0) phải bắt cặp với thế lực yếu nhất (idx 3) để cân bằng');
+  assert.ok(balanced2.balanceScore >= 75, `Độ cân bằng 2 team phải >= 75% (nhận ${balanced2.balanceScore}%)`);
+
+  // 2. Fair-Start Equalizer trong buildCityTheaterGraph: Tư Lệ (3 thành) vs Khương (1 thành) -> quân khởi điểm của Khương được bù công bằng!
+  const graph = buildCityTheaterGraph(
+    [
+      { id: 'F1', teamId: 1, regionCode: 'TU_LE', regionName: 'Tư Lệ', name: 'Tư Lệ', color: '#e5484d' },
+      { id: 'F2', teamId: 2, regionCode: 'KHUONG', regionName: 'Khương', name: 'Khương', color: '#3b82f6' },
+    ],
+    mockRegions
+  );
+  const f1Start = graph.nodes.filter((n) => n.ownerId === 'F1').reduce((s, n) => s + n.troops, 0);
+  const f2Start = graph.nodes.filter((n) => n.ownerId === 'F2').reduce((s, n) => s + n.troops, 0);
+  const ratio = Math.max(f1Start, f2Start) / Math.max(1, Math.min(f1Start, f2Start));
+  assert.ok(f2Start >= 38, `Khương (1 thành đấu 3 thành) phải được Fair-Start Equalizer bù quân khởi điểm >= 38 (nhận ${f2Start})`);
+  assert.ok(ratio < 1.9, `Sau cân bằng khởi điểm, tỉ lệ tổng quân 2 bên không được quá lệch (F1=${f1Start}, F2=${f2Start}, ratio=${ratio.toFixed(2)})`);
 });

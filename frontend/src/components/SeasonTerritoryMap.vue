@@ -1,7 +1,10 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Crown, Flag, History, Map as MapIcon, RotateCcw, Shield, Sparkles, Swords, Trophy } from '@lucide/vue';
+import { Castle, Crown, Flag, History, Map as MapIcon, Pencil, RotateCcw, Search, Shield, Sparkles, Swords, Trash2, Trophy } from '@lucide/vue';
 import { outerTerritories, provinceMap, rivers } from '../data/threeKingdomsMap.js';
+import { useMultiplayerStore } from '../stores/multiplayer.store.js';
+
+const mp = useMultiplayerStore();
 
 const props = defineProps({
   season: { type: Object, default: null },
@@ -20,7 +23,16 @@ const allPolys = [...outerTerritories, ...provinceMap];
 const polyByCode = Object.fromEntries(allPolys.map((p) => [p.code, p]));
 
 const inspectedCode = ref(props.selectedRegionCode || 'TU_LE');
-const sideTab = ref('EMPIRES'); // EMPIRES | BATTLES | HOF
+const sideTab = ref('EMPIRES'); // EMPIRES | CITIES | BATTLES | HOF
+const citySearch = ref('');
+const cityRegionFilter = ref('ALL');
+const showSeasonAdmin = ref(false);
+const adminBusy = ref(false);
+const adminMsg = ref('');
+const editSeasonNumber = ref(1);
+const editSeasonName = ref('');
+const editRegionCode = ref('TU_LE');
+const editOwnerEmpireCode = ref('TU_LE');
 const mapZoom = ref(1);
 const mapPanX = ref(0);
 const mapPanY = ref(0);
@@ -217,6 +229,123 @@ function handlePolyClick(poly) {
 
 const topEmpire = computed(() => props.empires?.[0] || null);
 const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || props.canAdvanceSeason);
+
+// Danh sách TOÀN BỘ THÀNH TRÌ thực tế trên toàn cõi 22 vùng (có lọc tìm kiếm + xếp hạng sức mạnh + chủ quản mùa hiện tại!)
+const allSeasonCities = computed(() => {
+  const list = [];
+  const q = citySearch.value.trim().toLowerCase();
+  for (const [rCode, reg] of Object.entries(props.regionsByCode || {})) {
+    if (cityRegionFilter.value !== 'ALL' && cityRegionFilter.value !== rCode) continue;
+    const terr = territories.value[rCode];
+    const cityOwners = terr?.cityOwners || {};
+    const domOwner = terr?.dominantEmpireCode || terr?.shares?.[0]?.empireCode || rCode;
+    for (const c of reg?.cities || []) {
+      const cCode = c.code || `CITY_${c.id}`;
+      const ownerEmpCode = cityOwners[cCode] || domOwner;
+      const ownerPoly = polyByCode[ownerEmpCode];
+      const ownerName = props.regionsByCode[ownerEmpCode]?.name || ownerPoly?.name || ownerEmpCode;
+      const ownerColor = ownerPoly?.color || terr?.shares?.find((s) => s.empireCode === ownerEmpCode)?.color || '#d4aa48';
+      const powerScore = Math.round(Number(c.capDoThanh || 1) * 18 + Number(c.danSo || 0) / 500 + Number(c.phongThu || 50) * 0.6);
+      const item = {
+        id: c.id || cCode,
+        code: cCode,
+        name: c.ten || cCode,
+        regionCode: rCode,
+        regionName: reg.name || rCode,
+        ownerEmpCode,
+        ownerName,
+        ownerColor,
+        isConquered: ownerEmpCode !== rCode,
+        level: Number(c.capDoThanh || 1),
+        population: Number(c.danSo || 0),
+        defense: Number(c.phongThu || 50),
+        terrain: c.loaiDiaHinh || 'DONG_BANG',
+        governor: c.tenThaiThu || reg.governorName || 'Chưa bổ nhiệm',
+        powerScore,
+      };
+      if (q && !`${item.name} ${item.regionName} ${item.ownerName} ${item.governor}`.toLowerCase().includes(q)) continue;
+      list.push(item);
+    }
+  }
+  return list.sort((a, b) => b.powerScore - a.powerScore || b.level - a.level);
+});
+
+function openSeasonAdminEditor() {
+  showSeasonAdmin.value = !showSeasonAdmin.value;
+  if (showSeasonAdmin.value) {
+    editSeasonNumber.value = Number(props.season?.seasonNumber || 1);
+    editSeasonName.value = props.season?.seasonName || `Mùa ${props.season?.seasonNumber || 1}`;
+    editRegionCode.value = inspectedCode.value || 'TU_LE';
+    editOwnerEmpireCode.value = territories.value[editRegionCode.value]?.dominantEmpireCode || editRegionCode.value;
+    adminMsg.value = '';
+  }
+}
+
+async function handleResetCurrentSeason(clearHof = false) {
+  const label = clearHof
+    ? 'XÓA SẠCH dữ liệu test (Reset về Mùa 1, 22 vùng độc lập & xóa cả Bảng Vàng)?'
+    : `Đặt lại Mùa ${props.season?.seasonNumber || 1} về vạch xuất phát (22 vùng độc lập, xóa các trận test trong mùa này)?`;
+  if (!window.confirm(label)) return;
+  adminBusy.value = true;
+  adminMsg.value = '';
+  try {
+    await mp.resetSeason({
+      seasonNumber: clearHof ? 1 : Number(props.season?.seasonNumber || 1),
+      seasonName: clearHof ? 'Mùa 1' : (props.season?.seasonName || `Mùa ${props.season?.seasonNumber || 1}`),
+      clearHallOfFame: clearHof,
+    });
+    adminMsg.value = clearHof ? '✅ Đã xóa sạch dữ liệu test và đặt lại từ đầu Mùa 1!' : '✅ Đã Reset Mùa hiện tại về 22 vùng nguyên bản!';
+  } catch {
+    adminMsg.value = '⚠ Không thể Reset Mùa (cần quyền Admin / Vua).';
+  } finally {
+    adminBusy.value = false;
+  }
+}
+
+async function handleSaveSeasonMeta() {
+  adminBusy.value = true;
+  adminMsg.value = '';
+  try {
+    await mp.editSeason({
+      seasonNumber: Number(editSeasonNumber.value || 1),
+      seasonName: editSeasonName.value.trim() || `Mùa ${editSeasonNumber.value || 1}`,
+    });
+    adminMsg.value = `✅ Đã cập nhật thành "${editSeasonName.value || `Mùa ${editSeasonNumber.value}`}"!`;
+  } catch {
+    adminMsg.value = '⚠ Không thể lưu sửa đổi Mùa.';
+  } finally {
+    adminBusy.value = false;
+  }
+}
+
+async function handleUpdateRegionOwner() {
+  adminBusy.value = true;
+  adminMsg.value = '';
+  try {
+    await mp.editSeason({
+      regionOwnerUpdates: [{ regionCode: editRegionCode.value, ownerEmpireCode: editOwnerEmpireCode.value }],
+    });
+    adminMsg.value = `✅ Đã chuyển chủ quyền ${polyByCode[editRegionCode.value]?.name || editRegionCode.value} → ${polyByCode[editOwnerEmpireCode.value]?.name || editOwnerEmpireCode.value}!`;
+  } catch {
+    adminMsg.value = '⚠ Không thể đổi chủ sở hữu vùng.';
+  } finally {
+    adminBusy.value = false;
+  }
+}
+
+async function handleDeleteBattle(battleId) {
+  if (!battleId || !window.confirm('Xóa trận test này khỏi lịch sử Mùa?')) return;
+  try {
+    await mp.editSeason({ deleteBattleId: battleId });
+  } catch { /* ignore */ }
+}
+
+async function handleDeleteHof(idx) {
+  if (!window.confirm('Xóa nhà vô địch test này khỏi Bảng Vàng?')) return;
+  try {
+    await mp.editSeason({ deleteHallOfFameIndex: idx });
+  } catch { /* ignore */ }
+}
 </script>
 
 <template>
@@ -240,15 +369,60 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
 
       <div class="season-actions">
         <button
+          v-if="canAdvanceSeason"
+          type="button"
+          class="button button-secondary"
+          title="Sửa số mùa / tên mùa, đổi chủ vùng hoặc xóa dữ liệu test"
+          @click="openSeasonAdminEditor"
+        >
+          <Pencil :size="14" /> {{ showSeasonAdmin ? 'Đóng Sửa Mùa' : 'Sửa / Xóa Mùa' }}
+        </button>
+        <button
+          v-if="canAdvanceSeason"
+          type="button"
+          class="button button-secondary"
+          :disabled="adminBusy"
+          title="Đặt lại Mùa hiện tại về 22 vùng độc lập ban đầu"
+          @click="handleResetCurrentSeason(false)"
+        >
+          <RotateCcw :size="14" /> Reset Mùa {{ season?.seasonNumber || 1 }}
+        </button>
+        <button
           v-if="showNextSeasonBtn"
           class="button"
           :class="season?.status === 'UNIFIED' ? 'button-primary' : 'button-secondary'"
           @click="emit('advance-season')"
         >
-          <RotateCcw :size="14" /> Mở Mùa {{ (season?.seasonNumber || 1) + 1 }}
+          <Trophy :size="14" /> Mở Mùa {{ (season?.seasonNumber || 1) + 1 }}
         </button>
       </div>
     </header>
+
+    <!-- BẢNG QUẢN TRỊ XÓA / SỬA / RESET MÙA (ADMIN & THIÊN TỬ) -->
+    <div v-if="canAdvanceSeason && showSeasonAdmin" class="season-admin-bar">
+      <div class="sa-group">
+        <label>Số Mùa <input v-model.number="editSeasonNumber" type="number" min="1" max="999" style="width:68px" /></label>
+        <label>Tên Mùa <input v-model="editSeasonName" type="text" placeholder="VD: Mùa 1 · Chính Thức" /></label>
+        <button type="button" class="sa-btn gold" :disabled="adminBusy" @click="handleSaveSeasonMeta">💾 Lưu tên/số mùa</button>
+      </div>
+      <div class="sa-group">
+        <label>
+          Sửa chủ vùng
+          <select v-model="editRegionCode">
+            <option v-for="p in allPolys" :key="p.code" :value="p.code">{{ p.name }}</option>
+          </select>
+        </label>
+        <span>→</span>
+        <select v-model="editOwnerEmpireCode">
+          <option v-for="p in allPolys" :key="p.code" :value="p.code">{{ p.name }}</option>
+        </select>
+        <button type="button" class="sa-btn" :disabled="adminBusy" @click="handleUpdateRegionOwner">🏳️ Cập nhật chủ</button>
+        <button type="button" class="sa-btn danger" :disabled="adminBusy" @click="handleResetCurrentSeason(true)">
+          <Trash2 :size="13" /> Xóa sạch dữ liệu Test (Về Mùa 1 + Xóa Bảng Vàng)
+        </button>
+      </div>
+      <small v-if="adminMsg" class="sa-msg">{{ adminMsg }}</small>
+    </div>
 
     <!-- BANNER VÔ ĐỊCH MÙA -->
     <div v-if="season?.status === 'UNIFIED' && season?.champion" class="unified-banner">
@@ -449,32 +623,75 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
           </div>
         </div>
 
-        <!-- Tabs: Thế lực / Chiến báo Mùa / Bảng Vàng -->
-        <div class="side-tabs">
-          <button :class="{ active: sideTab === 'EMPIRES' }" @click="sideTab = 'EMPIRES'"><Shield :size="13" /> Thế lực ({{ empires.length }})</button>
-          <button :class="{ active: sideTab === 'BATTLES' }" @click="sideTab = 'BATTLES'"><History :size="13" /> Trận Mùa {{ season?.seasonNumber || 1 }}</button>
+        <!-- Tabs: Xếp Hạng Mùa / Soi Toàn Bộ Thành / Trận Đấu / Bảng Vàng -->
+        <div class="side-tabs four">
+          <button :class="{ active: sideTab === 'EMPIRES' }" @click="sideTab = 'EMPIRES'"><Shield :size="13" /> XH Mùa ({{ empires.length }})</button>
+          <button :class="{ active: sideTab === 'CITIES' }" @click="sideTab = 'CITIES'"><Castle :size="13" /> Thành ({{ allSeasonCities.length }})</button>
+          <button :class="{ active: sideTab === 'BATTLES' }" @click="sideTab = 'BATTLES'"><History :size="13" /> Trận ({{ (season?.battles || []).length }})</button>
           <button :class="{ active: sideTab === 'HOF' }" @click="sideTab = 'HOF'"><Trophy :size="13" /> Bảng Vàng</button>
         </div>
 
         <div v-if="sideTab === 'EMPIRES'" class="side-list">
           <article
-            v-for="(emp, idx) in empires.slice(0, 10)"
+            v-for="(emp, idx) in empires"
             :key="emp.empireCode"
             class="emp-row"
             @click="handlePolyClick({ code: emp.empireCode })"
           >
-            <span class="rank-no">#{{ idx + 1 }}</span>
+            <span class="rank-no">{{ idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}` }}</span>
             <i class="emp-swatch" :style="{ background: emp.color }" />
             <div class="emp-info">
               <b>{{ emp.displayTitle }}</b>
-              <small>{{ emp.weightedRegions }}/22 vùng · {{ emp.sharePct }}% thiên hạ</small>
+              <small>
+                {{ emp.weightedRegions }}/22 vùng ({{ emp.sharePct }}%)
+                <template v-if="emp.battles > 0"> · {{ emp.wins }}T-{{ emp.draws }}H-{{ emp.losses }}B ({{ emp.winRate }}%)</template>
+                · ★{{ emp.seasonPoints || Math.round(emp.weightedRegions * 100) }}đ
+              </small>
             </div>
           </article>
         </div>
 
+        <div v-else-if="sideTab === 'CITIES'" class="cities-rank-wrap">
+          <div class="city-filter-bar">
+            <div class="cf-search">
+              <Search :size="13" />
+              <input v-model="citySearch" placeholder="Tìm tên thành, thái thú, đế chế..." />
+            </div>
+            <select v-model="cityRegionFilter">
+              <option value="ALL">Tất cả 22 vùng</option>
+              <option v-for="p in allPolys" :key="p.code" :value="p.code">{{ p.name }}</option>
+            </select>
+          </div>
+          <div class="side-list tall">
+            <article
+              v-for="(c, idx) in allSeasonCities.slice(0, 60)"
+              :key="c.code"
+              class="city-rank-row"
+              @click="handlePolyClick({ code: c.regionCode })"
+            >
+              <span class="rank-no">#{{ idx + 1 }}</span>
+              <i class="emp-swatch" :style="{ background: c.ownerColor }" />
+              <div class="emp-info">
+                <b>
+                  {{ c.name }}
+                  <span class="cr-lv">Cấp {{ c.level }}</span>
+                  <span v-if="c.isConquered" class="cr-conq">Chiếm bởi {{ c.ownerName }}</span>
+                </b>
+                <small>{{ c.regionName }} · 👥{{ c.population.toLocaleString('vi-VN') }} · 🛡️{{ c.defense }} · {{ c.governor }} · ⚡{{ c.powerScore }}đ</small>
+              </div>
+            </article>
+            <p v-if="!allSeasonCities.length" class="empty-note">Không tìm thấy thành trì phù hợp.</p>
+          </div>
+        </div>
+
         <div v-else-if="sideTab === 'BATTLES'" class="side-list">
-          <article v-for="b in (season?.battles || []).slice(0, 14)" :key="b.id" class="battle-row">
-            <b>{{ b.summary }}</b>
+          <article v-for="b in (season?.battles || []).slice(0, 20)" :key="b.id" class="battle-row">
+            <div class="br-top">
+              <b>{{ b.summary }}</b>
+              <button v-if="canAdvanceSeason" type="button" class="mini-del-btn" title="Xóa trận test này" @click="handleDeleteBattle(b.id)">
+                <Trash2 :size="12" />
+              </button>
+            </div>
             <small>{{ b.mode === 'ONLINE' ? '🌐 Online' : '🖥️ Local' }} · {{ b.outcome }}</small>
           </article>
           <p v-if="!(season?.battles || []).length" class="empty-note">
@@ -483,12 +700,15 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
         </div>
 
         <div v-else class="side-list">
-          <article v-for="h in (season?.hallOfFame || [])" :key="h.seasonNumber" class="hof-row">
+          <article v-for="(h, hIdx) in (season?.hallOfFame || [])" :key="`${h.seasonNumber}-${hIdx}`" class="hof-row">
             <Crown :size="15" :style="{ color: h.color }" />
-            <div>
+            <div style="flex:1">
               <b>Mùa {{ h.seasonNumber }} · Vô địch {{ h.empireName }}</b>
               <small>{{ h.totalBattles }} trận {{ h.endedEarly ? '(kết sớm)' : '· Thống nhất 22 vùng' }}</small>
             </div>
+            <button v-if="canAdvanceSeason" type="button" class="mini-del-btn" title="Xóa mục Bảng Vàng test này" @click="handleDeleteHof(hIdx)">
+              <Trash2 :size="12" />
+            </button>
           </article>
           <p v-if="!(season?.hallOfFame || []).length" class="empty-note">
             Chưa có nhà vô địch nào. Hãy thống nhất toàn cõi 22 vùng để ghi danh Vô Địch Mùa 1!
@@ -563,8 +783,33 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
 .nb-btn:hover{border-color:#e8bc55;color:#fff4c9}
 
 .side-tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
-.side-tabs button{display:inline-flex;justify-content:center;align-items:center;gap:5px;padding:6px 6px;border-radius:8px;border:1px solid #4d402c;background:#18140f;color:#cfc0a3;font-size:.73rem;font-weight:700;cursor:pointer}
+.side-tabs.four{grid-template-columns:repeat(4,1fr)}
+.side-tabs button{display:inline-flex;justify-content:center;align-items:center;gap:4px;padding:6px 4px;border-radius:8px;border:1px solid #4d402c;background:#18140f;color:#cfc0a3;font-size:.71rem;font-weight:700;cursor:pointer;white-space:nowrap}
 .side-tabs button.active{border-color:#ebbf57;background:#342610;color:#fff1ba}
+
+.season-actions{display:flex;gap:6px;flex-wrap:wrap}
+.season-admin-bar{padding:10px 12px;border-radius:10px;background:#1b150e;border:1px solid #9c7a38;display:grid;gap:8px}
+.sa-group{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.75rem;color:#ecd9b1}
+.sa-group label{display:inline-flex;align-items:center;gap:5px;font-weight:700}
+.sa-group input,.sa-group select{padding:4px 8px;border-radius:7px;border:1px solid #635235;background:#261e14;color:#fff0c4;font-size:.75rem}
+.sa-btn{display:inline-flex;align-items:center;gap:4px;padding:5px 10px;border-radius:7px;border:1px solid #78623d;background:#292014;color:#f5e4bc;font-size:.73rem;font-weight:700;cursor:pointer}
+.sa-btn.gold{border-color:#e8bc50;background:#3d2d0f;color:#fff2b3}
+.sa-btn.danger{border-color:#b34c42;background:#381613;color:#ffc0b8}
+.sa-msg{color:#9cf7bc;font-size:.75rem;font-weight:700}
+
+.cities-rank-wrap{display:grid;gap:6px}
+.city-filter-bar{display:grid;grid-template-columns:1fr auto;gap:6px}
+.cf-search{display:flex;align-items:center;gap:5px;padding:4px 8px;border-radius:8px;background:#16120d;border:1px solid #4d402c;color:#c9b896}
+.cf-search input{width:100%;background:transparent;border:0;outline:0;color:#f6e7c3;font-size:.74rem}
+.city-filter-bar select{padding:4px 8px;border-radius:8px;background:#1d1710;border:1px solid #4d402c;color:#f4e3bd;font-size:.73rem}
+.side-list.tall{max-height:245px}
+.city-rank-row{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:8px;background:#16130e;border:1px solid #3c3324;font-size:.74rem;cursor:pointer}
+.city-rank-row:hover{border-color:#d4a748}
+.cr-lv{margin-left:5px;padding:1px 5px;border-radius:4px;background:#2c2418;border:1px solid #6e5a39;color:#ffe69b;font-size:.66rem}
+.cr-conq{margin-left:5px;padding:1px 5px;border-radius:4px;background:#202b40;border:1px solid #5f94d6;color:#cce6ff;font-size:.65rem}
+.br-top{width:100%;display:flex;align-items:flex-start;justify-content:space-between;gap:6px}
+.mini-del-btn{padding:3px 5px;border-radius:6px;border:1px solid #8c4138;background:#2e1411;color:#ffb4aa;cursor:pointer;flex-shrink:0}
+.mini-del-btn:hover{background:#4a1d18}
 
 .side-list{display:grid;gap:6px;max-height:220px;overflow:auto}
 .emp-row,.battle-row,.hof-row{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:8px;background:#16130e;border:1px solid #3e3425;font-size:.75rem}

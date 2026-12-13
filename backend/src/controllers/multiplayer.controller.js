@@ -20,8 +20,10 @@ import {
 } from '../services/multiplayer.service.js';
 import {
   advanceToNextSeason,
+  editCurrentSeason,
   getSeasonSnapshot,
   recordSeasonBattle,
+  resetCurrentSeason,
 } from '../services/season.service.js';
 import { AppError } from '../utils/http.js';
 
@@ -86,6 +88,45 @@ export async function postNextSeason(req, res) {
     throw new AppError(403, 'Chỉ khi đã Thống Nhất Thiên Hạ (hoặc Admin / Vua) mới có thể mở Mùa mới sớm!');
   }
   const snapshot = await advanceToNextSeason(req.user);
+  res.json(snapshot);
+}
+
+const resetSeasonSchema = z.object({
+  seasonNumber: z.coerce.number().int().min(1).max(999).optional(),
+  seasonName: z.string().trim().max(80).optional(),
+  clearHallOfFame: z.boolean().optional(),
+});
+
+export async function postResetSeason(req, res) {
+  if (!['ADMIN', 'KING'].includes(req.user?.systemRole)) {
+    throw new AppError(403, 'Chỉ Admin hoặc Thiên Tử (Vua) mới có quyền Reset Mùa Giải!');
+  }
+  const parsed = resetSeasonSchema.safeParse(req.body || {});
+  if (!parsed.success) throw new AppError(400, 'Thông số đặt lại mùa không hợp lệ.');
+  const snapshot = await resetCurrentSeason(req.user, parsed.data);
+  res.json(snapshot);
+}
+
+const editSeasonSchema = z.object({
+  seasonNumber: z.coerce.number().int().min(1).max(999).optional(),
+  seasonName: z.string().trim().max(80).optional(),
+  clearBattles: z.boolean().optional(),
+  deleteBattleId: z.string().max(80).optional(),
+  clearHallOfFame: z.boolean().optional(),
+  deleteHallOfFameIndex: z.coerce.number().int().min(0).max(50).optional(),
+  regionOwnerUpdates: z.array(z.object({
+    regionCode: z.string().min(2).max(40),
+    ownerEmpireCode: z.string().min(2).max(40),
+  })).max(22).optional(),
+});
+
+export async function patchSeason(req, res) {
+  if (!['ADMIN', 'KING'].includes(req.user?.systemRole)) {
+    throw new AppError(403, 'Chỉ Admin hoặc Thiên Tử (Vua) mới có quyền chỉnh sửa / xóa dữ liệu Mùa Giải!');
+  }
+  const parsed = editSeasonSchema.safeParse(req.body || {});
+  if (!parsed.success) throw new AppError(400, 'Dữ liệu chỉnh sửa Mùa Giải không hợp lệ.');
+  const snapshot = await editCurrentSeason(req.user, parsed.data);
   res.json(snapshot);
 }
 

@@ -44,6 +44,7 @@ import {
   evaluateRegionLegacyBuffs,
 } from '../data/conquestEngine.js';
 import {
+  autoBalanceTeams,
   computeEmpireAttackableTargets,
   resolveEmpireBundleClient,
   validateClientMatchup,
@@ -359,6 +360,41 @@ function onMapRegionClick(code) {
   activeSlot.value = (activeSlot.value + 1) % factionCount.value;
 }
 
+const teamBalancePreview = computed(() => {
+  const n = Number(factionCount.value) || 2;
+  const activeTeams = slotTeams.value.slice(0, n);
+  if (activeTeams.every((t) => !t || t === 'FFA')) return null;
+  const byTeam = {};
+  activeRegionCodes.value.forEach((code, idx) => {
+    const tid = activeTeams[idx] || 'FFA';
+    const power = autoBalanceTeams([code], 2, mp.season, regionsByCode.value, regionRecords.value).teamTotals[0]?.totalPower || 100;
+    if (!byTeam[tid]) byTeam[tid] = { teamId: tid, totalPower: 0, names: [] };
+    byTeam[tid].totalPower += power;
+    byTeam[tid].names.push(regionsByCode.value[code]?.short || code);
+  });
+  const list = Object.values(byTeam);
+  const sum = Math.max(1, list.reduce((s, t) => s + t.totalPower, 0));
+  return list.map((t) => ({ ...t, pct: Math.round((t.totalPower / sum) * 100) }));
+});
+
+function applyAutoBalancedTeams(teamCount = 2) {
+  const n = Number(factionCount.value) || 2;
+  if (n < 3) {
+    slotTeams.value = ['FFA', 'FFA', 'FFA', 'FFA', 'FFA', 'FFA'];
+    return;
+  }
+  const res = autoBalanceTeams(activeRegionCodes.value, teamCount, mp.season, regionsByCode.value, regionRecords.value);
+  const next = [...slotTeams.value];
+  res.teamAssignments.forEach((tid, idx) => { next[idx] = tid; });
+  slotTeams.value = next;
+  const summary = res.teamTotals.map((t, i) => `Đội ${i + 1} (${t.pct}%): ${t.names.join(' + ')}`).join(' ⚔ ');
+  notice.value = `⚖️ Đã chia ${teamCount} Team cân bằng (độ cân ${res.balanceScore}%): ${summary}`;
+}
+
+function clearTeamsToFfa() {
+  slotTeams.value = ['FFA', 'FFA', 'FFA', 'FFA', 'FFA', 'FFA'];
+  notice.value = '⚔️ Đã chuyển về chế độ Tự Do (mỗi vùng độc lập).';
+}
 function applyPreset(count, codes) {
   factionCount.value = count;
   const next = [...selectedCodes.value];
@@ -681,13 +717,28 @@ onMounted(() => {
             <label>Chọn từng vùng tham chiến (hoặc bấm trực tiếp trên bản đồ bên trái):</label>
             <div class="slot-selects">
               <div v-for="i in factionCount" :key="i" class="slot-select-item" :style="{ '--fc': FACTION_PALETTE[(i - 1) % FACTION_PALETTE.length] }">
-                <span>Phe {{ i }}</span>
+                <span>
+                  Phe {{ i }}
+                  <em v-if="slotTeams[i - 1] && slotTeams[i - 1] !== 'FFA'" class="team-mini-tag">
+                    {{ slotTeams[i - 1] === 'TEAM_1' ? '🔴 Đội 1' : slotTeams[i - 1] === 'TEAM_2' ? '🔵 Đội 2' : '🟢 Đội 3' }}
+                  </em>
+                </span>
                 <select :value="selectedCodes[i - 1]" @change="setSlotRegion(i - 1, $event.target.value)">
                   <option v-for="r in regionsList" :key="r.code" :value="r.code">
                     {{ r.name }} ({{ (r.cities || []).length }} thành · ★{{ regionRecords[r.code]?.militaryScore || 0 }})
                   </option>
                 </select>
               </div>
+            </div>
+            <div v-if="factionCount >= 3" class="balance-team-bar">
+              <button type="button" class="bal-btn gold" @click="applyAutoBalancedTeams(2)">⚖️ Chia 2 Team Cân Bằng</button>
+              <button v-if="factionCount >= 5" type="button" class="bal-btn gold" @click="applyAutoBalancedTeams(3)">⚖️ Chia 3 Team Cân Bằng</button>
+              <button type="button" class="bal-btn" @click="clearTeamsToFfa">⚔️ Đánh Tự Do</button>
+              <span v-if="teamBalancePreview" class="bal-summary">
+                <b v-for="t in teamBalancePreview" :key="t.teamId">
+                  {{ t.teamId === 'TEAM_1' ? '🔴Đ1' : t.teamId === 'TEAM_2' ? '🔵Đ2' : '🟢Đ3' }} ({{ t.pct }}%)
+                </b>
+              </span>
             </div>
           </div>
 
@@ -917,6 +968,11 @@ onMounted(() => {
 .slot-select-item{display:grid;gap:3px;padding:6px 8px;border-radius:9px;background:#18140f;border:1px solid #483d2c;border-left:3px solid var(--fc)}
 .slot-select-item span{font-size:.7rem;color:#c9b898;font-weight:700}
 .slot-select-item select{background:#231c14;color:#f6e6c2;border:1px solid #5c4e36;border-radius:6px;padding:5px 7px;font-size:.76rem}
+.team-mini-tag{font-style:normal;margin-left:5px;color:#ffe694;font-weight:800}
+.balance-team-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px}
+.bal-btn{padding:5px 10px;border-radius:8px;border:1px solid #6b5838;background:#211a12;color:#f3e1b8;font-size:.74rem;font-weight:800;cursor:pointer}
+.bal-btn.gold{border-color:#e5bd57;background:#3a2b10;color:#fff2b3}
+.bal-summary{display:inline-flex;gap:8px;font-size:.73rem;color:#9cf7bc}
 .start-btn{padding:12px;font-size:.96rem}
 
 .participants-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px}

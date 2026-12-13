@@ -4,6 +4,8 @@ import {
   applySeasonBattleResult,
   computeSeasonEmpires,
   createFreshSeason,
+  patchSeasonState,
+  resetSeasonState,
   startNextSeasonState,
 } from './season.rules.js';
 
@@ -80,6 +82,34 @@ export async function recordSeasonBattle(payload, db = prisma) {
   await persistSeason(season, db);
 
   const snapshot = { season, empires, changedRegions, unifiedNow };
+  broadcastAllOnline('MP_SEASON_UPDATE', snapshot);
+  return snapshot;
+}
+
+export async function resetCurrentSeason(user, options = {}, db = prisma) {
+  const current = await ensureSeasonLoaded(db);
+  const next = resetSeasonState(current, options);
+  await persistSeason(next, db);
+
+  const snapshot = {
+    season: next,
+    empires: computeSeasonEmpires(next),
+    resetBy: user?.displayName || 'Quản Trị',
+  };
+  broadcastAllOnline('MP_SEASON_UPDATE', snapshot);
+  return snapshot;
+}
+
+export async function editCurrentSeason(user, patch = {}, db = prisma) {
+  const current = await ensureSeasonLoaded(db);
+  const { season, empires } = patchSeasonState(current, patch);
+  await persistSeason(season, db);
+
+  const snapshot = {
+    season,
+    empires,
+    editedBy: user?.displayName || 'Quản Trị',
+  };
   broadcastAllOnline('MP_SEASON_UPDATE', snapshot);
   return snapshot;
 }

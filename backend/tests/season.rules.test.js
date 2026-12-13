@@ -6,6 +6,8 @@ import {
   computeSeasonEmpires,
   createFreshSeason,
   getEmpireFrontierTargets,
+  patchSeasonState,
+  resetSeasonState,
   startNextSeasonState,
   validateSeasonMatchup,
 } from '../src/services/season.rules.js';
@@ -172,4 +174,61 @@ test('Logic Đế chế Mùa Giải: A chiếm trọn B & C thì CẤM B đánh 
   assert.equal(ichTerr.isSplit, true);
   assert.equal(ichTerr.cityOwners.ICH_HAN_TRUNG, 'TU_LE');
   assert.equal(ichTerr.cityOwners.ICH_THANH_DO, 'ICH_CHAU');
+});
+
+test('Quản trị Mùa Giải (Reset / Sửa / Xóa trận test) & Xếp Hạng Mùa (wins/losses/winRate/seasonPoints)', () => {
+  let season = createFreshSeason(1);
+  // 1. Tạo 2 trận test: Tư Lệ thắng Kinh Châu, rồi hòa với Ích Châu
+  season = applySeasonBattleResult(season, {
+    gameType: 'CONQUEST',
+    mode: 'ONLINE',
+    outcome: 'FULL_CONQUEST',
+    winnerEmpireCode: 'TU_LE',
+    participants: [
+      { regionCode: 'TU_LE', empireCode: 'TU_LE', won: true, citiesHeld: 8 },
+      { regionCode: 'KINH_CHAU', empireCode: 'KINH_CHAU', won: false, citiesHeld: 0 },
+    ],
+  }).season;
+  season = applySeasonBattleResult(season, {
+    gameType: 'ARENA',
+    mode: 'ONLINE',
+    outcome: 'DRAW',
+    participants: [
+      { regionCode: 'TU_LE', empireCode: 'TU_LE', won: false, citiesHeld: 4 },
+      { regionCode: 'ICH_CHAU', empireCode: 'ICH_CHAU', won: false, citiesHeld: 4 },
+    ],
+  }).season;
+
+  // Kiểm tra Xếp hạng Mùa có đủ chỉ số wins/losses/draws/winRate/seasonPoints
+  const ranked = computeSeasonEmpires(season);
+  assert.equal(ranked[0].empireCode, 'TU_LE', 'Tư Lệ phải đứng Top 1 Xếp hạng Mùa');
+  assert.equal(ranked[0].wins, 1);
+  assert.equal(ranked[0].draws, 1);
+  assert.equal(ranked[0].battles, 2);
+  assert.ok(ranked[0].seasonPoints > ranked[1].seasonPoints, 'Điểm mùa Top 1 phải cao hơn Top 2');
+
+  // 2. Sửa tên mùa, đổi chủ 1 vùng, xóa 1 trận test cụ thể
+  const battleToDelete = season.battles[0].id;
+  const { season: patched } = patchSeasonState(season, {
+    seasonName: 'Mùa 1 - Đại Chiến Thử Nghiệm',
+    deleteBattleId: battleToDelete,
+    regionOwnerUpdates: [{ regionCode: 'KINH_CHAU', ownerEmpireCode: 'KINH_CHAU' }],
+  });
+  assert.equal(patched.seasonName, 'Mùa 1 - Đại Chiến Thử Nghiệm');
+  assert.equal(patched.battles.length, 1);
+  assert.equal(patched.territories.KINH_CHAU.dominantEmpireCode, 'KINH_CHAU');
+  assert.equal(patched.territories.KINH_CHAU.isSplit, false);
+
+  // 3. Reset mùa (giữ nguyên Bảng Vàng mặc định, rồi thử xóa sạch Bảng Vàng về Mùa 1)
+  patched.hallOfFame = [{ seasonNumber: 1, empireCode: 'TU_LE', empireName: 'Tư Lệ' }];
+  const resetKeepHof = resetSeasonState(patched, { seasonNumber: 1, seasonName: 'Mùa 1 - Khai Nguyên', clearHallOfFame: false });
+  assert.equal(resetKeepHof.seasonNumber, 1);
+  assert.equal(resetKeepHof.seasonName, 'Mùa 1 - Khai Nguyên');
+  assert.equal(resetKeepHof.battles.length, 0);
+  assert.equal(resetKeepHof.hallOfFame.length, 1, 'Reset mùa bình thường phải giữ Bảng Vàng');
+  assert.equal(computeSeasonEmpires(resetKeepHof).length, 22);
+
+  const wipeAll = resetSeasonState(patched, { seasonNumber: 1, clearHallOfFame: true });
+  assert.equal(wipeAll.hallOfFame.length, 0, 'Xóa dữ liệu test (clearHallOfFame=true) phải xóa sạch Bảng Vàng');
+  assert.equal(wipeAll.status, 'ACTIVE');
 });

@@ -7,11 +7,13 @@ import {
   getRoomDetail,
   getRooms,
   getSeason,
+  patchSeason,
   postCreateRoom,
   postDeclineInvite,
   postJoinRoom,
   postLeaveRoom,
   postNextSeason,
+  postResetSeason,
   postRoomSnapshot,
   postSeasonBattle,
   postSendInvite,
@@ -29,6 +31,8 @@ router.use(requireAuth);
 router.get('/season', asyncHandler(getSeason));
 router.post('/season/battle', asyncHandler(postSeasonBattle));
 router.post('/season/next', asyncHandler(postNextSeason));
+router.post('/season/reset', asyncHandler(postResetSeason));
+router.patch('/season', asyncHandler(patchSeason));
 
 router.get('/governors', asyncHandler(getGovernors));
 router.get('/rooms', asyncHandler(getRooms));

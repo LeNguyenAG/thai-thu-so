@@ -310,6 +310,20 @@ export const useMultiplayerStore = defineStore('multiplayer', {
       return data;
     },
 
+    async resetSeason(options = {}) {
+      const { data } = await api.post('/multiplayer/season/reset', options);
+      this.season = data.season || this.season;
+      this.empires = data.empires || this.empires;
+      return data;
+    },
+
+    async editSeason(patch = {}) {
+      const { data } = await api.patch('/multiplayer/season', patch);
+      this.season = data.season || this.season;
+      this.empires = data.empires || this.empires;
+      return data;
+    },
+
     async createRoom({ gameType, maxSlots = 2, title = '', teamMode = 'FFA', regionCode = null, opponentRegions = [], fillAiOnCreate = false }) {
       const { data } = await api.post('/multiplayer/rooms', { gameType, maxSlots, title, teamMode, regionCode, opponentRegions, fillAiOnCreate });
       this.activeRoom = data.room;
