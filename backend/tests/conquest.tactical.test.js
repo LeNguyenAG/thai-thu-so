@@ -32,7 +32,9 @@ import {
 } from '../../frontend/src/data/conquestEngine.js';
 import {
   autoBalanceTeams,
+  buildPreBattleTerritoryReport,
   computeRegionPowerRating,
+  evaluateTargetFairness,
 } from '../../frontend/src/data/seasonMatchLogic.js';
 
 test('Sương Mù Chiến Tranh: ẩn quân số địch mặc định, lộ khi quân ta áp sát/mai phục và kích hoạt Thám Báo 7s khi địch áp đảo >= 1.5x', () => {
@@ -570,4 +572,89 @@ test('Chia Team Cân Bằng tự động (Greedy LPT) & Fair-Start Equalizer khi
   const ratio = Math.max(f1Start, f2Start) / Math.max(1, Math.min(f1Start, f2Start));
   assert.ok(f2Start >= 38, `Khương (1 thành đấu 3 thành) phải được Fair-Start Equalizer bù quân khởi điểm >= 38 (nhận ${f2Start})`);
   assert.ok(ratio < 1.9, `Sau cân bằng khởi điểm, tỉ lệ tổng quân 2 bên không được quá lệch (F1=${f1Start}, F2=${f2Start}, ratio=${ratio.toFixed(2)})`);
+});
+
+test('Gợi ý kèo Công Bằng / Khuyên 1 cân 2 / 1 cân 3 & Bảng Thống Kê Lãnh Thổ Đối Đầu Trước Trận', () => {
+  const mockRegions = {
+    TU_LE: {
+      code: 'TU_LE', name: 'Tư Lệ', short: 'Tư Lệ', neighbors: ['KY_CHAU', 'DU_CHAU', 'KINH_CHAU', 'LUONG_CHAU'],
+      cities: [
+        { id: 1, code: 'TL_1', ten: 'Lạc Dương', capDoThanh: 9 },
+        { id: 2, code: 'TL_2', ten: 'Trường An', capDoThanh: 8 },
+        { id: 3, code: 'TL_3', ten: 'Hồng Nông', capDoThanh: 6 },
+      ],
+    },
+    KY_CHAU: {
+      code: 'KY_CHAU', name: 'Ký Châu', short: 'Ký', neighbors: ['TU_LE', 'DU_CHAU'],
+      cities: [
+        { id: 4, code: 'KY_1', ten: 'Nghiệp Thành', capDoThanh: 8 },
+        { id: 5, code: 'KY_2', ten: 'Nam Bì', capDoThanh: 5 },
+      ],
+    },
+    DU_CHAU: {
+      code: 'DU_CHAU', name: 'Dự Châu', short: 'Dự', neighbors: ['TU_LE', 'KY_CHAU', 'KINH_CHAU'],
+      cities: [
+        { id: 6, code: 'DU_1', ten: 'Hứa Xương', capDoThanh: 7 },
+        { id: 7, code: 'DU_2', ten: 'Tiểu Bái', capDoThanh: 5 },
+      ],
+    },
+    KINH_CHAU: {
+      code: 'KINH_CHAU', name: 'Kinh Châu', short: 'Kinh', neighbors: ['TU_LE', 'DU_CHAU', 'ICH_CHAU'],
+      cities: [
+        { id: 8, code: 'KC_1', ten: 'Tương Dương', capDoThanh: 7 },
+        { id: 9, code: 'KC_2', ten: 'Giang Lăng', capDoThanh: 6 },
+      ],
+    },
+    LUONG_CHAU: {
+      code: 'LUONG_CHAU', name: 'Lương Châu', short: 'Lương', neighbors: ['TU_LE'],
+      cities: [
+        { id: 10, code: 'LC_1', ten: 'Kim Thành', capDoThanh: 5 },
+        { id: 11, code: 'LC_2', ten: 'Vũ Uy', capDoThanh: 4 },
+      ],
+    },
+    ICH_CHAU: {
+      code: 'ICH_CHAU', name: 'Ích Châu', short: 'Ích', neighbors: ['KINH_CHAU'],
+      cities: [
+        { id: 12, code: 'IC_1', ten: 'Thành Đô', capDoThanh: 7 },
+        { id: 13, code: 'IC_2', ten: 'Hán Trung', capDoThanh: 6 },
+      ],
+    },
+  };
+
+  // 1. Kèo ngang cơ: Kinh Châu (2 thành) vs Ích Châu (2 thành) -> phải báo "⚖️ Công bằng"!
+  const fairCheck = evaluateTargetFairness(null, 'KINH_CHAU', 'ICH_CHAU', mockRegions);
+  assert.equal(fairCheck.tier, 'FAIR');
+  assert.match(fairCheck.shortBadge, /Công bằng/);
+
+  // 2. Kèo chênh lệch Bá Chủ: Tư Lệ đã chiếm thêm Ký Châu + Dự Châu + Lương Châu (4 vùng!) vs Kinh Châu (1 vùng)
+  const bossSeason = {
+    seasonNumber: 1,
+    territories: {
+      TU_LE: { dominantEmpireCode: 'TU_LE', shares: [{ empireCode: 'TU_LE', share: 100 }] },
+      KY_CHAU: { dominantEmpireCode: 'TU_LE', shares: [{ empireCode: 'TU_LE', share: 100 }] },
+      DU_CHAU: { dominantEmpireCode: 'TU_LE', shares: [{ empireCode: 'TU_LE', share: 100 }] },
+      LUONG_CHAU: { dominantEmpireCode: 'TU_LE', shares: [{ empireCode: 'TU_LE', share: 100 }] },
+      KINH_CHAU: { dominantEmpireCode: 'KINH_CHAU', shares: [{ empireCode: 'KINH_CHAU', share: 100 }] },
+      ICH_CHAU: { dominantEmpireCode: 'ICH_CHAU', shares: [{ empireCode: 'ICH_CHAU', share: 100 }] },
+    },
+  };
+  const bossCheck = evaluateTargetFairness(bossSeason, 'KINH_CHAU', 'TU_LE', mockRegions);
+  assert.equal(bossCheck.tier, 'BOSS_1V3', 'Tư Lệ nắm 4 vùng vs Kinh Châu 1 vùng phải khuyên 1 cân 3!');
+  assert.match(bossCheck.shortBadge, /1 cân 3/);
+
+  // 3. Bảng Thống Kê Lãnh Thổ Trước Trận phải đếm đủ 4 vùng & 9 thành thật của Đế chế Tư Lệ và đề xuất nút Liên Minh!
+  const report = buildPreBattleTerritoryReport(
+    bossSeason,
+    [
+      { regionCode: 'KINH_CHAU', displayName: 'Kinh Châu', teamId: 'FFA', color: '#e5484d' },
+      { regionCode: 'TU_LE', displayName: 'Tư Lệ', teamId: 'FFA', color: '#3b82f6' },
+    ],
+    mockRegions
+  );
+  assert.ok(report);
+  const tuLeSide = report.sides.find((s) => s.members[0].regionCode === 'TU_LE');
+  assert.equal(tuLeSide.totalRegions, 4);
+  assert.equal(tuLeSide.totalCities, 9);
+  assert.equal(report.verdict.status, 'BOSS_1V3');
+  assert.ok(report.verdict.coalitionSuggestion?.buttonLabel.includes('1 cân 3'));
 });

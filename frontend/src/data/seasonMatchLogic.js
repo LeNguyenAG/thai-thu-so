@@ -239,3 +239,364 @@ export function autoBalanceTeams(regionCodes = [], teamCount = 2, season = null,
     isBalanced: balanceScore >= 82,
   };
 }
+
+function summarizeSingleRegionEmpire(season, regionCode, regionsByCode = {}, fallbackLocalRecords = null) {
+  const bundle = resolveEmpireBundleClient(season, regionCode, regionsByCode, fallbackLocalRecords);
+  const ownedMap = new Map(); // regionCode -> share (0..100)
+  const baseShare = season?.territories?.[regionCode]?.shares?.find((s) => s.empireCode === bundle.empireCode)?.share ?? 100;
+  ownedMap.set(regionCode, Math.max(25, Math.min(100, Number(baseShare) || 100)));
+  for (const ex of bundle.extraRegionShares || []) {
+    const prev = ownedMap.get(ex.regionCode) || 0;
+    ownedMap.set(ex.regionCode, Math.max(prev, Math.max(25, Math.min(100, Number(ex.share) || 50))));
+  }
+
+  let weightedRegions = 0;
+  let totalCities = 0;
+  let levelSum = 0;
+  let strongestCity = null;
+  const ownedRegions = [];
+
+  for (const [rCode, share] of ownedMap.entries()) {
+    const reg = regionsByCode[rCode];
+    const cities = Array.isArray(reg?.cities) ? reg.cities : [];
+    const frac = share / 100;
+    weightedRegions += frac;
+    const effectiveCities = Math.max(1, Math.round(cities.length * frac));
+    totalCities += cities.length ? effectiveCities : 4;
+    for (const c of cities) {
+      const lv = Number(c.capDoThanh || 3);
+      levelSum += lv * frac;
+      if (!strongestCity || lv > strongestCity.level) {
+        strongestCity = { name: c.ten || c.code, level: lv, regionName: reg?.name || rCode };
+      }
+    }
+    ownedRegions.push({
+      code: rCode,
+      name: reg?.name || rCode,
+      short: reg?.short || rCode,
+      share,
+      isSubordinate: rCode !== regionCode,
+    });
+  }
+
+  const power = computeRegionPowerRating(season, regionCode, regionsByCode, fallbackLocalRecords);
+  const avgCityLevel = totalCities > 0 ? Math.round((levelSum / Math.max(1, totalCities)) * 10) / 10 : 4;
+  return {
+    regionCode,
+    empireCode: bundle.empireCode,
+    empireName: bundle.empireName,
+    regionName: regionsByCode[regionCode]?.name || regionCode,
+    weightedRegions: Math.round(weightedRegions * 10) / 10,
+    totalCities,
+    avgCityLevel,
+    strongestCity,
+    ownedRegions,
+    power,
+  };
+}
+
+/**
+ * Tìm 1–2 đồng minh/đối trọng giáp biên phù hợp nhất để ghép kèo 1 cân 2 hoặc 1 cân 3 chống Bá Chủ!
+ */
+export function pickCoalitionHelpers(season, bossRegionCode, excludeRegionCodes = [], count = 1, regionsByCode = {}, fallbackLocalRecords = null) {
+  const bossEmpire = resolveControllingEmpireClient(season, bossRegionCode, fallbackLocalRecords);
+  const excludedEmpires = new Set([bossEmpire]);
+  const excludedRegions = new Set([bossRegionCode, ...(excludeRegionCodes || [])]);
+  for (const ec of excludeRegionCodes || []) {
+    excludedEmpires.add(resolveControllingEmpireClient(season, ec, fallbackLocalRecords));
+  }
+
+  // Ưu tiên các vùng giáp biên quanh Bá Chủ (để thực sự đánh hội đồng hợp địa lý!)
+  const bossFrontier = computeEmpireAttackableTargets(season, bossRegionCode, regionsByCode, fallbackLocalRecords);
+  const candidates = [];
+  const seenEmpires = new Set(excludedEmpires);
+
+  for (const tg of bossFrontier.targets || []) {
+    if (excludedRegions.has(tg.regionCode) || seenEmpires.has(tg.defenderEmpireCode)) continue;
+    seenEmpires.add(tg.defenderEmpireCode);
+    candidates.push({
+      regionCode: tg.regionCode,
+      regionName: tg.regionName,
+      empireCode: tg.defenderEmpireCode,
+      empireName: tg.defenderEmpireName,
+      power: computeRegionPowerRating(season, tg.regionCode, regionsByCode, fallbackLocalRecords),
+      isBorder: true,
+    });
+  }
+  // Fallback nếu không đủ vùng giáp biên
+  for (const reg of Object.values(regionsByCode || {})) {
+    if (candidates.length >= count + 2) break;
+    if (excludedRegions.has(reg.code)) continue;
+    const emp = resolveControllingEmpireClient(season, reg.code, fallbackLocalRecords);
+    if (seenEmpires.has(emp)) continue;
+    seenEmpires.add(emp);
+    candidates.push({
+      regionCode: reg.code,
+      regionName: reg.name || reg.code,
+      empireCode: emp,
+      empireName: regionsByCode[emp]?.name || emp,
+      power: computeRegionPowerRating(season, reg.code, regionsByCode, fallbackLocalRecords),
+      isBorder: false,
+    });
+  }
+
+  // Ưu tiên giáp biên trước, rồi thực lực khá để đủ sức đối trọng Bá Chủ
+  candidates.sort((a, b) => Number(b.isBorder) - Number(a.isBorder) || b.power - a.power);
+  return candidates.slice(0, Math.max(1, count));
+}
+
+/**
+ * Đánh giá độ công bằng kèo 1v1 giữa Phe Ta và 1 mục tiêu gợi ý -> dán nhãn:
+ * - "⚖️ Trận Công Bằng (1v1)"
+ * - "🔥 Rất Mạnh · Khuyên 1 cân 2"
+ * - "👑 Bá Chủ · Khuyên 1 cân 3"
+ * - "⚡ Ta Áp Đảo · Nên chấp 1 cân 2 / 3"
+ */
+export function evaluateTargetFairness(season, selfRegionCode, targetRegionCode, regionsByCode = {}, fallbackLocalRecords = null) {
+  const selfStat = summarizeSingleRegionEmpire(season, selfRegionCode, regionsByCode, fallbackLocalRecords);
+  const targetStat = summarizeSingleRegionEmpire(season, targetRegionCode, regionsByCode, fallbackLocalRecords);
+  const ratio = targetStat.power / Math.max(1, selfStat.power);
+  const regDiff = targetStat.weightedRegions - selfStat.weightedRegions;
+
+  if (ratio >= 1.95 || regDiff >= 2.2) {
+    const helpers = pickCoalitionHelpers(season, targetRegionCode, [selfRegionCode], 2, regionsByCode, fallbackLocalRecords);
+    return {
+      tier: 'BOSS_1V3',
+      shortBadge: '👑 Nên 1 cân 3',
+      fullLabel: `👑 ${targetStat.empireName} là Bá Chủ (${targetStat.weightedRegions} vùng · ${targetStat.totalCities} thành) — Khuyên liên minh 1 cân 3!`,
+      color: '#ff6b52',
+      ratio: Math.round(ratio * 100) / 100,
+      recommendedMode: '1V3_COALITION',
+      bossCode: targetRegionCode,
+      helpers,
+      selfStat,
+      targetStat,
+    };
+  }
+  if (ratio >= 1.36 || regDiff >= 1) {
+    const helpers = pickCoalitionHelpers(season, targetRegionCode, [selfRegionCode], 1, regionsByCode, fallbackLocalRecords);
+    return {
+      tier: 'STRONG_1V2',
+      shortBadge: '🔥 Nên 1 cân 2',
+      fullLabel: `🔥 ${targetStat.empireName} mạnh hơn hẳn (${targetStat.weightedRegions} vùng · ${targetStat.totalCities} thành) — Khuyên kéo đồng minh đánh 1 cân 2!`,
+      color: '#ffad42',
+      ratio: Math.round(ratio * 100) / 100,
+      recommendedMode: '1V2_COALITION',
+      bossCode: targetRegionCode,
+      helpers,
+      selfStat,
+      targetStat,
+    };
+  }
+  if (ratio <= 0.52 || regDiff <= -2.2) {
+    const helpers = pickCoalitionHelpers(season, selfRegionCode, [targetRegionCode], 2, regionsByCode, fallbackLocalRecords);
+    return {
+      tier: 'SELF_BOSS_1V3',
+      shortBadge: '👑 Chấp 1 cân 3',
+      fullLabel: `👑 Phe ta (${selfStat.empireName}) quá áp đảo — Nên chấp đánh 1 cân 3 cho kịch tính!`,
+      color: '#c084fc',
+      ratio: Math.round(ratio * 100) / 100,
+      recommendedMode: 'SELF_1V3',
+      bossCode: selfRegionCode,
+      helpers,
+      selfStat,
+      targetStat,
+    };
+  }
+  if (ratio <= 0.72 || regDiff <= -1) {
+    const helpers = pickCoalitionHelpers(season, selfRegionCode, [targetRegionCode], 1, regionsByCode, fallbackLocalRecords);
+    return {
+      tier: 'SELF_STRONG_1V2',
+      shortBadge: '⚡ Chấp 1 cân 2',
+      fullLabel: `⚡ Phe ta (${selfStat.empireName}) nhỉnh hơn rõ — Có thể chấp đánh 1 cân 2!`,
+      color: '#60a5fa',
+      ratio: Math.round(ratio * 100) / 100,
+      recommendedMode: 'SELF_1V2',
+      bossCode: selfRegionCode,
+      helpers,
+      selfStat,
+      targetStat,
+    };
+  }
+  return {
+    tier: 'FAIR',
+    shortBadge: '⚖️ Công bằng',
+    fullLabel: `⚖️ Trận Công Bằng (1v1) — Thực lực ${selfStat.empireName} và ${targetStat.empireName} ngang cơ!`,
+    color: '#5ee88b',
+    ratio: Math.round(ratio * 100) / 100,
+    recommendedMode: 'FAIR_1V1',
+    bossCode: null,
+    helpers: [],
+    selfStat,
+    targetStat,
+  };
+}
+
+const TEAM_DISPLAY = {
+  TEAM_1: { label: '🔴 Liên Minh Đội 1', color: '#e5484d' },
+  TEAM_2: { label: '🔵 Liên Minh Đội 2', color: '#3b82f6' },
+  TEAM_3: { label: '🟢 Liên Minh Đội 3', color: '#22c55e' },
+};
+
+/**
+ * Thống kê Lãnh Thổ Đối Đầu & Cán Cân Thực Lực TRƯỚC KHI KHAI CHIẾN:
+ * - Gom nhóm theo Đội (nếu có Liên minh) hoặc từng Phe (nếu Tự Do)
+ * - Tổng hợp chính xác: Số vùng đất (kể cả vùng trực thuộc), Tổng số thành thật DB, Cấp thành TB, Thủ phủ mạnh nhất, % Thực lực
+ * - Tự phát hiện bên áp đảo & đề xuất kèo 1 cân 2 / 1 cân 3 hoặc Chia Team Cân Bằng chỉ bằng 1 bấm!
+ */
+export function buildPreBattleTerritoryReport(season, participants = [], regionsByCode = {}, fallbackLocalRecords = null) {
+  const valid = (participants || []).filter((p) => p?.regionCode);
+  if (valid.length < 2) return null;
+
+  const hasTeams = valid.some((p) => p.teamId && p.teamId !== 'FFA');
+  const sideBuckets = new Map();
+
+  valid.forEach((p, idx) => {
+    const stat = summarizeSingleRegionEmpire(season, p.regionCode, regionsByCode, fallbackLocalRecords);
+    const sideKey = hasTeams && p.teamId && p.teamId !== 'FFA' ? p.teamId : `SOLO_${idx}`;
+    if (!sideBuckets.has(sideKey)) {
+      const teamMeta = TEAM_DISPLAY[sideKey];
+      sideBuckets.set(sideKey, {
+        sideId: sideKey,
+        sideLabel: teamMeta ? teamMeta.label : (p.displayName || stat.empireName),
+        color: teamMeta ? teamMeta.color : (p.color || '#d9a441'),
+        members: [],
+        regionSharesMap: new Map(),
+        totalPower: 0,
+        strongestCity: null,
+      });
+    }
+    const bucket = sideBuckets.get(sideKey);
+    bucket.members.push({
+      slotIdx: idx,
+      regionCode: p.regionCode,
+      regionName: stat.regionName,
+      empireCode: stat.empireCode,
+      empireName: stat.empireName,
+      displayName: p.displayName || stat.regionName,
+      color: p.color || bucket.color,
+      isAi: Boolean(p.isAi),
+      power: stat.power,
+      weightedRegions: stat.weightedRegions,
+      totalCities: stat.totalCities,
+    });
+    bucket.totalPower += stat.power;
+    for (const r of stat.ownedRegions) {
+      const prev = bucket.regionSharesMap.get(r.code);
+      if (!prev || r.share > prev.share) {
+        bucket.regionSharesMap.set(r.code, r);
+      }
+    }
+    if (stat.strongestCity && (!bucket.strongestCity || stat.strongestCity.level > bucket.strongestCity.level)) {
+      bucket.strongestCity = stat.strongestCity;
+    }
+  });
+
+  const sidesRaw = Array.from(sideBuckets.values()).map((b) => {
+    const ownedRegions = Array.from(b.regionSharesMap.values());
+    let totalRegions = 0;
+    let totalCities = 0;
+    let lvSum = 0;
+    for (const r of ownedRegions) {
+      const frac = (Number(r.share) || 100) / 100;
+      totalRegions += frac;
+      const regCities = regionsByCode[r.code]?.cities || [];
+      totalCities += regCities.length ? Math.max(1, Math.round(regCities.length * frac)) : 4;
+      for (const c of regCities) lvSum += Number(c.capDoThanh || 3) * frac;
+    }
+    return {
+      sideId: b.sideId,
+      sideLabel: b.members.length > 1 ? `${b.sideLabel} (${b.members.map((m) => m.empireName).join(' + ')})` : b.sideLabel,
+      shortLabel: b.members.length > 1 ? b.members.map((m) => m.regionName).join(' + ') : (b.members[0]?.empireName || b.sideLabel),
+      color: b.color,
+      members: b.members,
+      ownedRegions,
+      totalRegions: Math.round(totalRegions * 10) / 10,
+      totalCities,
+      avgCityLevel: totalCities > 0 ? Math.round((lvSum / Math.max(1, totalCities)) * 10) / 10 : 4,
+      strongestCity: b.strongestCity,
+      totalPower: b.totalPower,
+    };
+  });
+
+  const sumPower = Math.max(1, sidesRaw.reduce((s, x) => s + x.totalPower, 0));
+  const sides = sidesRaw.map((s) => ({
+    ...s,
+    powerPct: Math.round((s.totalPower / sumPower) * 100),
+  }));
+
+  const sortedByPower = [...sides].sort((a, b) => b.totalPower - a.totalPower);
+  const strongest = sortedByPower[0];
+  const weakest = sortedByPower[sortedByPower.length - 1];
+  const balanceScore = Math.round((Math.min(...sides.map((s) => s.totalPower)) / Math.max(1, strongest.totalPower)) * 100);
+  const ratio = strongest.totalPower / Math.max(1, weakest.totalPower);
+
+  let status = 'FAIR';
+  let badge = '⚖️ Trận Công Bằng';
+  let headline = `⚖️ Kèo Đấu Công Bằng · Độ cân sức ${balanceScore}%`;
+  let adviceText = 'Lãnh thổ và số thành trì các bên tương đương nhau — trận đấu sẽ phân thắng bại bằng chiến thuật hành quân, mai phục và hậu cần!';
+  let coalitionSuggestion = null;
+
+  if (ratio >= 1.95) {
+    status = 'BOSS_1V3';
+    badge = '👑 Khuyên 1 cân 3';
+    const bossMember = strongest.members[0];
+    const currentCodes = valid.map((v) => v.regionCode);
+    const needExtra = Math.max(0, 4 - currentCodes.length);
+    const helpers = needExtra > 0
+      ? pickCoalitionHelpers(season, bossMember.regionCode, currentCodes, needExtra, regionsByCode, fallbackLocalRecords)
+      : [];
+    const coalitionRegions = [...currentCodes, ...helpers.map((h) => h.regionCode)].slice(0, 4);
+    const teamAssignments = coalitionRegions.map((rc) => (rc === bossMember.regionCode ? 'TEAM_1' : 'TEAM_2'));
+    headline = `👑 ${strongest.shortLabel} quá áp đảo (${strongest.totalRegions} vùng · ${strongest.totalCities} thành) — Khuyên đánh 1 cân 3!`;
+    adviceText = `${strongest.shortLabel} đang mạnh gấp ${ratio.toFixed(1)}× so với ${weakest.shortLabel}. Khuyên ghép 3 thế lực thành Liên Minh chống lại Bá Chủ để kèo cân bằng và gay cấn!`;
+    coalitionSuggestion = {
+      type: '1V3',
+      buttonLabel: `👑 Lập Kèo 1 cân 3 (Chống ${bossMember.empireName})`,
+      bossRegionCode: bossMember.regionCode,
+      regionCodes: coalitionRegions,
+      teamAssignments,
+    };
+  } else if (ratio >= 1.36) {
+    status = 'STRONG_1V2';
+    badge = '🔥 Khuyên 1 cân 2';
+    const bossMember = strongest.members[0];
+    const currentCodes = valid.map((v) => v.regionCode);
+    const needExtra = Math.max(0, 3 - currentCodes.length);
+    const helpers = needExtra > 0
+      ? pickCoalitionHelpers(season, bossMember.regionCode, currentCodes, needExtra, regionsByCode, fallbackLocalRecords)
+      : [];
+    const coalitionRegions = [...currentCodes, ...helpers.map((h) => h.regionCode)].slice(0, Math.max(3, currentCodes.length));
+    const teamAssignments = coalitionRegions.map((rc) => (rc === bossMember.regionCode ? 'TEAM_1' : 'TEAM_2'));
+    headline = `🔥 ${strongest.shortLabel} áp đảo (+${Math.round((ratio - 1) * 100)}% thực lực) — Khuyên đánh 1 cân 2!`;
+    adviceText = `${strongest.shortLabel} nắm ${strongest.totalRegions} vùng (${strongest.totalCities} thành) vượt trội ${weakest.shortLabel} (${weakest.totalRegions} vùng · ${weakest.totalCities} thành). Nên ghép 2 phe thành Đồng Minh đánh hội đồng 1 cân 2 (hoặc bấm Chia Team Đều)!`;
+    coalitionSuggestion = {
+      type: '1V2',
+      buttonLabel: `🤝 Lập Kèo 1 cân 2 (Chống ${bossMember.empireName})`,
+      bossRegionCode: bossMember.regionCode,
+      regionCodes: coalitionRegions,
+      teamAssignments,
+    };
+  } else if (ratio >= 1.18) {
+    status = 'SLIGHT_EDGE';
+    badge = '⚔️ Kèo Khá Cân';
+    headline = `⚔️ Kèo Đấu Khá Cân (${balanceScore}%) · ${strongest.shortLabel} nhỉnh nhẹ`;
+    adviceText = `Chênh lệch nhỏ (${strongest.totalCities} vs ${weakest.totalCities} thành) — hệ thống sẽ tự bù nhẹ quân khởi điểm để đôi bên so tài sòng phẳng!`;
+  }
+
+  return {
+    hasTeams,
+    sides,
+    balanceScore,
+    ratio: Math.round(ratio * 100) / 100,
+    totalRegionsOnMap: Math.round(sides.reduce((s, x) => s + x.totalRegions, 0) * 10) / 10,
+    totalCitiesOnMap: sides.reduce((s, x) => s + x.totalCities, 0),
+    verdict: {
+      status,
+      badge,
+      headline,
+      adviceText,
+      coalitionSuggestion,
+    },
+  };
+}

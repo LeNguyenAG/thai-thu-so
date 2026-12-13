@@ -27,6 +27,7 @@ import LoadingState from '../components/LoadingState.vue';
 import ConquestBattleCanvas from '../components/ConquestBattleCanvas.vue';
 import ArenaBattleCanvas from '../components/ArenaBattleCanvas.vue';
 import OnlineChessBattle from '../components/OnlineChessBattle.vue';
+import MatchupIntelCard from '../components/MatchupIntelCard.vue';
 import SeasonTerritoryMap from '../components/SeasonTerritoryMap.vue';
 import { useAuthStore } from '../stores/auth.store.js';
 import { useMultiplayerStore } from '../stores/multiplayer.store.js';
@@ -35,7 +36,9 @@ import { loadControlProfiles, saveControlProfiles } from '../data/conquestContro
 import { loadArenaControls, saveArenaControls } from '../data/arenaControls.js';
 import {
   autoBalanceTeams,
+  buildPreBattleTerritoryReport,
   computeEmpireAttackableTargets,
+  evaluateTargetFairness,
   isRegionFullyOwnedClient,
   resolveControllingEmpireClient,
   resolveEmpireBundleClient,
@@ -111,7 +114,34 @@ const selfEmpireFrontier = computed(() => {
   }
   return computeEmpireAttackableTargets(mp.season, createRegionCode.value, regionsByCode.value);
 });
-const borderRivalsForSelf = computed(() => selfEmpireFrontier.value.targets);
+const borderRivalsForSelf = computed(() => (selfEmpireFrontier.value.targets || []).map((tg) => ({
+  ...tg,
+  fairness: evaluateTargetFairness(mp.season, createRegionCode.value, tg.regionCode, regionsByCode.value),
+})));
+
+const lobbyPreBattleReport = computed(() => {
+  if (!Object.keys(regionsByCode.value).length) return null;
+  const participants = previewMapSlots.value.map((s) => ({
+    regionCode: s.regionCode,
+    displayName: s.displayName,
+    teamId: s.teamId || 'FFA',
+    color: s.color,
+    isAi: s.kind === 'AI',
+  }));
+  return buildPreBattleTerritoryReport(mp.season, participants, regionsByCode.value);
+});
+
+const waitingRoomPreBattleReport = computed(() => {
+  if (!activeRoom.value?.slots?.length || !Object.keys(regionsByCode.value).length) return null;
+  const participants = activeRoom.value.slots.map((s) => ({
+    regionCode: s.regionCode,
+    displayName: s.displayName || s.regionName,
+    teamId: s.teamId || 'FFA',
+    color: s.color,
+    isAi: s.kind === 'AI',
+  }));
+  return buildPreBattleTerritoryReport(mp.season, participants, regionsByCode.value);
+});
 
 function isSameFullEmpireAsSelf(regionCode) {
   const selfEmp = resolveControllingEmpireClient(mp.season, createRegionCode.value);
@@ -260,9 +290,56 @@ function setOpponentRegionAt(idx, code) {
 }
 
 function quickPickBorderRival(code) {
+  const rivalObj = borderRivalsForSelf.value.find((t) => t.regionCode === code);
+  if (rivalObj?.fairness && ['BOSS_1V3', 'STRONG_1V2'].includes(rivalObj.fairness.tier) && rivalObj.fairness.helpers?.length) {
+    applyLobbyCoalition({
+      buttonLabel: `${rivalObj.fairness.shortBadge} chống ${rivalObj.defenderEmpireName}`,
+      bossRegionCode: code,
+      regionCodes: [createRegionCode.value, code, ...rivalObj.fairness.helpers.map((h) => h.regionCode)],
+    });
+    return;
+  }
   const targetIdx = typeof mapPickTarget.value === 'number' ? mapPickTarget.value : 0;
   setOpponentRegionAt(targetIdx, code);
   notice.value = `⚔️ Đã chọn đối thủ ${regionsByCode.value[code]?.name || code} vào Ô Đối thủ ${targetIdx + 1}!`;
+}
+
+function applyLobbyCoalition(coalition) {
+  if (!coalition?.regionCodes?.length) return;
+  createGameType.value = 'CONQUEST';
+  const cnt = Math.max(3, Math.min(6, coalition.regionCodes.length));
+  createSlots.value = cnt;
+  createTeamMode.value = 'ALLIANCE_2';
+  const selfCode = createRegionCode.value;
+  const opps = coalition.regionCodes.filter((c) => c !== selfCode);
+  const nextOpps = [...createOpponentRegions.value];
+  opps.forEach((c, i) => { nextOpps[i] = c; });
+  createOpponentRegions.value = nextOpps;
+  notice.value = `${coalition.buttonLabel} — Đã bật chế độ 2 Liên Minh (${cnt} vùng) sẵn sàng lập phòng!`;
+}
+
+async function applyWaitingRoomCoalition(coalition) {
+  if (!activeRoom.value || !isHost.value || !coalition?.regionCodes?.length) return;
+  error.value = '';
+  try {
+    const cnt = Math.max(3, Math.min(6, coalition.regionCodes.length));
+    if (activeRoom.value.slots.length < cnt) {
+      await mp.updateSlots(activeRoom.value.id, { slotCount: cnt });
+    }
+    const boss = coalition.bossRegionCode;
+    const slotUpdates = (activeRoom.value.slots || []).slice(0, cnt).map((s, idx) => {
+      const targetRegion = coalition.regionCodes[idx] || s.regionCode;
+      return {
+        slotIdx: s.slotIdx,
+        regionCode: targetRegion,
+        teamId: targetRegion === boss ? 'TEAM_1' : 'TEAM_2',
+      };
+    });
+    await mp.updateSlots(activeRoom.value.id, { teamMode: 'ALLIANCE_2', slotUpdates });
+    notice.value = `${coalition.buttonLabel} — Đã chia Liên Minh đánh Bá Chủ ngay trong phòng chờ!`;
+  } catch (err) {
+    error.value = apiError(err, 'Không thể áp dụng kèo Liên Minh 1 cân 2/3.');
+  }
 }
 
 function autoFillSurroundingOpponents(selfCode) {
@@ -884,6 +961,15 @@ onBeforeUnmount(() => {
             </article>
           </div>
 
+          <!-- THỐNG KÊ LÃNH THỔ ĐỐI ĐẦU & KHUYẾN NGHỊ CÂN KÈO TRONG PHÒNG CHỜ -->
+          <MatchupIntelCard
+            :report="waitingRoomPreBattleReport"
+            :can-apply-coalition="isHost && activeRoom.gameType === 'CONQUEST'"
+            :can-auto-balance="isHost && activeRoom.gameType === 'CONQUEST' && activeRoom.slots.length >= 3"
+            @apply-coalition="applyWaitingRoomCoalition"
+            @auto-balance="handleAutoBalanceRoomTeams"
+          />
+
           <!-- BANNER VÀO LẠI TRẬN ĐANG CHẠY NẾU NGƯỜI CHƠI TẠM THU GỌN -->
           <div v-if="activeRoom.status === 'PLAYING'" class="resume-live-banner">
             <div>
@@ -974,7 +1060,7 @@ onBeforeUnmount(() => {
                 <option v-for="r in regionsList" :key="r.code" :value="r.code">{{ regionOptionLabel(r) }}</option>
               </select>
               <div v-if="borderRivalsForSelf.length" class="border-rivals">
-                <small>🎯 Gợi ý vùng biên giới Đế chế {{ selfEmpireFrontier.empireName }} có thể đánh (bấm chọn nhanh):</small>
+                <small>🎯 Gợi ý vùng biên giới Đế chế {{ selfEmpireFrontier.empireName }} (tự phân tích <b>⚖️ Công bằng</b> hoặc <b>🔥 Nên 1v2 / 1v3</b>):</small>
                 <div class="rival-chips">
                   <button
                     v-for="nb in borderRivalsForSelf"
@@ -982,9 +1068,15 @@ onBeforeUnmount(() => {
                     type="button"
                     class="rival-chip"
                     :class="{ picked: createOpponentRegions.slice(0, effectiveCreateSlots - 1).includes(nb.regionCode) }"
+                    :title="nb.fairness?.fullLabel || ''"
                     @click.stop="quickPickBorderRival(nb.regionCode)"
                   >
                     ⚔️ {{ nb.regionName }}<template v-if="nb.defenderEmpireCode !== nb.regionCode"> ({{ nb.defenderEmpireName }})</template>
+                    <em
+                      v-if="nb.fairness"
+                      class="fair-chip-tag"
+                      :style="{ borderColor: nb.fairness.color, color: nb.fairness.color }"
+                    >{{ nb.fairness.shortBadge }}</em>
                   </button>
                 </div>
               </div>
@@ -1044,6 +1136,14 @@ onBeforeUnmount(() => {
             <span>Tên phòng (tùy chọn)</span>
             <input v-model="createTitle" :placeholder="`VD: ${regionsByCode[createRegionCode]?.name || myRegionName} đánh ${regionsByCode[createOpponentRegions[0]]?.name || 'Thiên Hạ'} · Mùa ${mp.season?.seasonNumber || 1}`" />
           </label>
+
+          <!-- THỐNG KÊ LÃNH THỔ ĐỐI ĐẦU & KHUYẾN NGHỊ CÂN KÈO TRƯỚC KHI LẬP PHÒNG -->
+          <MatchupIntelCard
+            :report="lobbyPreBattleReport"
+            :can-apply-coalition="true"
+            :can-auto-balance="false"
+            @apply-coalition="applyLobbyCoalition"
+          />
 
           <button class="button button-primary button-full create-go-btn" @click="handleCreateRoom">
             <Crown :size="18" /> LẬP PHÒNG CHIẾN ĐẤU NGAY
@@ -1166,6 +1266,7 @@ onBeforeUnmount(() => {
 .ai-check-row input{width:17px;height:17px;accent-color:#ebb94c}
 
 .create-go-btn{min-height:46px;font-size:.95rem;font-weight:800}
+.fair-chip-tag{font-style:normal;font-size:.66rem;font-weight:800;padding:1px 6px;border-radius:999px;border:1px solid currentColor;background:rgba(0,0,0,.35);margin-left:4px}
 .join-code-row{display:flex;gap:8px}
 .join-code-row input{flex:1;min-height:40px}
 

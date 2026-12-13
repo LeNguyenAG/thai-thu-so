@@ -21,6 +21,7 @@ import api from '../api/axios.js';
 import LoadingState from '../components/LoadingState.vue';
 import ConquestBattleCanvas from '../components/ConquestBattleCanvas.vue';
 import ConquestControlModal from '../components/ConquestControlModal.vue';
+import MatchupIntelCard from '../components/MatchupIntelCard.vue';
 import SeasonTerritoryMap from '../components/SeasonTerritoryMap.vue';
 import { useAuthStore } from '../stores/auth.store.js';
 import { useMultiplayerStore } from '../stores/multiplayer.store.js';
@@ -45,7 +46,9 @@ import {
 } from '../data/conquestEngine.js';
 import {
   autoBalanceTeams,
+  buildPreBattleTerritoryReport,
   computeEmpireAttackableTargets,
+  evaluateTargetFairness,
   resolveEmpireBundleClient,
   validateClientMatchup,
 } from '../data/seasonMatchLogic.js';
@@ -77,9 +80,32 @@ function resolveSeasonEmpire(regionCode) {
 const empireFrontierSuggestion = computed(() => {
   const firstCode = activeRegionCodes.value[0];
   if (!firstCode || !Object.keys(regionsByCode.value).length) return { empireCode: firstCode, empireName: '', controlledRegions: [], targets: [] };
-  return computeEmpireAttackableTargets(mp.season, firstCode, regionsByCode.value, regionRecords.value);
+  const raw = computeEmpireAttackableTargets(mp.season, firstCode, regionsByCode.value, regionRecords.value);
+  return {
+    ...raw,
+    targets: (raw.targets || []).map((tg) => ({
+      ...tg,
+      fairness: evaluateTargetFairness(mp.season, firstCode, tg.regionCode, regionsByCode.value, regionRecords.value),
+    })),
+  };
 });
 const attackableRegionSet = computed(() => new Set(empireFrontierSuggestion.value.targets.map((t) => t.regionCode)));
+
+const preBattleReport = computed(() => {
+  if (!selectedParticipants.value?.length || !Object.keys(regionsByCode.value).length) return null;
+  return buildPreBattleTerritoryReport(
+    mp.season,
+    selectedParticipants.value.map((p, idx) => ({
+      regionCode: p.regionCode,
+      displayName: p.regionName,
+      teamId: slotTeams.value[idx] || 'FFA',
+      color: p.color,
+      isAi: p.isAi,
+    })),
+    regionsByCode.value,
+    regionRecords.value
+  );
+});
 
 function pickAutoSurroundingOpponents(baseCode, totalSlots = Number(factionCount.value) || 2) {
   const frontier = computeEmpireAttackableTargets(mp.season, baseCode, regionsByCode.value, regionRecords.value);
@@ -395,6 +421,34 @@ function clearTeamsToFfa() {
   slotTeams.value = ['FFA', 'FFA', 'FFA', 'FFA', 'FFA', 'FFA'];
   notice.value = '⚔️ Đã chuyển về chế độ Tự Do (mỗi vùng độc lập).';
 }
+
+function applyCoalitionSuggestion(coalition) {
+  if (!coalition?.regionCodes?.length) return;
+  const cnt = Math.max(3, Math.min(6, coalition.regionCodes.length));
+  factionCount.value = cnt;
+  const nextCodes = [...selectedCodes.value];
+  coalition.regionCodes.forEach((rc, i) => { nextCodes[i] = rc; });
+  selectedCodes.value = nextCodes;
+  const nextTeams = ['FFA', 'FFA', 'FFA', 'FFA', 'FFA', 'FFA'];
+  (coalition.teamAssignments || []).forEach((tid, i) => { nextTeams[i] = tid; });
+  slotTeams.value = nextTeams;
+  notice.value = `${coalition.buttonLabel} — Đã tự ghép liên minh chống Bá Chủ cực cân kèo!`;
+}
+
+function quickSelectFrontierTarget(tg) {
+  if (tg?.fairness && ['BOSS_1V3', 'STRONG_1V2'].includes(tg.fairness.tier) && tg.fairness.helpers?.length) {
+    const selfCode = activeRegionCodes.value[0];
+    const codes = [selfCode, tg.regionCode, ...tg.fairness.helpers.map((h) => h.regionCode)];
+    const teams = codes.map((c) => (c === tg.regionCode ? 'TEAM_1' : 'TEAM_2'));
+    applyCoalitionSuggestion({
+      buttonLabel: `${tg.fairness.shortBadge} chống ${tg.defenderEmpireName}`,
+      regionCodes: codes,
+      teamAssignments: teams,
+    });
+    return;
+  }
+  setSlotRegion(1, tg.regionCode);
+}
 function applyPreset(count, codes) {
   factionCount.value = count;
   const next = [...selectedCodes.value];
@@ -685,7 +739,7 @@ onMounted(() => {
           <div v-if="empireFrontierSuggestion.targets.length" class="frontier-suggest-box">
             <small>
               🎯 <b>Gợi ý vùng biên giới Đế chế {{ empireFrontierSuggestion.empireName }} có thể tiến đánh</b>
-              (đang nắm {{ empireFrontierSuggestion.controlledRegions.length }} vùng — tự chặn đánh nhầm vùng cùng chủ!):
+              (tự phân tích <b>⚖️ Trận Công Bằng</b> hoặc <b>🔥 Khuyên đánh 1 cân 2 / 1 cân 3</b> nếu địch quá mạnh!):
             </small>
             <div class="frontier-chips">
               <button
@@ -694,11 +748,17 @@ onMounted(() => {
                 type="button"
                 class="frontier-chip"
                 :class="{ picked: activeRegionCodes.slice(1).includes(tg.regionCode) }"
-                @click="setSlotRegion(1, tg.regionCode)"
+                :title="tg.fairness?.fullLabel || ''"
+                @click="quickSelectFrontierTarget(tg)"
               >
                 ⚔️ {{ tg.regionName }}
-                <small v-if="tg.defenderEmpireCode !== tg.regionCode">(thuộc {{ tg.defenderEmpireName }})</small>
+                <small v-if="tg.defenderEmpireCode !== tg.regionCode">({{ tg.defenderEmpireName }})</small>
                 <small v-else-if="tg.isSplit">(🌗 Đang chia)</small>
+                <em
+                  v-if="tg.fairness"
+                  class="fair-chip-tag"
+                  :style="{ borderColor: tg.fairness.color, color: tg.fairness.color }"
+                >{{ tg.fairness.shortBadge }}</em>
               </button>
             </div>
           </div>
@@ -791,6 +851,15 @@ onMounted(() => {
               </div>
             </div>
           </div>
+
+          <!-- THỐNG KÊ LÃNH THỔ ĐỐI ĐẦU & GỢI Ý CÂN BẰNG KÈO TRƯỚC KHI ĐÁNH -->
+          <MatchupIntelCard
+            :report="preBattleReport"
+            :can-apply-coalition="true"
+            :can-auto-balance="factionCount >= 3"
+            @apply-coalition="applyCoalitionSuggestion"
+            @auto-balance="applyAutoBalancedTeams(2)"
+          />
 
           <button class="button button-primary button-full start-btn" @click="startBattle">
             <Swords :size="19" /> KHAI CHIẾN TOÀN MÀN HÌNH ({{ selectedParticipants.map((p) => p.short).join(' ⚔ ') }})
@@ -953,6 +1022,7 @@ onMounted(() => {
 .frontier-chips{display:flex;gap:5px;flex-wrap:wrap}
 .frontier-chip{padding:4px 9px;border-radius:8px;border:1px solid #9e7d3c;background:#241c12;color:#ffebb3;font-size:.75rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
 .frontier-chip small{color:#c9b48a;font-weight:500}
+.fair-chip-tag{font-style:normal;font-size:.66rem;font-weight:800;padding:1px 6px;border-radius:999px;border:1px solid currentColor;background:rgba(0,0,0,.35)}
 .frontier-chip.picked,.frontier-chip:hover{border-color:#ffd45e;background:#453212;color:#fff6cc}
 .quick-presets button{display:inline-flex;justify-content:center;align-items:center;gap:5px;padding:8px;border-radius:9px;border:1px solid #5d4f38;background:#1e1811;color:#f1dfb6;font-size:.77rem;font-weight:700;cursor:pointer}
 .quick-presets button:hover{border-color:#e5bd57;background:#2f2412}

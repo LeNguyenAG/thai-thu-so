@@ -17,8 +17,8 @@ export function drawGeneralUnit(ctx, general, x, y, ux, uy, color, elapsed, scal
   const hpRatio = Math.max(0, Math.min(1, hp / maxHp));
   const facing = ux < -0.15 ? -1 : 1;
   const phase = (general.name?.charCodeAt(0) || 7) * 0.7;
-  const gallop = isMarching ? Math.sin(elapsed * 16 + phase) : Math.sin(elapsed * 5 + phase) * 0.35;
-  const bob = isMarching ? Math.abs(gallop) * 3.5 : Math.sin(elapsed * 3.8 + phase) * 1.4;
+  const gallop = isMarching ? Math.sin(elapsed * 9.5 + phase) : Math.sin(elapsed * 3.2 + phase) * 0.28;
+  const bob = isMarching ? Math.abs(gallop) * 2.2 : Math.sin(elapsed * 2.6 + phase) * 0.9;
 
   ctx.save();
   ctx.translate(x, y - bob);
@@ -147,8 +147,8 @@ export function drawGeneralUnit(ctx, general, x, y, ux, uy, color, elapsed, scal
     ctx.lineCap = 'butt';
   }
 
-  // 3. Áo choàng tung bay sau lưng tướng
-  const capeWave = Math.sin(elapsed * 12 + phase) * 3.5;
+  // 3. Áo choàng tung bay nhẹ nhàng sau lưng tướng
+  const capeWave = Math.sin(elapsed * 6.5 + phase) * 2.2;
   ctx.fillStyle = role === 'CHU_CONG' ? '#f0b83a' : role === 'PHO_TUONG_2' ? '#2c8c64' : color;
   ctx.beginPath();
   ctx.moveTo(-facing * 2, -9);
@@ -303,8 +303,8 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
   // === NẾU ĐANG VƯỢT SÔNG HOẶC THỦY CHIẾN TRÊN BIỂN -> TỰ ĐỘNG HIỆN CHIẾN THUYỀN TAM QUỐC! ===
   if (c.onWater) {
     const ang = Math.atan2(uy, ux);
-    const bob = Math.sin(elapsed * 7 + c.phase) * 2.5;
-    const oar = Math.sin(elapsed * 12 + c.phase) * 0.45;
+    const bob = Math.sin(elapsed * 3.8 + c.phase) * 1.6;
+    const oar = Math.sin(elapsed * 6.8 + c.phase) * 0.35;
     ctx.save();
     ctx.translate(cx, cy + bob);
     ctx.rotate(ang);
@@ -370,8 +370,8 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
     return;
   }
 
-  const soldierCount = Math.min(7, Math.max(3, Math.ceil(c.troops / 11)));
-  const stride = elapsed * 15 + c.phase;
+  const soldierCount = Math.min(4, Math.max(2, Math.ceil(c.troops / 16)));
+  const stride = elapsed * 8.5 + c.phase;
 
   // Khí thế xung phong chữ V cho đại quân hoặc đang bật Tốc Hành / Tiên Phong
   if (boosted || c.troops >= 35 || c.general?.role === 'TIEN_PHONG') {
@@ -389,8 +389,8 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
     const row = Math.floor((s + 1) / 2);
     const side = s === 0 ? 0 : (s % 2 === 1 ? -1 : 1);
     const stepPhase = stride + s * 1.35;
-    const legSwing = Math.sin(stepPhase) * 5.2;
-    const hop = Math.abs(Math.sin(stepPhase)) * 2.2;
+    const legSwing = Math.sin(stepPhase) * 3.8;
+    const hop = Math.abs(Math.sin(stepPhase)) * 1.4;
     const offsetBack = c.general ? 14 : 0;
     const lx = -(row * 13 + offsetBack);
     const ly = side * (10 + row * 4.5);
@@ -458,11 +458,11 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
     drawGeneralUnit(ctx, c.general, cx + ux * 16, cy + uy * 16, ux, uy, c.color, elapsed, 1.28, true);
   }
 
-  // Cờ Chiến Tam Quốc TO RÕ, bay phấp phới dễ phân biệt phe!
+  // Cờ Chiến Tam Quốc TO RÕ, bay nhẹ nhàng uyển chuyển dễ phân biệt phe!
   const flagX = cx - ux * (c.general ? 12 : 3);
   const flagY = cy - uy * (c.general ? 12 : 3);
-  const w1 = Math.sin(elapsed * 11 + c.phase) * 5.5;
-  const w2 = Math.cos(elapsed * 11 + c.phase) * 4.2;
+  const w1 = Math.sin(elapsed * 5.2 + c.phase) * 3.2;
+  const w2 = Math.cos(elapsed * 5.2 + c.phase) * 2.4;
   ctx.strokeStyle = '#ffe085';
   ctx.lineWidth = 3.8;
   ctx.beginPath(); ctx.moveTo(flagX, flagY + 4); ctx.lineTo(flagX, flagY - 48); ctx.stroke();
@@ -1218,12 +1218,12 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
     ctx.stroke();
   }
 
-  // ĐẠI KỲ QUÂN PHẠT TO RÕ RỰC RỠ BÊN SƯỜN THÀNH (nhìn thoáng qua phân biệt phe ngay lập tức!)
+  // ĐẠI KỲ QUÂN PHẠT TO RÕ RỰC RỠ BÊN SƯỜN THÀNH (bay nhẹ nhàng mượt 60fps!)
   if (faction || isBandit) {
     const fx = x + r * 0.92;
     const fy = y - r * 0.56;
-    const wv = Math.sin(elapsed * 7.5 + node.x * 0.025) * 7;
-    const wv2 = Math.cos(elapsed * 7.5 + node.x * 0.025) * 5;
+    const wv = Math.sin(elapsed * 4.2 + node.x * 0.025) * 4.0;
+    const wv2 = Math.cos(elapsed * 4.2 + node.x * 0.025) * 2.8;
     // Cán cờ vàng đồng cao 92px + quả cầu đỉnh cờ
     ctx.strokeStyle = '#ffe188';
     ctx.lineWidth = 5.5;
@@ -1895,7 +1895,7 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
  */
 export function drawDynamicWeatherOverlay(ctx, W, H, weather, elapsed = 0, isMobile = false) {
   if (!weather || weather.code === 'QUANG_DANG') return;
-  const count = isMobile ? 34 : 70;
+  const count = isMobile ? 16 : 32;
   ctx.save();
   if (weather.code === 'BAO_TUYET') {
     ctx.fillStyle = 'rgba(180, 225, 255, 0.12)';
@@ -2044,6 +2044,7 @@ export function drawCurvedRoadNetwork(ctx, {
   blockedRoadsSet = null,
   highlightPathEdges = null,
   elapsed = 0,
+  staticOnly = false,
 } = {}) {
   ctx.save();
   ctx.lineCap = 'round';
@@ -2066,9 +2067,9 @@ export function drawCurvedRoadNetwork(ctx, {
     })();
     if (!pts || pts.length < 2) continue;
     const isSea = Boolean(edgeSeaFlags[em.key]);
-    const isBlocked = Boolean(blockedRoadsSet?.has(em.key));
-    const isActive = Boolean(activeRoadsSet?.has(em.key));
-    const isHighlighted = Boolean(highlightPathEdges?.has(em.key));
+    const isBlocked = !staticOnly && Boolean(blockedRoadsSet?.has(em.key));
+    const isActive = !staticOnly && Boolean(activeRoadsSet?.has(em.key));
+    const isHighlighted = !staticOnly && Boolean(highlightPathEdges?.has(em.key));
 
     if (isSea) {
       // Thủy lộ trên biển: hào quang xanh đậm + nét đứt vàng-lam rất rõ!
@@ -2082,7 +2083,7 @@ export function drawCurvedRoadNetwork(ctx, {
       ctx.strokeStyle = isHighlighted ? '#ffe97d' : '#7ae8ff';
       ctx.lineWidth = isHighlighted ? 11 : 8.5;
       ctx.setLineDash([28, 20]);
-      ctx.lineDashOffset = -elapsed * 24;
+      ctx.lineDashOffset = staticOnly ? 0 : -elapsed * 16;
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
@@ -2118,7 +2119,7 @@ export function drawCurvedRoadNetwork(ctx, {
       ctx.strokeStyle = 'rgba(255, 232, 120, 0.92)';
       ctx.lineWidth = 8.5;
       ctx.setLineDash([22, 18]);
-      ctx.lineDashOffset = -elapsed * 68;
+      ctx.lineDashOffset = -elapsed * 42;
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -2141,6 +2142,71 @@ export function drawCurvedRoadNetwork(ctx, {
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+/**
+ * Lớp phủ Quan Đạo ĐỘNG siêu nhẹ (chỉ vẽ 1–6 tuyến đang hành quân / bị chặn / đang ngắm xuất quân mỗi frame,
+ * còn toàn bộ 50+ quan đạo nền đã được bake sẵn vào staticSceneCanvas -> giữ 60fps mượt tuyệt đối!)
+ */
+export function drawDynamicRoadOverlays(ctx, {
+  edgeMeta = [],
+  edgeWaypoints = {},
+  edgeSeaFlags = {},
+  nodeByCode = {},
+  activeRoadsSet = null,
+  blockedRoadsSet = null,
+  highlightPathEdges = null,
+  elapsed = 0,
+} = {}) {
+  const hasActive = Boolean(activeRoadsSet?.size);
+  const hasBlocked = Boolean(blockedRoadsSet?.size);
+  const hasHighlight = Boolean(highlightPathEdges?.size);
+  if (!hasActive && !hasBlocked && !hasHighlight) return;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (let i = 0; i < edgeMeta.length; i += 1) {
+    const em = edgeMeta[i];
+    const isBlocked = hasBlocked && blockedRoadsSet.has(em.key);
+    const isActive = hasActive && activeRoadsSet.has(em.key);
+    const isHighlighted = hasHighlight && highlightPathEdges.has(em.key);
+    if (!isBlocked && !isActive && !isHighlighted) continue;
+
+    const pts = edgeWaypoints[em.key] || (() => {
+      const na = nodeByCode[em.a];
+      const nb = nodeByCode[em.b];
+      return na && nb ? [{ x: na.x, y: na.y }, { x: nb.x, y: nb.y }] : null;
+    })();
+    if (!pts || pts.length < 2) continue;
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let k = 1; k < pts.length; k += 1) ctx.lineTo(pts[k].x, pts[k].y);
+
+    if (isHighlighted) {
+      ctx.strokeStyle = edgeSeaFlags[em.key] ? '#ffe97d' : '#ffdf78';
+      ctx.lineWidth = 18;
+      ctx.setLineDash([]);
+      ctx.stroke();
+    }
+    if (isBlocked) {
+      ctx.strokeStyle = 'rgba(255, 92, 48, 0.9)';
+      ctx.lineWidth = 10;
+      ctx.setLineDash([18, 14]);
+      ctx.lineDashOffset = 0;
+      ctx.stroke();
+    } else if (isActive) {
+      ctx.strokeStyle = 'rgba(255, 236, 138, 0.88)';
+      ctx.lineWidth = 8;
+      ctx.setLineDash([22, 18]);
+      ctx.lineDashOffset = -elapsed * 38;
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
   ctx.restore();
 }
 

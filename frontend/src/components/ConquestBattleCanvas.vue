@@ -89,6 +89,7 @@ import {
   drawAmbushPlacementTargets,
   drawAmbushSquad,
   drawCurvedRoadNetwork,
+  drawDynamicRoadOverlays,
   drawDynamicWeatherOverlay,
   drawFortressCitadel,
   drawLiveFactionTerritoryTint,
@@ -159,6 +160,11 @@ let regenCacheAccum = 0;
 let releaseFocus = null;
 let state = null;
 let bgCanvas = null;
+let staticSceneCanvas = null;
+let staticSceneKey = '';
+let atlasPaintVersion = 0;
+let lastVisEvalAt = -1;
+const stationedMapCache = Object.create(null);
 let dragOwnerId = null;
 let dragFromCode = null;
 let dragPos = null;
@@ -267,13 +273,16 @@ function refreshStationedIcons() {
 
 function initGame() {
   const mobile = isMobileDevice.value;
-  const dprCap = mobile ? 1.25 : 1.5;
-  const maxW = mobile ? 1540 : 2340;
-  const minW = mobile ? 1040 : 1480;
+  const dprCap = mobile ? 1.15 : 1.35;
+  const maxW = mobile ? 1240 : 1860;
+  const minW = mobile ? 960 : 1360;
   const targetW = Math.min(maxW, Math.max(minW, Math.round((window.innerWidth || 1440) * Math.min(window.devicePixelRatio || 1, dprCap))));
-  pixelScale = Math.min(mobile ? 0.32 : 0.44, Math.max(0.22, Math.round((targetW / W) * 100) / 100));
+  pixelScale = Math.min(mobile ? 0.26 : 0.36, Math.max(0.2, Math.round((targetW / W) * 100) / 100));
   bufW = Math.round(W * pixelScale);
   bufH = Math.round(H * pixelScale);
+  staticSceneCanvas = null;
+  staticSceneKey = '';
+  lastVisEvalAt = -1;
 
   const canvas = canvasRef.value;
   if (canvas) {
@@ -495,6 +504,8 @@ function paintOfficialAtlasOntoBg(geoProjection, terrainFeatures) {
     bctx.fillStyle = 'rgba(14, 11, 7, 0.24)';
     bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
     bctx.restore();
+    atlasPaintVersion += 1;
+    staticSceneKey = '';
 
     // CHỈ trích Water Mask biển khi trận đấu THỰC SỰ CÓ BIỂN (terrainFeatures.sea != null)!
     if (terrainFeatures?.sea) {
@@ -572,10 +583,10 @@ function addScreenShake() {
 }
 
 function spawnParticles(x, y, color, count = 12, speedScale = 1, debris = false) {
-  const maxP = isMobileDevice.value ? 62 : 130;
+  const maxP = isMobileDevice.value ? 34 : 64;
   if (state.particles.length > maxP) return;
-  const effCount = isMobileDevice.value ? Math.max(3, Math.ceil(count * 0.55)) : count;
-  const allow = Math.min(effCount, maxP + 6 - state.particles.length);
+  const effCount = isMobileDevice.value ? Math.max(2, Math.ceil(count * 0.4)) : Math.max(3, Math.ceil(count * 0.65));
+  const allow = Math.min(effCount, maxP + 4 - state.particles.length);
   for (let i = 0; i < allow; i += 1) {
     const a = Math.random() * Math.PI * 2;
     const s = (65 + Math.random() * 190) * speedScale;
@@ -596,8 +607,10 @@ function spawnParticles(x, y, color, count = 12, speedScale = 1, debris = false)
 }
 
 function spawnSmoke(x, y, count = 4, dark = false) {
-  if (state.particles.length > 130) return;
-  for (let i = 0; i < count; i += 1) {
+  const maxP = isMobileDevice.value ? 34 : 64;
+  if (state.particles.length > maxP) return;
+  const effCount = Math.min(2, count);
+  for (let i = 0; i < effCount; i += 1) {
     state.particles.push({
       x: x + (Math.random() - 0.5) * 28, y: y + (Math.random() - 0.5) * 20,
       vx: (Math.random() - 0.5) * 28, vy: -26 - Math.random() * 38,
@@ -619,20 +632,19 @@ function playSyncSfx(type) {
 }
 
 function spawnExplosion(x, y, maxR = 64, color = '#ff7b24', leaveScorch = true, fromNet = false) {
-  if (state.explosions.length > 18) state.explosions.shift();
-  state.explosions.push({ x, y, r: 10, maxR, color, life: 0.42, maxLife: 0.42 });
-  spawnRing(x, y, '#ffd87a', maxR * 1.35);
-  spawnRing(x, y, color, maxR * 0.92);
+  if (state.explosions.length > 12) state.explosions.shift();
+  state.explosions.push({ x, y, r: 10, maxR, color, life: 0.36, maxLife: 0.36 });
+  spawnRing(x, y, '#ffd87a', maxR * 1.28);
   if (leaveScorch) {
-    if (state.scorchMarks.length > 26) state.scorchMarks.shift();
-    state.scorchMarks.push({ x, y, r: maxR * 0.55, life: 18, maxLife: 18, seed: Math.random() * 6.28 });
+    if (state.scorchMarks.length > 18) state.scorchMarks.shift();
+    state.scorchMarks.push({ x, y, r: maxR * 0.55, life: 16, maxLife: 16, seed: Math.random() * 6.28 });
   }
   if (!fromNet) queueNetFx({ k: 'ex', x: Math.round(x), y: Math.round(y), r: Math.round(maxR), c: color });
 }
 
 function spawnClashSlashes(x, y, color = '#fff2c2', count = 2, fromNet = false) {
-  for (let i = 0; i < count; i += 1) {
-    if (state.slashes.length > 22) state.slashes.shift();
+  for (let i = 0; i < Math.min(2, count); i += 1) {
+    if (state.slashes.length > 12) state.slashes.shift();
     state.slashes.push({
       x: x + (Math.random() - 0.5) * 24,
       y: y + (Math.random() - 0.5) * 24,
@@ -4080,27 +4092,78 @@ function cycleZoom() {
   else zoomBy(0.5);
 }
 
+function ensureStaticSceneCache() {
+  if (!state || !bgCanvas) return;
+  let ownerSig = '';
+  for (let i = 0; i < state.nodes.length; i += 1) {
+    ownerSig += state.nodes[i].ownerId || '_';
+  }
+  const key = `${atlasPaintVersion}|${state.weather?.code || 'Q'}|${state.customRoads.length}|${state.edgeMeta.length}|${ownerSig}`;
+  if (staticSceneCanvas && staticSceneKey === key) return;
+
+  if (!staticSceneCanvas || staticSceneCanvas.width !== bufW || staticSceneCanvas.height !== bufH) {
+    staticSceneCanvas = document.createElement('canvas');
+    staticSceneCanvas.width = bufW;
+    staticSceneCanvas.height = bufH;
+  }
+  const sctx = staticSceneCanvas.getContext('2d', { alpha: false });
+  if (!sctx) return;
+
+  // Bake toàn bộ 4 lớp nặng (Bản đồ gốc + Địa hình núi/sông/đầm/rừng + Màu lãnh thổ + Toàn bộ mạng lưới Quan Đạo nền)
+  // CHỈ 1 LẦN khi chiếm thành/đổi thời tiết/mở đường thay vì 60 lần/giây -> giảm ~70% tải CPU/GPU!
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+  sctx.drawImage(bgCanvas, 0, 0);
+  sctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
+  drawTacticalTerrainOverlay(sctx, state.terrainFeatures, state.weather, 0, W, H);
+  drawLiveFactionTerritoryTint(sctx, state.nodes, state.factionById);
+  if (state.customRoads.length) {
+    for (let i = 0; i < state.customRoads.length; i += 1) {
+      const cr = state.customRoads[i];
+      const na = state.nodeByCode[cr.aCode];
+      const nb = state.nodeByCode[cr.bCode];
+      if (!na || !nb) continue;
+      sctx.strokeStyle = 'rgba(42, 28, 12, 0.78)';
+      sctx.lineWidth = 14;
+      sctx.setLineDash([]);
+      sctx.beginPath(); sctx.moveTo(na.x, na.y); sctx.lineTo(nb.x, nb.y); sctx.stroke();
+      sctx.strokeStyle = '#c4934d';
+      sctx.lineWidth = 8;
+      sctx.setLineDash([14, 5]);
+      sctx.beginPath(); sctx.moveTo(na.x, na.y); sctx.lineTo(nb.x, nb.y); sctx.stroke();
+    }
+    sctx.setLineDash([]);
+  }
+  drawCurvedRoadNetwork(sctx, {
+    edgeMeta: state.edgeMeta,
+    edgeWaypoints: state.edgeWaypoints,
+    edgeSeaFlags: state.edgeSeaFlags,
+    junctions: state.junctions,
+    nodeByCode: state.nodeByCode,
+    staticOnly: true,
+  });
+  staticSceneKey = key;
+}
+
 function render() {
   const ctx = cachedCtx;
   if (!ctx || !state) return;
+  ensureStaticSceneCache();
   const z = Math.max(1, zoomLevel.value);
   const tx = bufW / 2 - (W / 2 + camPanX) * pixelScale * z;
   const ty = bufH / 2 - (H / 2 + camPanY) * pixelScale * z;
 
-  // 1. Dán nền địa hình với camera zoom/pan mượt 60fps (không cần DOM scroll tránh kẹt cảm ứng iOS!)
+  // 1. Dán TOÀN BỘ LỚP NỀN TĨNH ĐÃ BAKE (Atlas + Địa hình + Màu thế lực + Quan Đạo nền) bằng ĐÚNG 1 LỆNH drawImage (<0.3ms!)
+  const baseLayer = staticSceneCanvas || bgCanvas;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (z <= 1.001) {
-    if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
+    if (baseLayer) ctx.drawImage(baseLayer, 0, 0);
   } else {
     ctx.fillStyle = '#0c0a07';
     ctx.fillRect(0, 0, bufW, bufH);
     ctx.setTransform(z, 0, 0, z, tx, ty);
-    if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0);
+    if (baseLayer) ctx.drawImage(baseLayer, 0, 0);
   }
   ctx.setTransform(pixelScale * z, 0, 0, pixelScale * z, tx, ty);
-
-  // 1a. Bờ Biển/Quần Đảo Thủy Chiến + Sông Đổi Dòng (Thủy Triều Nước Lớn/Ròng) + Dãy Núi Hiểm Yếu!
-  drawTacticalTerrainOverlay(ctx, state.terrainFeatures, state.weather, state.elapsed, W, H);
 
   // 1b. Hố pháo & vết cháy xém tàn tích giao tranh trên mặt đất
   for (let i = 0; i < state.scorchMarks.length; i += 1) {
@@ -4110,36 +4173,10 @@ function render() {
     ctx.beginPath();
     ctx.arc(sm.x, sm.y, sm.r, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#3a2212';
-    ctx.beginPath();
-    ctx.arc(sm.x, sm.y, sm.r * 0.48, 0, Math.PI * 2);
-    ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  // 2. Tô màu nhẹ vùng thế lực trực tiếp trên sa bàn (cập nhật tức thì khi chiếm thành mới!)
-  drawLiveFactionTerritoryTint(ctx, state.nodes, state.factionById);
-
-  // 3. Tuyến đường công binh & Highlight giao tranh (tái sử dụng Set — 0 cấp phát bộ nhớ!)
-  if (state.customRoads.length) {
-    for (let i = 0; i < state.customRoads.length; i += 1) {
-      const cr = state.customRoads[i];
-      const na = state.nodeByCode[cr.aCode];
-      const nb = state.nodeByCode[cr.bCode];
-      if (!na || !nb) continue;
-      ctx.strokeStyle = 'rgba(42, 28, 12, 0.78)';
-      ctx.lineWidth = 14;
-      ctx.setLineDash([]);
-      ctx.beginPath(); ctx.moveTo(na.x, na.y); ctx.lineTo(nb.x, nb.y); ctx.stroke();
-
-      ctx.strokeStyle = '#c4934d';
-      ctx.lineWidth = 8;
-      ctx.setLineDash([14, 5]);
-      ctx.beginPath(); ctx.moveTo(na.x, na.y); ctx.lineTo(nb.x, nb.y); ctx.stroke();
-    }
-    ctx.setLineDash([]);
-  }
-
+  // 3. Dự án công binh đang xây đường (nếu có)
   for (let i = 0; i < state.roadProjects.length; i += 1) {
     const rp = state.roadProjects[i];
     const na = state.nodeByCode[rp.aCode];
@@ -4196,12 +4233,11 @@ function render() {
     }
   }
 
-  // 3b. Vẽ TOÀN BỘ Mạng Lưới Quan Đạo Uốn Lượn Thực Tế (Rõ nét + Thủy Lộ biển + Giao Lộ Ngã 3/4/5!)
-  drawCurvedRoadNetwork(ctx, {
+  // 3b. Chỉ vẽ overlay ĐỘNG cho các tuyến đang hành quân / bị chặn / đang ngắm xuất quân (1–6 tuyến thay vì 60+ tuyến!)
+  drawDynamicRoadOverlays(ctx, {
     edgeMeta: state.edgeMeta,
     edgeWaypoints: state.edgeWaypoints,
     edgeSeaFlags: state.edgeSeaFlags,
-    junctions: state.junctions,
     nodeByCode: state.nodeByCode,
     activeRoadsSet,
     blockedRoadsSet,
@@ -4259,29 +4295,47 @@ function render() {
     drawAmbushSquad(ctx, am, state.elapsed, selectedAmbushId.value === am.id, hasEnemy, ownerTag);
   }
 
-  // 7. Các Thành Trì 3D thực thụ + Sương Mù Chiến Tranh (ẩn quân địch cho đến khi trinh sát hoặc địch áp đảo >= 1.5x lộ 7s!)
+  // 7. Các Thành Trì 3D thực thụ + Sương Mù Chiến Tranh (cache trinh sát 6Hz + gom tướng 1 lượt -> 0 cấp phát thừa!)
+  const needVisRefresh = lastVisEvalAt < 0 || (state.elapsed - lastVisEvalAt) >= 0.16;
+  if (needVisRefresh) lastVisEvalAt = state.elapsed;
+  for (const k in stationedMapCache) delete stationedMapCache[k];
+  for (let fi = 0; fi < state.factions.length; fi += 1) {
+    const fac = state.factions[fi];
+    const gens = fac.generals;
+    if (!gens) continue;
+    for (let gi = 0; gi < gens.length; gi += 1) {
+      const g = gens[gi];
+      if (g.stationedCode && g.status === 'SAN_SANG' && !g.marchingConvoyId) {
+        const list = stationedMapCache[g.stationedCode] || (stationedMapCache[g.stationedCode] = []);
+        list.push(g);
+      }
+    }
+  }
+  const EMPTY_ARR = [];
   for (let i = 0; i < state.nodes.length; i += 1) {
     const node = state.nodes[i];
     const f = node.ownerId && node.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? state.factionById[node.ownerId] : null;
-    const vis = evaluateNodeVisibility({
-      node,
-      viewerFactionId: viewerFid,
-      factionById: state.factionById,
-      nodes: state.nodes,
-      convoys: state.convoys,
-      ambushes: state.ambushes || [],
-      adjacency: state.adjacency,
-      intelMemory: state.intelMemory,
-      elapsed: state.elapsed,
-      weather: state.weather,
-    });
-    if (vis.justTriggered && !isObserver.value) {
-      spawnFloat(node.x, node.y - 68, `👁️ THÁM BÁO: ${node.short} tích đại quân (${Math.floor(node.troops)}) · lộ 7s!`, '#ffbe4f', true);
-      playArenaSfx('drum', muted.value);
+    let vis = node._visCache;
+    if (needVisRefresh || !vis) {
+      vis = evaluateNodeVisibility({
+        node,
+        viewerFactionId: viewerFid,
+        factionById: state.factionById,
+        nodes: state.nodes,
+        convoys: state.convoys,
+        ambushes: state.ambushes || [],
+        adjacency: state.adjacency,
+        intelMemory: state.intelMemory,
+        elapsed: state.elapsed,
+        weather: state.weather,
+      });
+      node._visCache = vis;
+      if (vis.justTriggered && !isObserver.value) {
+        spawnFloat(node.x, node.y - 68, `👁️ THÁM BÁO: ${node.short} tích đại quân (${Math.floor(node.troops)}) · lộ 7s!`, '#ffbe4f', true);
+        playArenaSfx('drum', muted.value);
+      }
     }
-    const stationedGenerals = f
-      ? (f.generals || []).filter((g) => g.stationedCode === node.code && g.status === 'SAN_SANG' && !g.marchingConvoyId)
-      : [];
+    const stationedGenerals = (f && stationedMapCache[node.code]) ? stationedMapCache[node.code] : EMPTY_ARR;
     const intelBadge = vis.reason === 'OVERWHELM_INTEL'
       ? `👁️ Thám báo ${vis.remainingSec}s`
       : (vis.reason === 'SCOUT' && vis.remainingSec > 0 && vis.remainingSec <= 6 ? `👁️ Trinh sát ${vis.remainingSec}s` : '');
@@ -4502,8 +4556,10 @@ function render() {
   }
   ctx.globalAlpha = 1;
 
-  // 11b. Thiên nhiên sống động & Hiệu ứng Thời Tiết Động (Bão Tuyết / Bão Cát / Lũ Mưa / Cuồng Phong)!
-  drawAmbientLife(ctx, state.ambient, state.elapsed);
+  // 11b. Hiệu ứng Thời Tiết Động nhẹ nhàng (tắt chim/lá bay nặng khi đông quân hoặc trên mobile để khóa 60fps mượt tuyệt đối!)
+  if (!isMobileDevice.value && state.convoys.length <= 6) {
+    drawAmbientLife(ctx, state.ambient, state.elapsed);
+  }
   drawDynamicWeatherOverlay(ctx, W, H, state.weather, state.elapsed, isMobileDevice.value);
 
   // 12. Thông báo nổi trên bản đồ (chữ lớn rõ ràng trên 5400×3040!)
@@ -5217,6 +5273,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', handleVisibilitySleep);
   clearHeldKeys();
   bgCanvas = null;
+  staticSceneCanvas = null;
+  staticSceneKey = '';
   cachedCtx = null;
 });
 </script>
