@@ -9,6 +9,8 @@ let masterOut = null;
 let noiseBuffer = null;
 let unlockBound = false;
 const lastPlayedAt = new Map();
+let recentBurstCount = 0;
+let recentBurstWindowTs = 0;
 
 function ensureAudio() {
   if (typeof window === 'undefined') return null;
@@ -221,11 +223,18 @@ export function playWarSfx(type, muted = false) {
     const audio = ensureAudio();
     if (!audio) return;
 
-    // Rate-limit chống ồn rè khi nhiều va chạm xảy ra cùng 1 frame
+    // Rate-limit & polyphony cap chống ồn rè / tụt FPS trên iPhone & điện thoại khi công thành đại chiến!
     const nowMs = performance.now();
-    const minGap = type === 'drum' || type === 'capture' ? 140 : 55;
+    if (nowMs - recentBurstWindowTs > 120) {
+      recentBurstWindowTs = nowMs;
+      recentBurstCount = 0;
+    }
+    const isPriority = type === 'drum' || type === 'capture' || type === 'wall_break' || type === 'harvest' || type === 'build';
+    if (!isPriority && recentBurstCount >= 4) return;
+    const minGap = type === 'drum' || type === 'capture' ? 160 : type === 'cannon' || type === 'shoot' ? 85 : 65;
     if (nowMs - (lastPlayedAt.get(type) || 0) < minGap) return;
     lastPlayedAt.set(type, nowMs);
+    recentBurstCount += 1;
 
     if (type === 'drum') {
       // 3 nhịp Trống Đại Hán + Tù Và Khai Chiến trầm hùng!
@@ -277,6 +286,25 @@ export function playWarSfx(type, muted = false) {
       playTaikoHit(audio, 0.02, 0.95);
       playWarHorn(audio, 0.12, 196.0, 0.36, 0.13);
       playWarHorn(audio, 0.34, 261.6, 0.52, 0.15);
+    } else if (type === 'harvest') {
+      // Thu hoạch lương thực / chiếm cánh đồng, bãi cá, trại chăn nuôi (hòa âm trong trẻo ấm áp)
+      const notes = [440.0, 587.3, 659.3, 880.0];
+      notes.forEach((f, idx) => {
+        playTone(audio, {
+          start: idx * 0.04,
+          duration: 0.22,
+          type: 'triangle',
+          freqStart: f,
+          freqEnd: f * 1.004,
+          gain: 0.14,
+          filterFreq: 2400,
+        });
+      });
+    } else if (type === 'build') {
+      // Tiếng búa gỗ công binh dựng trại / đặt pháo / mở đường chắc nịch!
+      playTaikoHit(audio, 0, 0.72);
+      playTone(audio, { start: 0.06, duration: 0.12, type: 'triangle', freqStart: 320, freqEnd: 150, gain: 0.24 });
+      playNoiseBurst(audio, { start: 0.05, duration: 0.09, filterType: 'bandpass', freqStart: 1200, freqEnd: 420, q: 1.6, gain: 0.2 });
     } else if (type === 'revive' || type === 'crate') {
       // Ngũ cung Đàn Tranh Tam Quốc (Guzheng arpeggio: D5 - E5 - A5 - D6) trong trẻo, oai hùng!
       const notes = [587.3, 659.3, 880.0, 1174.7];

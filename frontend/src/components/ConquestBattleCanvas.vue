@@ -48,6 +48,7 @@ import {
   CONQUEST_TACTICAL_ITEMS,
   CONQUEST_WEATHER_EVENTS,
   GENERAL_GARRISON_BUFFS,
+  GRAIN_LOGISTICS_RULES,
   REGION_LEGACY_MILESTONES,
   areAlliedFactions,
   buildCityTheaterGraph,
@@ -58,12 +59,16 @@ import {
   chooseBanditRaidMove,
   computeBattleCalendar,
   computeCitadelTurretDamage,
+  computeFactionGrainBalance,
   computeFactionModifiers,
+  computeNodeGrainPerSec,
   computeNodeRegenPerSec,
   computePointTerrainEffect,
   computeShiftedRiverPoints,
+  evaluateGrainStatus,
   evaluateNodeVisibility,
   evaluateRegionLegacyBuffs,
+  getTerrainTacticalInfo,
   initGeneralCombatState,
   resolveAmbushCannonClash,
   resolveBarricadeImpact,
@@ -119,7 +124,8 @@ const ambushPlaceMode = ref(false); // Khi bật: chạm lên đường hoặc t
 const selectedAmbushId = ref(null);
 const cmdFeedback = ref('');
 let cmdFeedbackTimer = null;
-let lastNodeTap = { code: null, ts: 0 }; // Ấn 2 lần (<= 450ms) vào cùng 1 thành mới mở bảng thông tin!
+let lastNodeTap = { code: null, count: 0, ts: 0 }; // Ấn 3 LẦN LIÊN TIẾP vào cùng 1 thành (<= 650ms) mới mở bảng thông tin (tránh pop-up dư thừa!)
+let lastTouchCmdTs = 0;
 const zoomLevel = ref(1); // 1.0 -> 2.5 (hỗ trợ cả nút Zoom lẫn chụm 2 ngón trên iPhone!)
 let camPanX = 0; // Lệch tâm camera theo tọa độ world (px)
 let camPanY = 0;
@@ -273,6 +279,9 @@ function initGame() {
     generals: (f.generals || []).map((g) => initGeneralCombatState(deepClone(g))),
     huntedBuffs: [],
     items: [],
+    grain: GRAIN_LOGISTICS_RULES.INITIAL_GRAIN,
+    grainNet: 0,
+    grainWarnCd: 0,
     speedBoostTimer: 0,
     customRoadsBuilt: 0,
     reserveGained: 0,
@@ -736,6 +745,7 @@ function useTacticalItem(factionId, preferredIndex = 0) {
   if (!faction || faction.eliminated || !faction.items?.length) {
     const curNode = state.nodeByCode[state.cursors[factionId]?.focusCode];
     if (curNode) spawnFloat(curNode.x, curNode.y - 36, 'Chưa có vật phẩm! Dẹp 🏴 Trại Sơn Tặc để nhặt!', '#ffd88a');
+    showCmdToast('🎒 Chưa có vật phẩm — hãy dẹp 🏴 Trại Sơn Tặc hoặc săn Rương Buff để nhặt!');
     return false;
   }
 
@@ -890,15 +900,17 @@ function buildCustomRoad(factionId) {
   let toNode = cur?.focusCode ? state.nodeByCode[cur.focusCode] : null;
 
   if (!fromNode || fromNode.ownerId !== factionId || !toNode || fromNode.code === toNode.code) {
-    fromNode = toNode && toNode.ownerId === factionId
+    const minCost = ENGINEERING_RULES.CONQUEST.ROAD_TROOP_COST;
+    const ownedRich = state.nodes.filter((n) => n.ownerId === factionId).sort((a, b) => b.troops - a.troops);
+    fromNode = (toNode && toNode.ownerId === factionId && toNode.troops >= minCost + 1)
       ? toNode
-      : state.nodes.filter((n) => n.ownerId === factionId).sort((a, b) => b.troops - a.troops)[0];
+      : ownedRich[0];
     if (!fromNode) return false;
     const candidates = state.nodes
       .filter((n) => n.code !== fromNode.code && !state.adjacency.get(fromNode.code)?.has(n.code))
       .map((n) => ({ n, d: Math.hypot(n.x - fromNode.x, n.y - fromNode.y) }))
       .filter((x) => x.d <= ENGINEERING_RULES.CONQUEST.ROAD_MAX_DISTANCE)
-      .sort((a, b) => (a.n.ownerId !== factionId ? -120 : 0) + a.d - ((b.n.ownerId !== factionId ? -120 : 0) + b.d));
+      .sort((a, b) => (a.n.ownerId !== factionId ? -160 : 0) + a.d - ((b.n.ownerId !== factionId ? -160 : 0) + b.d));
     toNode = candidates[0]?.n || null;
   }
 
@@ -912,16 +924,20 @@ function buildCustomRoad(factionId) {
   });
   if (!check.ok) {
     if (fromNode) spawnFloat(fromNode.x, fromNode.y - 38, `⚠ ${check.reason}`, '#ffad99');
+    showCmdToast(`🛤️ ${check.reason}`);
     return false;
   }
 
   const key = edgeKeyOf(fromNode.code, toNode.code);
   if (state.roadProjects.some((rp) => rp.key === key)) {
     spawnFloat(fromNode.x, fromNode.y - 38, 'Công binh đang thi công tuyến này rồi!', '#ffd98a');
+    showCmdToast('🛤️ Công binh đang mở tuyến đường này rồi!');
     return false;
   }
 
-  fromNode.troops -= check.cost;
+  const fMods = computeFactionModifiers(faction, state.nodes);
+  const finalCost = Math.max(10, Math.round(check.cost * (1 - Number(fMods.buildDiscountPct || 0))));
+  fromNode.troops = Math.max(1, fromNode.troops - finalCost);
   faction.customRoadsBuilt = (faction.customRoadsBuilt || 0) + 1;
   state.roadProjects.push({
     id: `${Date.now()}-${Math.random()}`,
@@ -935,9 +951,10 @@ function buildCustomRoad(factionId) {
   });
   if (cur) cur.sourceCode = null;
   spawnParticles((fromNode.x + toNode.x) / 2, (fromNode.y + toNode.y) / 2, '#f5d27a', 12);
-  spawnFloat((fromNode.x + toNode.x) / 2, (fromNode.y + toNode.y) / 2 - 22, `🛤️ Công binh mở đường (-${check.cost} quân · ${check.buildTime}s)`, '#ffe48f');
-  pushFeed(`🛤️ ${faction.baseName} cử ${check.cost} công binh mở tuyến đường mới ${fromNode.short} ↔ ${toNode.short}!`);
-  playArenaSfx('shoot', muted.value);
+  spawnFloat((fromNode.x + toNode.x) / 2, (fromNode.y + toNode.y) / 2 - 22, `🛤️ Công binh mở đường (-${finalCost} quân · ${check.buildTime}s)`, '#ffe48f');
+  pushFeed(`🛤️ ${faction.baseName} cử ${finalCost} công binh mở tuyến đường mới ${fromNode.short} ↔ ${toNode.short}!`);
+  showCmdToast(`🛤️ Đang mở đường ${fromNode.short} ↔ ${toNode.short} (${check.buildTime}s)`);
+  playSyncSfx('build');
   return true;
 }
 
@@ -946,16 +963,20 @@ function buildTempCamp(factionId) {
   if (!faction || faction.eliminated) return false;
   const cur = state.cursors[factionId];
   const focusNode = cur?.focusCode ? state.nodeByCode[cur.focusCode] : null;
-  const sourceNode = (cur?.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === factionId)
+  const minNeed = ENGINEERING_RULES.CONQUEST.CAMP_MIN_SOURCE_TROOPS;
+  const ownedRich = state.nodes.filter((n) => n.ownerId === factionId).sort((a, b) => b.troops - a.troops);
+  let sourceNode = (cur?.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === factionId)
     ? state.nodeByCode[cur.sourceCode]
-    : (focusNode?.ownerId === factionId
-      ? focusNode
-      : state.nodes.filter((n) => n.ownerId === factionId).sort((a, b) => b.troops - a.troops)[0]);
+    : (focusNode?.ownerId === factionId ? focusNode : ownedRich[0]);
+  if (sourceNode && sourceNode.troops < minNeed && ownedRich[0] && ownedRich[0].troops >= minNeed) {
+    sourceNode = ownedRich[0];
+  }
 
   const existingTempCamps = state.nodes.filter((n) => n.ownerId === factionId && n.tier === 'DOANH_TRAI_TAM').length;
   const check = canBuildTempCamp({ sourceNode, factionId, existingTempCamps, biome: state.biome });
   if (!check.ok) {
     if (sourceNode) spawnFloat(sourceNode.x, sourceNode.y - 38, `⚠ ${check.reason}`, '#ffad99');
+    showCmdToast(`🏕️ ${check.reason}`);
     return false;
   }
 
@@ -971,19 +992,21 @@ function buildTempCamp(factionId) {
   const dx = aimX - sourceNode.x;
   const dy = aimY - sourceNode.y;
   const dist = Math.max(1, Math.hypot(dx, dy));
-  const step = Math.min(240, Math.max(150, dist * 0.48));
-  let cx = Math.max(150, Math.min(W - 150, sourceNode.x + (dx / dist) * step));
-  let cy = Math.max(150, Math.min(H - 120, sourceNode.y + (dy / dist) * step));
+  const step = Math.min(390, Math.max(240, dist * 0.42));
+  let cx = Math.max(220, Math.min(W - 220, sourceNode.x + (dx / dist) * step));
+  let cy = Math.max(200, Math.min(H - 180, sourceNode.y + (dy / dist) * step));
 
   for (let tries = 0; tries < 6; tries += 1) {
-    const clash = state.nodes.find((n) => Math.hypot(n.x - cx, n.y - cy) < 135);
+    const clash = state.nodes.find((n) => Math.hypot(n.x - cx, n.y - cy) < 210);
     if (!clash) break;
     const ang = tries * 1.05 + 0.6;
-    cx = Math.max(150, Math.min(W - 150, cx + Math.cos(ang) * 95));
-    cy = Math.max(150, Math.min(H - 120, cy + Math.sin(ang) * 95));
+    cx = Math.max(220, Math.min(W - 220, cx + Math.cos(ang) * 140));
+    cy = Math.max(200, Math.min(H - 180, cy + Math.sin(ang) * 140));
   }
 
-  sourceNode.troops -= check.cost;
+  const fMods = computeFactionModifiers(faction, state.nodes);
+  const finalCost = Math.max(14, Math.round(check.cost * (1 - Number(fMods.buildDiscountPct || 0))));
+  sourceNode.troops = Math.max(1, sourceNode.troops - finalCost);
   state.campSeq += 1;
   const campCode = `CAMP_${factionId}_${state.campSeq}`;
   const campNode = {
@@ -1037,9 +1060,10 @@ function buildTempCamp(factionId) {
   if (cur) { cur.sourceCode = null; cur.focusCode = campCode; }
   spawnRing(cx, cy, faction.color, 85);
   spawnParticles(cx, cy, '#ffe085', 16);
-  spawnFloat(cx, cy - 36, `🏕️ LẬP DOANH TRẠI TẠM (${check.duration}s · +16% thủ · +10% tiếp tế)!`, '#ffe68c');
+  spawnFloat(cx, cy - 36, `🏕️ LẬP DOANH TRẠI TẠM (${check.duration}s · +22% thủ · 🏹 Cung bắn địch)!`, '#ffe68c');
   pushFeed(`🏕️ ${faction.baseName} lập ${campNode.name} từ ${sourceNode.short} (tồn tại ${check.duration}s, tự rút quân an toàn khi hết hạn)!`);
-  playArenaSfx('revive', muted.value);
+  showCmdToast(`🏕️ Đã dựng ${campNode.short} từ ${sourceNode.short}!`);
+  playSyncSfx('build');
   refreshCachedRegen();
   syncHud();
   return true;
@@ -1104,11 +1128,14 @@ function buildAmbushCannon(factionId) {
   if (!faction || faction.eliminated) return false;
   const cur = state.cursors[factionId];
   const focusNode = cur?.focusCode ? state.nodeByCode[cur.focusCode] : null;
-  const sourceNode = (cur?.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === factionId)
+  const minNeed = ENGINEERING_RULES.CONQUEST.CANNON_MIN_SOURCE_TROOPS;
+  const ownedRich = state.nodes.filter((n) => n.ownerId === factionId).sort((a, b) => b.troops - a.troops);
+  let sourceNode = (cur?.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === factionId)
     ? state.nodeByCode[cur.sourceCode]
-    : (focusNode?.ownerId === factionId
-      ? focusNode
-      : state.nodes.filter((n) => n.ownerId === factionId).sort((a, b) => b.troops - a.troops)[0]);
+    : (focusNode?.ownerId === factionId ? focusNode : ownedRich[0]);
+  if (sourceNode && sourceNode.troops < minNeed && ownedRich[0] && ownedRich[0].troops >= minNeed) {
+    sourceNode = ownedRich[0];
+  }
 
   if (!sourceNode) return false;
 
@@ -1140,19 +1167,22 @@ function buildAmbushCannon(factionId) {
   });
   if (!check.ok) {
     spawnFloat(sourceNode.x, sourceNode.y - 38, `⚠ ${check.reason}`, '#ffad99');
+    showCmdToast(`💣 ${check.reason}`);
     return false;
   }
 
-  sourceNode.troops -= check.cost;
+  const fMods = computeFactionModifiers(faction, state.nodes);
+  const finalCost = Math.max(12, Math.round(check.cost * (1 - Number(fMods.buildDiscountPct || 0))));
+  sourceNode.troops = Math.max(1, sourceNode.troops - finalCost);
   const dx = targetNode.x - sourceNode.x;
   const dy = targetNode.y - sourceNode.y;
   const dist = Math.max(1, Math.hypot(dx, dy));
   const nx = -dy / dist;
   const ny = dx / dist;
-  // Đặt ụ pháo ẩn ngay sát mép tuyến quan đạo (45% quãng đường, lệch 34px sang lề cỏ/bụi cây mai phục!)
+  // Đặt ụ pháo ẩn ngay sát mép tuyến quan đạo (45% quãng đường, lệch 48px sang lề cỏ/bụi cây mai phục!)
   const sideSign = existingCannons % 2 === 0 ? 1 : -1;
-  const px = Math.max(120, Math.min(W - 120, sourceNode.x + dx * 0.45 + nx * 34 * sideSign));
-  const py = Math.max(110, Math.min(H - 110, sourceNode.y + dy * 0.45 + ny * 34 * sideSign));
+  const px = Math.max(160, Math.min(W - 160, sourceNode.x + dx * 0.45 + nx * 48 * sideSign));
+  const py = Math.max(150, Math.min(H - 150, sourceNode.y + dy * 0.45 + ny * 48 * sideSign));
 
   state.ambushCannons.push({
     id: `ac-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1178,11 +1208,12 @@ function buildAmbushCannon(factionId) {
     splashRadius: check.splashRadius,
   });
   if (cur) cur.sourceCode = null;
-  spawnRing(px, py, '#ffbe55', 68);
+  spawnRing(px, py, '#ffbe55', 86);
   spawnParticles(px, py, '#88b86a', 12, 0.9);
-  spawnFloat(px, py - 34, `💣 ĐẶT PHÁO MAI PHỤC (-${check.cost} quân · tầm ${check.range}px · ${check.duration}s)!`, '#ffe278');
+  spawnFloat(px, py - 34, `💣 ĐẶT PHÁO MAI PHỤC (-${finalCost} quân · tầm ${check.range}px · ${check.duration}s)!`, '#ffe278');
   pushFeed(`💣 ${faction.baseName} phục kích ụ Pháo dọc tuyến ${sourceNode.short} ↔ ${targetNode.short} (tầm ${check.range}px, tồn tại ${check.duration}s)!`);
-  playArenaSfx('shield', muted.value);
+  showCmdToast(`💣 Đã đặt Pháo Mai Phục trên tuyến ${sourceNode.short} ↔ ${targetNode.short}!`);
+  playSyncSfx('build');
   syncHud();
   return true;
 }
@@ -1481,12 +1512,19 @@ function triggerAmbushStrike(factionId, ambushId) {
     return false;
   }
 
-  // Tập kích bất ngờ (+35% ST; nếu địch đang ngồi thuyền sang sông/biển -> "Bán Độ Nhi Kích" +45% ST!)
+  // Tập kích bất ngờ (+35% ST; Bán Độ Nhi Kích +45%; cộng thêm ưu thế địa hình Rừng/Núi & Rừng Săn Bắn!)
   const isHalfCross = Boolean(targetConvoy.onWater);
+  const nearNodeA = state.nodeByCode[am.aCode];
+  const nearNodeB = state.nodeByCode[am.bCode];
+  const terrAmbushBonus = Math.max(
+    getTerrainTacticalInfo(nearNodeA?.terrain).ambushBonus || 0,
+    getTerrainTacticalInfo(nearNodeB?.terrain).ambushBonus || 0,
+  );
+  const huntForestBonus = state.nodes.some((n) => n.ownerId === factionId && n.tier === 'RUNG_SAN') ? 0.15 : 0;
   const fakeAmbushConvoy = {
     ownerId: factionId,
     troops: Math.floor(am.troops),
-    attackBonus: isHalfCross ? 0.45 : AMBUSH_RULES.STRIKE_ATTACK_BONUS,
+    attackBonus: (isHalfCross ? 0.45 : AMBUSH_RULES.STRIKE_ATTACK_BONUS) + terrAmbushBonus + huntForestBonus,
   };
   const clashRes = resolveMidRoadClash(fakeAmbushConvoy, targetConvoy);
   const mx = (am.x + targetConvoy.x) / 2;
@@ -1825,6 +1863,7 @@ function buildOnlineSnapshotPayload(includeFullNodeMeta = false) {
         cachedRegen: Number((n.cachedRegen || 0).toFixed(1)),
         wallHp: Math.round(n.wallHp ?? n.wallMaxHp ?? 55),
         wallMaxHp: Math.round(n.wallMaxHp ?? 55),
+        grainStore: Math.round(n.grainStore || 0),
         wounded: n.wounded || 0,
         cannonAngle: Number((n.cannonAngle || 0).toFixed(2)),
         stationedIcons: n.stationedIcons || '',
@@ -1876,6 +1915,8 @@ function buildOnlineSnapshotPayload(includeFullNodeMeta = false) {
     roadProjects: state.roadProjects,
     factions: state.factions.map((f) => ({
       id: f.id, items: f.items, speedBoostTimer: Math.ceil(f.speedBoostTimer || 0), eliminated: f.eliminated, surrendered: f.surrendered,
+      grain: Math.round(f.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN),
+      grainNet: Number((f.grainNet || 0).toFixed(1)),
       citiesCaptured: f.citiesCaptured, banditsCleared: f.banditsCleared, enemyTroopsDefeated: f.enemyTroopsDefeated,
       generals: (f.generals || []).map((g) => ({
         role: g.role, name: g.name, hp: Math.round(g.hp ?? g.maxHp ?? 120), maxHp: Math.round(g.maxHp ?? 120),
@@ -1927,6 +1968,7 @@ function applyOnlineSnapshot(snap) {
       node.cachedRegen = sn.cachedRegen;
       if (sn.wallHp !== undefined) node.wallHp = sn.wallHp;
       if (sn.wallMaxHp !== undefined) node.wallMaxHp = sn.wallMaxHp;
+      if (sn.grainStore !== undefined) node.grainStore = sn.grainStore;
       node.wounded = sn.wounded || 0;
       node.tempTimer = sn.tempTimer;
       node.tempMax = sn.tempMax;
@@ -2032,6 +2074,8 @@ function applyOnlineSnapshot(snap) {
       f.items = sf.items || [];
       f.speedBoostTimer = sf.speedBoostTimer || 0;
       f.eliminated = Boolean(sf.eliminated);
+      if (sf.grain !== undefined) f.grain = sf.grain;
+      if (sf.grainNet !== undefined) f.grainNet = sf.grainNet;
       if (sf.surrendered !== undefined) f.surrendered = Boolean(sf.surrendered);
       if (sf.citiesCaptured !== undefined) f.citiesCaptured = sf.citiesCaptured;
       if (sf.banditsCleared !== undefined) f.banditsCleared = sf.banditsCleared;
@@ -2092,8 +2136,11 @@ function updateSimulation(dt) {
           hasNavalDock: hasDock,
         });
         c.onWater = terr.onWater;
-        c.x += (dx / d) * c.speed * terr.speedMult * dt;
-        c.y += (dy / d) * c.speed * terr.speedMult * dt;
+        const cOwnerF = !c.isBandit ? state.factionById[c.ownerId] : null;
+        const grainSpeedMult = cOwnerF ? evaluateGrainStatus(cOwnerF.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN).speedMult : 1;
+        const fromTerrMult = getTerrainTacticalInfo(state.nodeByCode[c.fromCode]?.terrain).marchSpeedMult || 1;
+        c.x += (dx / d) * c.speed * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
+        c.y += (dy / d) * c.speed * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
       }
     }
     for (let i = 0; i < (state.ambushes || []).length; i += 1) {
@@ -2190,6 +2237,27 @@ function updateSimulation(dt) {
       shiftAllRivers(state.riverShiftPhase);
     }
     if (nextW.code !== 'QUANG_DANG') playSyncSfx('drum');
+  }
+
+  // 2b. KINH TẾ LƯƠNG THỰC DÀI HẠN (Sản xuất từ Thành/Cánh Đồng/Trại Chăn/Bãi Cá/Rừng Săn trừ tiêu hao nuôi quân!)
+  for (let i = 0; i < state.factions.length; i += 1) {
+    const f = state.factions[i];
+    if (f.eliminated) continue;
+    const bal = computeFactionGrainBalance(f, state.nodes, state.convoys, cal.season);
+    f.grainNet = bal.netPerSec;
+    f.grain = Math.max(0, Math.min(GRAIN_LOGISTICS_RULES.MAX_GRAIN, Number(f.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN) + bal.netPerSec * dt));
+    if (f.grainWarnCd > 0) f.grainWarnCd -= dt;
+    if (f.grain < GRAIN_LOGISTICS_RULES.STARVE_THRESHOLD && f.grainWarnCd <= 0) {
+      f.grainWarnCd = 24;
+      pushFeed(`⚠️ ${f.baseName} đang THIẾU LƯƠNG (${Math.round(f.grain)} 🌾 · ${bal.netPerSec >= 0 ? '+' : ''}${bal.netPerSec}/s) — cần chiếm ngay Cánh Đồng / Trại Chăn / Bãi Cá!`);
+    }
+  }
+  for (let i = 0; i < state.nodes.length; i += 1) {
+    const nd = state.nodes[i];
+    const maxStore = CITY_TIER_RULES[nd.tier]?.grainLoot || (nd.tier === 'DO_THANH' ? 45 : nd.tier === 'TRONG_TRAN' ? 30 : 18);
+    if ((nd.grainStore ?? maxStore) < maxStore) {
+      nd.grainStore = Math.min(maxStore, (nd.grainStore || 0) + dt * 0.45);
+    }
   }
 
   // Cập nhật các Đạo Quân Mai Phục (chạy tới vị trí -> ẩn mình ven đường -> chờ lệnh chủ động!)
@@ -2708,6 +2776,13 @@ function updateSimulation(dt) {
 
         if (attF) {
           attF.citiesCaptured += 1;
+          // Cướp lương thực dự trữ tại thành / cánh đồng / trại chăn / bãi cá / rừng săn!
+          const lootGrain = Math.round(target.grainStore || CITY_TIER_RULES[target.tier]?.grainLoot || 16);
+          if (lootGrain > 0) {
+            attF.grain = Math.min(GRAIN_LOGISTICS_RULES.MAX_GRAIN, Number(attF.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN) + lootGrain);
+            if (defF) defF.grain = Math.max(0, Number(defF.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN) - Math.round(lootGrain * 0.45));
+            target.grainStore = 0;
+          }
 
           if (prevOwner === CONQUEST_CONSTANTS.BANDIT_FACTION_ID && !target.farmedOnce) {
             target.farmedOnce = true;
@@ -2716,24 +2791,30 @@ function updateSimulation(dt) {
             target.troops += bonusTroops;
             const loot = rollTacticalItemReward();
             if (attF.items.length < 3) attF.items.push(loot);
-            spawnFloat(target.x, target.y - targetR - 18, `🏴 DẸP SƠN TẶC! +${bonusTroops} quân & nhặt ${loot.icon} ${loot.name}!`, '#ffe678');
-            pushFeed(`🏴 ${attF.baseName} dẹp tan ${target.name}, chiêu hàng +${bonusTroops} quân & thu được ${loot.icon} ${loot.name}!`);
+            spawnFloat(target.x, target.y - targetR - 18, `🏴 DẸP SƠN TẶC! +${bonusTroops} quân · +${lootGrain}🌾 & nhặt ${loot.icon} ${loot.name}!`, '#ffe678');
+            pushFeed(`🏴 ${attF.baseName} dẹp tan ${target.name}, chiêu hàng +${bonusTroops} quân, thu +${lootGrain} lương & nhặt ${loot.icon} ${loot.name}!`);
+          } else if (['CANH_DONG', 'TRAI_CHAN_NUOI', 'BAI_CA', 'RUNG_SAN'].includes(target.tier)) {
+            const tMeta = CITY_TIER_RULES[target.tier];
+            spawnFloat(target.x, target.y - targetR - 18, `${tMeta.icon} CHIẾM ${target.short.toUpperCase()}! +${lootGrain}🌾 (+${tMeta.grainPerSec}/s)`, '#9cf7b8');
+            pushFeed(`${tMeta.icon} ${attF.baseName} chiếm ${target.name} (+${lootGrain} lương ngay · +${tMeta.grainPerSec} lương/s)!`);
+            playSyncSfx('harvest');
           } else if (target.tier === 'KHO_LUONG' && !target.farmedOnce) {
             target.farmedOnce = true;
             const bonusT = CITY_TIER_RULES.KHO_LUONG.captureBonusTroops || 15;
             const bonusR = CITY_TIER_RULES.KHO_LUONG.captureReserveBonus || 10;
             target.troops += bonusT;
             attF.reserveGained = Math.min(CONQUEST_CONSTANTS.MAX_RESERVE_CARRYOVER, attF.reserveGained + bonusR);
-            spawnFloat(target.x, target.y - targetR - 18, `🌾 CHIẾM KHO LƯƠNG! +${bonusT} lính · +25% hồi quân!`, '#9cf7b8');
-            pushFeed(`🌾 ${attF.baseName} chiếm ${target.name} (+${bonusT} quân ngay, +${bonusR} dự bị, +25% hồi lính & +10% công toàn phe)!`);
+            spawnFloat(target.x, target.y - targetR - 18, `🌾 CHIẾM KHO LƯƠNG! +${bonusT} lính · +${lootGrain}🌾 · +25% hồi!`, '#9cf7b8');
+            pushFeed(`🌾 ${attF.baseName} chiếm ${target.name} (+${bonusT} quân, +${lootGrain} lương ngay, +${bonusR} dự bị & +25% hồi lính)!`);
+            playSyncSfx('harvest');
           } else if (target.tier === 'DICH_TRAM') {
-            spawnFloat(target.x, target.y - targetR - 14, '⛺ CHIẾM DỊCH TRẠM! (+18% tốc & tiếp tế)', '#8be0ff');
-            pushFeed(`⛺ ${attF.baseName} kiểm soát ${target.name} (+18% tốc độ hành quân & tiếp tế quân đi ngang)!`);
+            spawnFloat(target.x, target.y - targetR - 14, `⛺ CHIẾM DỊCH TRẠM! (+18% tốc · +${lootGrain}🌾)`, '#8be0ff');
+            pushFeed(`⛺ ${attF.baseName} kiểm soát ${target.name} (+18% tốc hành quân & tiếp tế quân đi ngang)!`);
           } else {
             const breachTag = res.wallBroken ? '💥 VỠ TƯỜNG · ' : '';
             const tierNote = target.tier === 'DO_THANH' ? ' 🏛️ (+15% hồi & +10% công!)' : '';
-            spawnFloat(target.x, target.y - targetR - 14, `${breachTag}🚩 ${attF.baseName} HẠ ${target.short}!${tierNote}`, '#ffe685');
-            pushFeed(`${breachTag}🚩 ${attF.baseName} công phá tường & chiếm ${target.name}!`);
+            spawnFloat(target.x, target.y - targetR - 14, `${breachTag}🚩 ${attF.baseName} HẠ ${target.short}! (+${lootGrain}🌾)${tierNote}`, '#ffe685');
+            pushFeed(`${breachTag}🚩 ${attF.baseName} chiếm ${target.name} & thu được +${lootGrain} lương dự trữ!`);
           }
 
           if (target.huntBuff) {
@@ -2797,8 +2878,11 @@ function updateSimulation(dt) {
       hasNavalDock: hasDock,
     });
     c.onWater = terr.onWater;
-    c.x += (dx / dist) * c.speed * boostMult * terr.speedMult * dt;
-    c.y += (dy / dist) * c.speed * boostMult * terr.speedMult * dt;
+    const cOwnerF = !c.isBandit ? state.factionById[c.ownerId] : null;
+    const grainSpeedMult = cOwnerF ? evaluateGrainStatus(cOwnerF.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN).speedMult : 1;
+    const fromTerrMult = getTerrainTacticalInfo(state.nodeByCode[c.fromCode]?.terrain).marchSpeedMult || 1;
+    c.x += (dx / dist) * c.speed * boostMult * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
+    c.y += (dy / dist) * c.speed * boostMult * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
   }
 
   for (let i = state.convoys.length - 1; i >= 0; i -= 1) {
@@ -2988,6 +3072,10 @@ function syncHud() {
       const isViewerAlly = !viewerFid || f.id === viewerFid || isAllyOwner(f.id, viewerFid);
       const totalTroops = isViewerAlly ? owned.reduce((s, n) => s + Math.floor(n.troops), 0) : '?';
       const totalRegen = isViewerAlly ? owned.reduce((s, n) => s + Number(n.cachedRegen || 0), 0).toFixed(1) : '?';
+      const grainVal = isViewerAlly ? Math.round(f.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN) : '?';
+      const grainNetNum = Number(f.grainNet || 0);
+      const grainNetTxt = isViewerAlly ? `${grainNetNum >= 0 ? '+' : ''}${grainNetNum.toFixed(1)}/s` : '';
+      const grainStatus = evaluateGrainStatus(f.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN);
       const mods = computeFactionModifiers(f, state.nodes);
       const legacy = evaluateRegionLegacyBuffs(f.militaryScore || 0);
       return {
@@ -3004,6 +3092,10 @@ function syncHud() {
         relays: mods.relaysCount,
         totalTroops,
         totalRegen,
+        grain: grainVal,
+        grainNet: grainNetTxt,
+        grainColor: isViewerAlly ? grainStatus.color : '#bca989',
+        grainTitle: isViewerAlly ? `${grainStatus.label}: ${grainStatus.summary}` : 'Ẩn trong sương mù',
         legacyIcons: legacy.active.map((m) => m.icon).join(''),
         items: isViewerAlly ? f.items.map((it) => ({ code: it.code, icon: it.icon, name: it.name })) : [],
         speedBoost: Math.ceil(f.speedBoostTimer || 0),
@@ -3067,10 +3159,18 @@ function syncHud() {
             };
           })
         : [];
+      const terrainInfo = getTerrainTacticalInfo(n.terrain);
+      const nodeGrainRate = computeNodeGrainPerSec(n, cal.season);
       return {
         code: n.code,
         name: n.name,
         tierName: tier.name,
+        terrainIcon: terrainInfo.icon,
+        terrainName: terrainInfo.name,
+        terrainPros: terrainInfo.pros,
+        terrainCons: terrainInfo.cons,
+        grainRate: nodeGrainRate.toFixed(1),
+        grainStore: Math.round(n.grainStore || tier.grainLoot || 18),
         fogHidden: !vis.visible,
         intelNote: vis.reason === 'OVERWHELM_INTEL' ? `👁️ Thám báo áp đảo (${vis.remainingSec}s)` : '',
         regen: vis.visible ? Number(n.cachedRegen || 0).toFixed(1) : '?',
@@ -4328,17 +4428,6 @@ function onPointerMove(e) {
 
   if (isSpectator.value) return;
   const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
-  // Chuột giữa kéo pan bản đồ mọi lúc khi đang phóng to!
-  if (!isTouch && e.button === 1 && zoomLevel.value > 1.01) {
-    panPointerId = e.pointerId;
-    panStartClientX = e.clientX;
-    panStartClientY = e.clientY;
-    panOriginX = camPanX;
-    panOriginY = camPanY;
-    panMoved = false;
-    return;
-  }
-
   const pt = canvasCoords(e);
   const hit = findNodeAt(pt.x, pt.y, isTouch, pt.drawW, pt.z);
   if (!isTouch) hoveredCode = hit?.code || null;
@@ -4389,11 +4478,28 @@ function onPointerDown(e) {
   const pt = canvasCoords(e);
   const hit = findNodeAt(pt.x, pt.y, isTouch, pt.drawW, pt.z);
 
-  // Người Quan Sát (không phải người chơi): thấy 100% không ẩn, chỉ soi thành / zoom / pan bản đồ
+  // Hàm kiểm tra ẤN 3 LẦN LIÊN TIẾP VÀO CÙNG 1 THÀNH (<= 650ms) mới bật thẻ thông tin thành!
+  const registerCityTripleTap = (code) => {
+    const nowTap = performance.now();
+    if (lastNodeTap.code === code && nowTap - lastNodeTap.ts <= 650) {
+      lastNodeTap.count += 1;
+      lastNodeTap.ts = nowTap;
+      if (lastNodeTap.count >= 3) {
+        inspectedCityCode.value = code;
+        lastNodeTap = { code: null, count: 0, ts: 0 };
+        syncHud();
+        return true;
+      }
+    } else {
+      lastNodeTap = { code, count: 1, ts: nowTap };
+    }
+    return false;
+  };
+
+  // Người Quan Sát (không phải người chơi): thấy 100% không ẩn, ấn 3 lần vào thành để mở thẻ chi tiết / zoom / pan
   if (isObserver.value) {
     if (hit) {
-      inspectedCityCode.value = hit.code;
-      syncHud();
+      registerCityTripleTap(hit.code);
     } else {
       inspectedCityCode.value = null;
       if (zoomLevel.value > 1.01) {
@@ -4474,15 +4580,8 @@ function onPointerDown(e) {
       }
 
       cur.focusCode = hit.code;
-      // ẤN 2 LẦN VÀO CÙNG 1 THÀNH (<= 450ms) MỚI HIỆN BẢNG THÔNG TIN THÀNH! (Quơ chuột / chạm 1 lần KHÔNG hiện!)
-      const nowTap = performance.now();
-      if (lastNodeTap.code === hit.code && nowTap - lastNodeTap.ts <= 450) {
-        inspectedCityCode.value = hit.code;
-        lastNodeTap = { code: null, ts: 0 };
-        syncHud();
-      } else {
-        lastNodeTap = { code: hit.code, ts: nowTap };
-      }
+      // CHỈ HIỆN BẢNG THÔNG TIN KHI ẤN ĐỦ 3 LẦN LIÊN TIẾP VÀO CÙNG 1 THÀNH (không hiện dư thừa khi chơi!)
+      registerCityTripleTap(hit.code);
 
       // ĐÃ CHỌN THÀNH NGUỒN -> CHẠM VÀO THÀNH KHÁC LÀ LẬP TỨC XUẤT QUÂN!
       if (cur.sourceCode && cur.sourceCode !== hit.code) {
@@ -4513,7 +4612,7 @@ function onPointerDown(e) {
       }
 
       // Chạm thành địch/trung lập khi chưa chọn thành phe mình
-      showCmdToast('👆 Chạm thành phe mình trước, rồi chạm thành này để đánh (ấn 2 lần để soi thành)');
+      showCmdToast('👆 Chạm thành phe mình trước rồi chạm thành này để đánh (ấn 3 lần để xem thông tin thành)');
       syncHud();
       return;
     }
@@ -4527,7 +4626,6 @@ function onPointerDown(e) {
 
     if (hit && (profile.usesMouseAim || actionId === 'selectSend')) {
       state.cursors[fid].focusCode = hit.code;
-      inspectedCityCode.value = hit.code;
     }
 
     if (mouseCode === 'Mouse2' && !hit && state.cursors[fid]?.sourceCode) {
@@ -4567,17 +4665,6 @@ function onPointerUp(e) {
   resetDragState();
 
   const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
-  // Chuột giữa kéo pan bản đồ mọi lúc khi đang phóng to!
-  if (!isTouch && e.button === 1 && zoomLevel.value > 1.01) {
-    panPointerId = e.pointerId;
-    panStartClientX = e.clientX;
-    panStartClientY = e.clientY;
-    panOriginX = camPanX;
-    panOriginY = camPanY;
-    panMoved = false;
-    return;
-  }
-
   const pt = canvasCoords(e);
   const hit = findNodeAt(pt.x, pt.y, isTouch, pt.drawW, pt.z);
   const cur = state.cursors[fid];
@@ -4587,7 +4674,6 @@ function onPointerUp(e) {
     const ratio = CONQUEST_CONSTANTS.SEND_RATIOS[cur.ratioIdx] || 0.5;
     dispatchMarch(fid, fromCode, hit.code, ratio);
     cur.sourceCode = null;
-    inspectedCityCode.value = hit.code;
     syncHud();
   } else if (!wasDragged && wasAlready) {
     // Chạm lại đúng thành đang chọn -> hủy chọn
@@ -4611,12 +4697,16 @@ function onPointerCancel(e) {
 }
 
 function setTouchRatio(idx) {
+  unlockWarAudio();
   mobileRatioIdx.value = idx;
   const fid = primaryMobileFid.value;
   if (fid && state?.cursors?.[fid]) state.cursors[fid].ratioIdx = idx;
 }
 
 function triggerTouchCmd(cmd, itemIdx = 0) {
+  const now = performance.now();
+  if (now - lastTouchCmdTs < 200) return;
+  lastTouchCmdTs = now;
   unlockWarAudio();
   const fid = primaryMobileFid.value;
   if (!fid || isObserver.value) return;
@@ -4809,6 +4899,7 @@ onBeforeUnmount(() => {
           <span class="f-num f-cities">{{ f.territories }}🏰</span>
           <span class="f-num f-troops"><Swords :size="11" />{{ f.totalTroops }}</span>
           <span class="f-regen">+{{ f.totalRegen }}/s</span>
+          <span class="f-grain" :style="{ color: f.grainColor }" :title="f.grainTitle">🌾{{ f.grain }}<small v-if="f.grainNet">{{ f.grainNet }}</small></span>
           <span v-if="f.bigCities > 0" class="mini-b" title="Đô Thành (+15% hồi, +10% công)">🏛️{{ f.bigCities }}</span>
           <span v-if="f.depots > 0" class="mini-b g" title="Kho Lương (+25% hồi, +10% công)">🌾{{ f.depots }}</span>
           <span v-if="f.relays > 0" class="mini-b c" title="Dịch Trạm (+18% tốc & tiếp tế)">⛺{{ f.relays }}</span>
@@ -4904,6 +4995,9 @@ onBeforeUnmount(() => {
         <span v-if="hud.weather">{{ hud.weather.icon }} <b>{{ hud.weather.name }}</b></span>
         <small v-if="hud.weather">{{ hud.weatherRemaining }}s</small>
         <small v-if="hud.isMaritimeMap" class="sea-tag">⛵Thủy</small>
+        <span v-if="isFullMap && myMobileFactionHud && !isObserver" class="w-grain" :style="{ color: myMobileFactionHud.grainColor }" :title="myMobileFactionHud.grainTitle">
+          · 🌾<b>{{ myMobileFactionHud.grain }}</b><small v-if="myMobileFactionHud.grainNet">({{ myMobileFactionHud.grainNet }})</small>
+        </span>
       </div>
 
       <!-- PHẢN HỒI LỆNH NHANH RÕ RÀNG (HIỆN NGAY TRÊN ĐIỆN THOẠI & PC!) -->
@@ -4944,7 +5038,7 @@ onBeforeUnmount(() => {
           <div v-for="f in hud.factions" :key="f.id" class="fd-row" :class="{ dead: f.eliminated }" :style="{ '--fc': f.color }">
             <div class="fd-top">
               <b class="fd-name"><i /> {{ f.shortName }} <small>({{ f.teamLabel ? `${f.teamLabel}·` : '' }}{{ f.tag }})</small></b>
-              <span class="fd-stats">{{ f.territories }}🏰 · ⚔️{{ f.totalTroops }} · <b>+{{ f.totalRegen }}/s</b></span>
+              <span class="fd-stats">{{ f.territories }}🏰 · ⚔️{{ f.totalTroops }} · <b>+{{ f.totalRegen }}/s</b> · <span :style="{ color: f.grainColor }">🌾{{ f.grain }}</span></span>
             </div>
             <div v-if="!f.isAi && !f.eliminated" class="fd-actions">
               <button v-for="(it, iIdx) in f.items" :key="`${it.code}-${iIdx}`" class="item-btn" @click="triggerControlAction(f.id, 'useItem', iIdx)">{{ it.icon }} {{ it.name }}</button>
@@ -4965,7 +5059,7 @@ onBeforeUnmount(() => {
 
       <div v-if="bannerText" class="stage-banner">{{ bannerText }}</div>
 
-      <!-- THẺ SOI THÀNH & TƯỚNG CHIẾN THUẬT (CHỈ HIỆN KHI ẤN 2 LẦN VÀO THÀNH, CÓ NÚT ✕ TẮT!) -->
+      <!-- THẺ SOI THÀNH & ĐỊA HÌNH · LƯƠNG THỰC · TƯỚNG (CHỈ HIỆN KHI ẤN 3 LẦN LIÊN TIẾP VÀO THÀNH, CÓ NÚT ✕ TẮT!) -->
       <aside v-if="hud.inspectedNode" class="node-intel-card" :style="{ '--nc': hud.inspectedNode.ownerColor }" @pointerdown.stop>
         <div class="nic-head">
           <div class="nic-title">
@@ -4974,9 +5068,17 @@ onBeforeUnmount(() => {
           </div>
           <span class="nic-wall">🧱{{ hud.inspectedNode.wallHp }}/{{ hud.inspectedNode.wallMaxHp }}</span>
           <span class="nic-tr">⚔️{{ hud.inspectedNode.troops }}</span>
-          <button class="close-x-btn" tabindex="-1" aria-label="Đóng thông tin thành" @pointerdown.stop @click.stop.prevent="closeInspectedNode">
+          <button class="close-x-btn" tabindex="-1" aria-label="Đóng thông tin thành" @pointerdown.stop.prevent="closeInspectedNode" @click.stop.prevent>
             <X :size="15" />
           </button>
+        </div>
+        <div class="nic-terrain">
+          <div class="nic-t-row">
+            <b>{{ hud.inspectedNode.terrainIcon }} {{ hud.inspectedNode.terrainName }}</b>
+            <span class="nic-grain">🌾 +{{ hud.inspectedNode.grainRate }}/s · Kho: {{ hud.inspectedNode.grainStore }}</span>
+          </div>
+          <p class="nic-pros">🟢 {{ hud.inspectedNode.terrainPros }}</p>
+          <p class="nic-cons">🔴 {{ hud.inspectedNode.terrainCons }}</p>
         </div>
         <p v-if="hud.inspectedNode.fogHidden" class="nic-fog">🌫️ Đang trong Sương Mù Chiến Tranh — cử quân lại gần, đặt Mai Phục kề cạnh, hoặc chờ Thám Báo khi địch áp đảo ≥1.5× để biết quân số!</p>
         <p v-else-if="hud.inspectedNode.intelNote" class="nic-intel">{{ hud.inspectedNode.intelNote }}</p>
@@ -5016,7 +5118,7 @@ onBeforeUnmount(() => {
       </aside>
     </div>
 
-    <!-- THANH ĐIỀU KHIỂN CẢM ỨNG ĐỘC LẬP NGOÀI CANVAS (Z-INDEX 40, KHÔNG BỊ CANVAS HAY SCROLL NUỐT CLICK TRÊN IPHONE!) -->
+    <!-- THANH ĐIỀU KHIỂN CẢM ỨNG ĐỘC LẬP NGOÀI CANVAS (KÍCH HOẠT TỨC THÌ NGAY @pointerdown, ZERO ĐƠ TRÊN IPHONE!) -->
     <div v-if="showTouchDock && !isObserver && primaryMobileFid && !matchEnded && !hideFloatingChrome" class="touch-dock-float" @pointerdown.stop @touchstart.stop>
       <div class="ratio-dock">
         <button
@@ -5024,27 +5126,27 @@ onBeforeUnmount(() => {
           :key="r"
           type="button"
           :class="{ active: mobileRatioIdx === idx }"
-          @pointerdown.stop
-          @click.stop.prevent="setTouchRatio(idx)"
+          @pointerdown.stop.prevent="setTouchRatio(idx)"
+          @click.stop.prevent
         >{{ Math.round(r * 100) }}%</button>
       </div>
       <div class="cmd-dock">
-        <button type="button" @pointerdown.stop @click.stop.prevent="triggerTouchCmd('massRally')" title="Dồn quân tổng lực từ các thành kề">⚔️Dồn</button>
-        <button type="button" :class="{ active: ambushPlaceMode }" @pointerdown.stop @click.stop.prevent="toggleAmbushMode" title="Cử đạo quân Mai Phục ẩn nấp giữa đường">🥷Phục</button>
-        <button type="button" @pointerdown.stop @click.stop.prevent="triggerTouchCmd('deployGeneral')" title="Điều Tướng trấn thủ thành đang chọn">🎖️Tướng</button>
-        <button type="button" @pointerdown.stop @click.stop.prevent="triggerTouchCmd('buildRoad')" title="Công binh mở đường mới giữa 2 thành">🛤️Đường</button>
-        <button type="button" @pointerdown.stop @click.stop.prevent="triggerTouchCmd('buildCamp')" title="Lập Doanh Trại Tạm có Cung Thủ">🏕️Trại</button>
-        <button type="button" @pointerdown.stop @click.stop.prevent="triggerTouchCmd('buildCannon')" title="Đặt Pháo Mai Phục dọc đường">💣Pháo</button>
+        <button type="button" @pointerdown.stop.prevent="triggerTouchCmd('massRally')" @click.stop.prevent title="Dồn quân tổng lực từ các thành kề">⚔️Dồn</button>
+        <button type="button" :class="{ active: ambushPlaceMode }" @pointerdown.stop.prevent="toggleAmbushMode" @click.stop.prevent title="Cử đạo quân Mai Phục ẩn nấp giữa đường">🥷Phục</button>
+        <button type="button" @pointerdown.stop.prevent="triggerTouchCmd('deployGeneral')" @click.stop.prevent title="Điều Tướng trấn thủ thành đang chọn">🎖️Tướng</button>
+        <button type="button" @pointerdown.stop.prevent="triggerTouchCmd('buildRoad')" @click.stop.prevent title="Công binh mở đường mới giữa 2 thành">🛤️Đường</button>
+        <button type="button" @pointerdown.stop.prevent="triggerTouchCmd('buildCamp')" @click.stop.prevent title="Lập Doanh Trại Tạm có Cung Thủ">🏕️Trại</button>
+        <button type="button" @pointerdown.stop.prevent="triggerTouchCmd('buildCannon')" @click.stop.prevent title="Đặt Pháo Mai Phục dọc đường">💣Pháo</button>
         <button
           type="button"
           :class="{ active: (myMobileFactionHud?.items?.length || 0) > 0 }"
-          @pointerdown.stop
-          @click.stop.prevent="triggerTouchCmd('useItem', 0)"
+          @pointerdown.stop.prevent="triggerTouchCmd('useItem', 0)"
+          @click.stop.prevent
           title="Dùng vật phẩm (🚧 Cự Mã chặn đường / 🔥 Hỏa Công / 📯 Thần Tốc)"
         >
           {{ myMobileFactionHud?.items?.[0] ? `${myMobileFactionHud.items[0].icon}${myMobileFactionHud.items.length > 1 ? `(${myMobileFactionHud.items.length})` : 'Dùng'}` : '🚧Đồ' }}
         </button>
-        <button type="button" class="dock-close" title="Ẩn thanh lệnh" @pointerdown.stop @click.stop.prevent="showTouchDock = false"><X :size="14" /></button>
+        <button type="button" class="dock-close" title="Ẩn thanh lệnh" @pointerdown.stop.prevent="showTouchDock = false" @click.stop.prevent><X :size="14" /></button>
       </div>
     </div>
 
@@ -5093,12 +5195,12 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <div class="help-traits">
-          <span><b>🛤️ Công Binh Mở Đường:</b> Chọn thành nguồn → trỏ điểm chưa nối (≤820px) → cử ~20 công binh mở Sạn Đạo mới (3.5s) để bọc hậu hoặc né Cự Mã!</span>
-          <span><b>🏕️ Doanh Trại Dã Chiến:</b> Tốn ~28 quân lập căn cứ 95s (+22% thủ, 🏹 Cung thủ bắn địch tầm gần 195px, tiếp tế +10%); hết hạn tự rút quân an toàn!</span>
-          <span><b>💣 Pháo Mai Phục Dọc Đường:</b> Tốn ~22 quân đặt ụ Pháo ẩn bên rìa quan đạo (tối đa 2 ụ/phe, 75s, tầm xa 330px bắn nổ lan 72px); địch áp sát có thể đánh phá ụ!</span>
-          <span><b>🗺️ 6 Sinh Cảnh Tam Quốc:</b> Mỗi vùng mang địa hình &amp; thời tiết thật cùng buff chiến thuật riêng!</span>
-          <span><b>♾️ Quân Vô Hạn &amp; 🏴 Sơn Tặc:</b> Tích quân không giới hạn; dẹp Trại Sơn Tặc thưởng +18 quân, +35 điểm QĐ &amp; rơi Vật phẩm (🚧/🔥/📯)!</span>
-          <span><b>🌾 Kho Lương &amp; ⛺ Dịch Trạm:</b> Kho Lương (+25% hồi lính, +10% công); Dịch Trạm (+18% tốc &amp; tiếp tế +15% quân dọc đường)!</span>
+          <span><b>👆 Soi Thông Tin Thành (Ấn 3 Lần):</b> Ấn liên tiếp 3 lần vào thành để xem Địa hình, Lương thực &amp; Võ tướng — không còn bị bật bảng làm phiền khi điều quân!</span>
+          <span><b>🌾 Kinh Tế Lương Thực Trường Kỳ:</b> Đại quân tiêu hao lương mỗi giây (nặng hơn mùa Đông/Sa Mạc). Hãy chiếm <b>🌾 Cánh Đồng</b>, <b>🐄 Trại Chăn Nuôi</b>, <b>🐟 Bãi Đánh Cá</b> (bất chấp mùa Đông!), <b>🦌 Rừng Săn</b> (-20% phí công binh) để nuôi quân! Dư lương ≥140 tăng tốc &amp; công; cạn lương tụt sức chiến đấu!</span>
+          <span><b>⛰️ Ưu/Nhược 7 Địa Hình:</b> Núi (+30% thủ, +22% tầm pháo nhưng đi chậm &amp; ít lương), Đồng Bằng (+15% tốc &amp; +35% lương nhưng dễ công), Rừng (+22% mai phục, -18% pháo), Sông/Biển (+25% thủy sản &amp; dễ bán độ nhi kích), Đồi &amp; Sa Mạc!</span>
+          <span><b>🛤️ Công Binh Mở Đường:</b> Chọn thành nguồn → trỏ điểm chưa nối (≤1450px) → cử công binh mở Sạn Đạo mới để bọc hậu hoặc né Cự Mã!</span>
+          <span><b>🏕️ Doanh Trại &amp; 💣 Pháo Mai Phục:</b> Trại tạm có Cung Thủ tầm gần; Pháo Mai Phục dọc đường tầm xa bắn nổ lan!</span>
+          <span><b>♾️ Quân Vô Hạn &amp; 🏴 Sơn Tặc:</b> Tích quân không giới hạn; dẹp Trại Sơn Tặc thưởng +18 quân, cướp lương dự trữ &amp; rơi Vật phẩm (🚧/🔥/📯)!</span>
           <span><b>🏅 Buff Lịch Sử:</b> {{ REGION_LEGACY_MILESTONES.map((m) => `${m.icon}${m.name}`).join(' · ') }}.</span>
         </div>
       </div>
@@ -5175,6 +5277,16 @@ onBeforeUnmount(() => {
 .f-cities{min-width:38px}
 .f-troops{min-width:56px}
 .f-regen{color:#ffe28a;font-weight:800;min-width:58px;text-align:right;font-variant-numeric:tabular-nums;flex-shrink:0}
+.f-grain{display:inline-flex;align-items:center;gap:2px;font-weight:800;font-size:.76rem;padding:1px 5px;border-radius:5px;background:rgba(20,30,18,.82);border:1px solid rgba(130,180,95,.38);font-variant-numeric:tabular-nums;flex-shrink:0}
+.f-grain small{font-size:.66rem;opacity:.9;margin-left:1px}
+.w-grain{display:inline-flex;align-items:center;gap:2px;font-weight:800;white-space:nowrap}
+.w-grain small{font-size:.66rem;opacity:.92}
+.nic-terrain{padding:5px 7px;border-radius:7px;background:rgba(30,24,16,.88);border:1px solid #4c3e2a;display:grid;gap:2px}
+.nic-t-row{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.73rem;color:#ffe6a3}
+.nic-grain{color:#9cf7b8;font-weight:800;font-size:.71rem;white-space:nowrap}
+.nic-pros,.nic-cons{margin:0;font-size:.68rem;line-height:1.28}
+.nic-pros{color:#a8f7c0}
+.nic-cons{color:#ffb8a8}
 .mini-b{padding:1px 4px;border-radius:4px;background:#322611;border:1px solid #8a6b32;color:#ffe494;font-size:.66rem;font-weight:700;font-variant-numeric:tabular-nums}
 .mini-b.g{background:#153020;border-color:#4b9968;color:#9ef5bc}
 .mini-b.c{background:#122938;border-color:#4588b3;color:#9ce0ff}

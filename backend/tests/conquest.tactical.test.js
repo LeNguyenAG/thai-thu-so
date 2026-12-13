@@ -7,14 +7,20 @@ import {
   CONQUEST_CONSTANTS,
   CONQUEST_WEATHER_EVENTS,
   FOG_OF_WAR_RULES,
+  GRAIN_LOGISTICS_RULES,
+  TERRAIN_TACTICAL_RULES,
   buildCityTheaterGraph,
   buildTacticalTerrainFeatures,
   canDeployAmbushSquad,
   computeBattleCalendar,
+  computeFactionGrainBalance,
   computeFactionModifiers,
+  computeNodeGrainPerSec,
   computePointTerrainEffect,
   computeShiftedRiverPoints,
+  evaluateGrainStatus,
   evaluateNodeVisibility,
+  getTerrainTacticalInfo,
   resolveMaritimeProfile,
   rollNextWeather,
 } from '../../frontend/src/data/conquestEngine.js';
@@ -282,4 +288,79 @@ test('Địa hình cố định đồng bộ bản đồ chính, tên thành ngu
     assert.notEqual(w.code, 'NUOC_LEN');
     assert.notEqual(w.code, 'NUOC_RONG');
   }
+});
+
+test('Ưu/Nhược 7 Địa Hình (Núi, Đồng Bằng, Rừng, Sông, Đồi, Sa Mạc, Biển) & Kinh Tế Lương Thực Trường Kỳ (Cánh Đồng, Trại Chăn, Bãi Cá, Rừng Săn)', () => {
+  // 1. Ưu/nhược điểm rõ rệt giữa Núi, Đồng Bằng và Rừng
+  const nui = getTerrainTacticalInfo('NUI');
+  const dongBang = getTerrainTacticalInfo('DONG_BANG');
+  const rung = getTerrainTacticalInfo('RUNG');
+  assert.ok(Object.keys(TERRAIN_TACTICAL_RULES).length >= 7);
+  assert.ok(nui.defenseBonus > dongBang.defenseBonus, 'Núi phải thủ cao hơn Đồng Bằng');
+  assert.ok(nui.marchSpeedMult < dongBang.marchSpeedMult, 'Núi hành quân chậm hơn Đồng Bằng');
+  assert.ok(dongBang.grainYieldMult > nui.grainYieldMult, 'Đồng Bằng sản xuất lương nhiều hơn Núi');
+  assert.ok(rung.ambushBonus >= 0.2, 'Rừng phải tăng mạnh sát thương Mai Phục');
+
+  // 2. Kinh tế lương thực & 4 ngưỡng trạng thái
+  const surplus = evaluateGrainStatus(260);
+  const low = evaluateGrainStatus(30);
+  const starve = evaluateGrainStatus(0);
+  assert.equal(surplus.code, 'DU_LUONG');
+  assert.ok(surplus.regenMult > 1 && surplus.attackMult > 1 && surplus.speedMult > 1);
+  assert.equal(low.code, 'THIEU_LUONG');
+  assert.ok(low.regenMult < 1 && low.attackMult < 1);
+  assert.equal(starve.code, 'CAN_KIET');
+  assert.ok(starve.regenMult < low.regenMult && starve.speedMult < 0.85);
+
+  // 3. Bãi Đánh Cá miễn nhiễm mùa Đông, còn Cánh Đồng giảm sản lượng mùa Đông
+  const fieldNode = { code: 'F1', ownerId: 'F1', tier: 'CANH_DONG', terrain: 'DONG_BANG', troops: 20 };
+  const fishNode = { code: 'F2', ownerId: 'F1', tier: 'BAI_CA', terrain: 'SONG', troops: 20 };
+  const summerSeason = { code: 'HA', grainMult: 1.0, upkeepMult: 1.0 };
+  const winterSeason = { code: 'DONG', grainMult: 0.65, upkeepMult: 1.3 };
+  assert.ok(computeNodeGrainPerSec(fieldNode, winterSeason) < computeNodeGrainPerSec(fieldNode, summerSeason));
+  assert.equal(computeNodeGrainPerSec(fishNode, winterSeason), computeNodeGrainPerSec(fishNode, summerSeason), 'Bãi Đánh Cá phải bất chấp mùa Đông!');
+
+  // 4. Cán cân lương thực: Đại quân không có vùng lương sẽ âm lương; chiếm đủ Cánh Đồng/Trại Chăn/Bãi Cá sẽ dương lương!
+  const faction = { id: 'F1', grain: GRAIN_LOGISTICS_RULES.INITIAL_GRAIN };
+  const hungryNodes = [{ code: 'C1', ownerId: 'F1', tier: 'DO_THANH', terrain: 'NUI', troops: 180 }];
+  const richNodes = [
+    ...hungryNodes,
+    { code: 'P1', ownerId: 'F1', tier: 'CANH_DONG', terrain: 'DONG_BANG', troops: 25 },
+    { code: 'P2', ownerId: 'F1', tier: 'TRAI_CHAN_NUOI', terrain: 'DONG_BANG', troops: 20 },
+    { code: 'P3', ownerId: 'F1', tier: 'BAI_CA', terrain: 'SONG', troops: 20 },
+    { code: 'P4', ownerId: 'F1', tier: 'RUNG_SAN', terrain: 'RUNG', troops: 20 },
+  ];
+  const balHungry = computeFactionGrainBalance(faction, hungryNodes, [], winterSeason);
+  const balRich = computeFactionGrainBalance(faction, richNodes, [], winterSeason);
+  assert.ok(balHungry.netPerSec < 0, 'Đại quân 180 lính không chiếm vùng lương phải bị hao hụt lương mùa Đông');
+  assert.ok(balRich.netPerSec > balHungry.netPerSec + 8, 'Chiếm đủ 4 điểm lương thực phải tăng mạnh sản lượng lương/s');
+
+  // 5. Bản đồ tự sinh các điểm tài nguyên chiến lược theo ngữ cảnh (Cánh Đồng, Trại Chăn, Rừng Săn & Bãi Cá ở vùng có sông)
+  const testRegions = {
+    KY_CHAU: {
+      code: 'KY_CHAU', name: 'Ký Châu', short: 'KÝ',
+      cities: [
+        { id: 1, code: 'NGHIEP', ten: 'Nghiệp Thành', toaDoX: 66, toaDoY: 57, capDoThanh: 6, danSo: 22000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+        { id: 2, code: 'NAM_BI', ten: 'Nam Bì', toaDoX: 74, toaDoY: 66, capDoThanh: 4, danSo: 13000, loaiDiaHinh: 'SONG', isCapital: false },
+      ],
+    },
+    TU_LE: {
+      code: 'TU_LE', name: 'Tư Lệ', short: 'TƯ LỆ',
+      cities: [
+        { id: 4, code: 'LAC_DUONG', ten: 'Lạc Dương', toaDoX: 55, toaDoY: 54, capDoThanh: 7, danSo: 28000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+      ],
+    },
+  };
+  const g = buildCityTheaterGraph(
+    [
+      { id: 'F1', regionCode: 'KY_CHAU', regionName: 'Ký Châu', name: 'Ký Châu', color: '#864fc4' },
+      { id: 'F2', regionCode: 'TU_LE', regionName: 'Tư Lệ', name: 'Tư Lệ', color: '#b23f83' },
+    ],
+    testRegions
+  );
+  assert.ok(g.nodes.some((n) => n.tier === 'CANH_DONG'), 'Phải có Cánh Đồng Lúa để chiếm lương');
+  assert.ok(g.nodes.some((n) => n.tier === 'TRAI_CHAN_NUOI'), 'Phải có Trại Chăn Nuôi');
+  assert.ok(g.nodes.some((n) => n.tier === 'BAI_CA'), 'Chiến trường có Hoàng Hà phải có Bãi Đánh Cá');
+  assert.ok(g.nodes.some((n) => n.tier === 'RUNG_SAN'), 'Phải có Rừng Săn Bắn');
+  assert.ok(g.nodes.every((n) => Number.isFinite(n.grainStore) && n.grainStore > 0), 'Mọi thành & điểm tài nguyên phải có kho lương dự trữ để chiếm/cướp');
 });

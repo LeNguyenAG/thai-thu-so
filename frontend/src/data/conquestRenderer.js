@@ -458,24 +458,26 @@ export function drawMarchingSoldiers(ctx, c, elapsed, boosted) {
     drawGeneralUnit(ctx, c.general, cx + ux * 16, cy + uy * 16, ux, uy, c.color, elapsed, 1.28, true);
   }
 
-  // Cờ Chiến Tam Quốc bay phấp phới
-  const flagX = cx - ux * (c.general ? 10 : 2);
-  const flagY = cy - uy * (c.general ? 10 : 2);
-  const w1 = Math.sin(elapsed * 11 + c.phase) * 4.5;
-  const w2 = Math.cos(elapsed * 11 + c.phase) * 3.5;
-  ctx.strokeStyle = '#f2d180';
-  ctx.lineWidth = 3.2;
-  ctx.beginPath(); ctx.moveTo(flagX, flagY + 2); ctx.lineTo(flagX, flagY - 38); ctx.stroke();
+  // Cờ Chiến Tam Quốc TO RÕ, bay phấp phới dễ phân biệt phe!
+  const flagX = cx - ux * (c.general ? 12 : 3);
+  const flagY = cy - uy * (c.general ? 12 : 3);
+  const w1 = Math.sin(elapsed * 11 + c.phase) * 5.5;
+  const w2 = Math.cos(elapsed * 11 + c.phase) * 4.2;
+  ctx.strokeStyle = '#ffe085';
+  ctx.lineWidth = 3.8;
+  ctx.beginPath(); ctx.moveTo(flagX, flagY + 4); ctx.lineTo(flagX, flagY - 48); ctx.stroke();
+  ctx.fillStyle = '#fff0a8';
+  ctx.beginPath(); ctx.arc(flagX, flagY - 50, 3.6, 0, Math.PI * 2); ctx.fill();
 
   ctx.fillStyle = c.color;
-  ctx.strokeStyle = '#fff0b8';
-  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#fff2be';
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.moveTo(flagX, flagY - 38);
-  ctx.quadraticCurveTo(flagX + 15, flagY - 36 + w1, flagX + 28, flagY - 30 + w2);
-  ctx.lineTo(flagX + 22, flagY - 24 + w1 * 0.4);
-  ctx.lineTo(flagX + 27, flagY - 18 + w2);
-  ctx.quadraticCurveTo(flagX + 14, flagY - 16 + w1 * 0.6, flagX, flagY - 18);
+  ctx.moveTo(flagX, flagY - 48);
+  ctx.quadraticCurveTo(flagX + 20, flagY - 46 + w1, flagX + 38, flagY - 38 + w2);
+  ctx.lineTo(flagX + 30, flagY - 30 + w1 * 0.4);
+  ctx.lineTo(flagX + 37, flagY - 21 + w2);
+  ctx.quadraticCurveTo(flagX + 19, flagY - 19 + w1 * 0.6, flagX, flagY - 22);
   ctx.closePath();
   ctx.fill(); ctx.stroke();
 
@@ -534,121 +536,161 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
     ctx.fillText(`${node.huntBuff.icon} ${node.huntBuff.name}`, x, y - r - 48);
   }
 
-  // Bóng đổ nền thành lớn chạm đất
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+  // Bóng đổ nền thành lớn & Vòng hào lãnh địa màu phe sắc nét (nhìn phát nhận ra phe ngay!)
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.56)';
   ctx.beginPath();
-  ctx.ellipse(x + 6, y + 14, r * 1.15, r * 0.72, 0, 0, Math.PI * 2);
+  ctx.ellipse(x + 6, y + 16, r * 1.24, r * 0.8, 0, 0, Math.PI * 2);
   ctx.fill();
+  if (faction) {
+    ctx.strokeStyle = faction.color;
+    ctx.lineWidth = node.tier === 'DO_THANH' ? 6 : 4.5;
+    ctx.globalAlpha = 0.72;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 12, r * 1.18, r * 0.78, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
 
   // Viền cảnh báo giao tranh khi thành bị công phá
   if (node.burnTimer > 0) {
     const glow = 0.25 + Math.abs(Math.sin(elapsed * 12)) * 0.35;
     ctx.strokeStyle = `rgba(255, 88, 32, ${glow})`;
-    ctx.lineWidth = 6;
-    ctx.strokeRect(x - r - 8, y - r * 0.85 - 8, (r + 8) * 2, (r * 0.85 + 8) * 2);
+    ctx.lineWidth = 7;
+    ctx.strokeRect(x - r - 10, y - r * 0.88 - 10, (r + 10) * 2, (r * 0.88 + 10) * 2);
   }
 
-  // === VẼ KIẾN TRÚC TỪNG LOẠI THÀNH TRÌ / CÔNG TRÌNH ===
+  // === VẼ KIẾN TRÚC TỪNG LOẠI THÀNH TRÌ / CÔNG TRÌNH / ĐỊA ĐIỂM TÀI NGUYÊN ===
   if (node.tier === 'DO_THANH') {
-    // HOÀNG THÀNH TAM TẦNG: Tường ngoại đá rộng + 4 chòi góc + Cổng vòm + Đại Điện 2 tầng mái cong!
-    const w = r * 1.88;
-    const h = r * 1.38;
-    // Tường ngoại đá khối
+    // HOÀNG THÀNH TAM TẦNG: Hào đá + Tường ngoại uy nghi + 4 chòi góc mái đao cong + Cổng vòm đèn lồng + Đại Điện 2 tầng!
+    const w = r * 1.94;
+    const h = r * 1.44;
+    ctx.fillStyle = '#241e18';
+    ctx.fillRect(x - w / 2 - 5, y - h / 2 - 5, w + 10, h + 10);
     ctx.fillStyle = stoneCol;
-    ctx.strokeStyle = '#d4aa52';
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = '#e5be60';
+    ctx.lineWidth = 4;
     ctx.fillRect(x - w / 2, y - h / 2, w, h);
     ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    // Sân lát đá nội thành
+    ctx.fillStyle = 'rgba(20, 16, 12, 0.35)';
+    ctx.fillRect(x - w * 0.38, y - h * 0.36, w * 0.76, h * 0.72);
 
-    // Hàng lỗ châu mai mặt tường trên & dưới
+    // Hàng lỗ châu mai 4 mặt tường
     ctx.fillStyle = stoneLit;
-    for (let mx = -w / 2 + 6; mx < w / 2 - 12; mx += 16) {
-      ctx.fillRect(x + mx, y - h / 2 - 5, 10, 7);
-      ctx.fillRect(x + mx, y + h / 2 - 2, 10, 6);
+    for (let mx = -w / 2 + 8; mx < w / 2 - 14; mx += 18) {
+      ctx.fillRect(x + mx, y - h / 2 - 6, 11, 8);
+      ctx.fillRect(x + mx, y + h / 2 - 2, 11, 7);
     }
 
-    // 4 chòi canh góc mái ngói cong màu phe
+    // 4 chòi canh góc mái ngói đao cong màu phe
     const corners = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
     for (const [cxS, cyS] of corners) {
       const tx = x + cxS * (w / 2 - 2);
       const ty = y + cyS * (h / 2 - 2);
       ctx.fillStyle = '#2d2620';
-      ctx.fillRect(tx - 11, ty - 11, 22, 22);
-      ctx.fillStyle = roofCol;
-      ctx.strokeStyle = '#ffe599';
+      ctx.strokeStyle = '#c49b4a';
       ctx.lineWidth = 2;
+      ctx.fillRect(tx - 14, ty - 14, 28, 28);
+      ctx.strokeRect(tx - 14, ty - 14, 28, 28);
+      ctx.fillStyle = roofCol;
+      ctx.strokeStyle = '#ffea9e';
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(tx - 15, ty + 2);
-      ctx.lineTo(tx, ty - 15);
-      ctx.lineTo(tx + 15, ty + 2);
+      ctx.moveTo(tx - 21, ty + 3);
+      ctx.quadraticCurveTo(tx - 8, ty - 5, tx, ty - 20);
+      ctx.quadraticCurveTo(tx + 8, ty - 5, tx + 21, ty + 3);
       ctx.closePath();
       ctx.fill(); ctx.stroke();
     }
 
-    // Đại Điện 2 tầng mái cong Hoàng Đô ở trung tâm
+    // Đại Điện 2 tầng mái cong đầu đao Hoàng Đô ở trung tâm
     ctx.fillStyle = '#291e14';
-    ctx.fillRect(x - 36, y - 20, 72, 42);
-    // Mái tầng 1
+    ctx.strokeStyle = '#c9a050';
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 44, y - 24, 88, 50);
+    ctx.strokeRect(x - 44, y - 24, 88, 50);
+    // Mái tầng 1 đầu đao cong
     ctx.fillStyle = roofCol;
-    ctx.strokeStyle = '#ffd96b';
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.moveTo(x - 48, y + 6);
-    ctx.lineTo(x - 34, y - 16);
-    ctx.lineTo(x + 34, y - 16);
-    ctx.lineTo(x + 48, y + 6);
-    ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    // Mái tầng 2 (nóc cong đầu đao!)
-    ctx.fillStyle = roofCol;
-    ctx.beginPath();
-    ctx.moveTo(x - 36, y - 12);
-    ctx.lineTo(x - 20, y - 34);
-    ctx.lineTo(x + 20, y - 34);
-    ctx.lineTo(x + 36, y - 12);
-    ctx.closePath();
-    ctx.fill(); ctx.stroke();
-    // Đỉnh nóc vàng
-    ctx.fillStyle = '#ffe578';
-    ctx.fillRect(x - 20, y - 37, 40, 4);
-
-    // Cổng vòm thành phía trước
-    ctx.fillStyle = '#18110b';
-    ctx.strokeStyle = '#d9b566';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(x, y + h / 2, 14, Math.PI, Math.PI * 2);
-    ctx.fill(); ctx.stroke();
-  } else if (node.tier === 'TRONG_TRAN') {
-    // TRỌNG TRẤN: Thành lũy đá kiên cố + 2 chòi canh + lầu mái cong màu phe
-    const w = r * 1.76;
-    const h = r * 1.3;
-    ctx.fillStyle = stoneCol;
-    ctx.strokeStyle = '#d4b46c';
+    ctx.strokeStyle = '#ffe078';
     ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x - 62, y + 8);
+    ctx.quadraticCurveTo(x - 44, y - 4, x - 38, y - 20);
+    ctx.lineTo(x + 38, y - 20);
+    ctx.quadraticCurveTo(x + 44, y - 4, x + 62, y + 8);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Mái tầng 2 uy nghi
+    ctx.beginPath();
+    ctx.moveTo(x - 46, y - 15);
+    ctx.quadraticCurveTo(x - 28, y - 24, x - 22, y - 42);
+    ctx.lineTo(x + 22, y - 42);
+    ctx.quadraticCurveTo(x + 28, y - 24, x + 46, y - 15);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    // Đỉnh nóc vàng rực + 2 đầu rồng vàng
+    ctx.fillStyle = '#ffe985';
+    ctx.fillRect(x - 24, y - 46, 48, 5);
+
+    // Cổng vòm thành phía trước + 2 đèn lồng đỏ ấm!
+    ctx.fillStyle = '#18110b';
+    ctx.strokeStyle = '#e5be60';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(x, y + h / 2, 18, Math.PI, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ff9d3b';
+    ctx.beginPath(); ctx.arc(x - 22, y + h / 2 - 6, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x + 22, y + h / 2 - 6, 4.5, 0, Math.PI * 2); ctx.fill();
+  } else if (node.tier === 'TRONG_TRAN') {
+    // TRỌNG TRẤN: Thành lũy đá kiên cố + 2 tháp canh sườn + lầu mái đao cong màu phe + đèn cổng
+    const w = r * 1.84;
+    const h = r * 1.36;
+    ctx.fillStyle = stoneCol;
+    ctx.strokeStyle = '#deb968';
+    ctx.lineWidth = 3.4;
     ctx.fillRect(x - w / 2, y - h / 2, w, h);
     ctx.strokeRect(x - w / 2, y - h / 2, w, h);
 
     ctx.fillStyle = stoneLit;
-    for (let mx = -w / 2 + 5; mx < w / 2 - 10; mx += 15) {
-      ctx.fillRect(x + mx, y - h / 2 - 4, 9, 6);
+    for (let mx = -w / 2 + 6; mx < w / 2 - 12; mx += 17) {
+      ctx.fillRect(x + mx, y - h / 2 - 5, 10, 7);
     }
-    // Lầu gác trung tâm mái cong
+    // 2 chòi canh sườn trái/phải
+    for (const s of [-1, 1]) {
+      const tx = x + s * (w * 0.45);
+      ctx.fillStyle = '#2f271f';
+      ctx.fillRect(tx - 11, y - h * 0.55, 22, 24);
+      ctx.fillStyle = roofCol;
+      ctx.strokeStyle = '#ffebb5';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(tx - 16, y - h * 0.42);
+      ctx.lineTo(tx, y - h * 0.68);
+      ctx.lineTo(tx + 16, y - h * 0.42);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    }
+    // Lầu gác trung tâm mái đao cong
     ctx.fillStyle = '#292017';
-    ctx.fillRect(x - 26, y - 14, 52, 30);
+    ctx.fillRect(x - 32, y - 16, 64, 34);
     ctx.fillStyle = roofCol;
     ctx.strokeStyle = '#ffebb5';
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.moveTo(x - 36, y + 4);
-    ctx.lineTo(x - 22, y - 24);
-    ctx.lineTo(x + 22, y - 24);
-    ctx.lineTo(x + 36, y + 4);
+    ctx.moveTo(x - 46, y + 6);
+    ctx.quadraticCurveTo(x - 30, y - 6, x - 24, y - 30);
+    ctx.lineTo(x + 24, y - 30);
+    ctx.quadraticCurveTo(x + 30, y - 6, x + 46, y + 6);
     ctx.closePath();
     ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#ffe585';
+    ctx.fillRect(x - 24, y - 33, 48, 4);
     // Cổng vòm
     ctx.fillStyle = '#18110b';
-    ctx.beginPath(); ctx.arc(x, y + h / 2, 11, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#d4b46c';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y + h / 2, 14, Math.PI, Math.PI * 2); ctx.fill(); ctx.stroke();
   } else if (node.tier === 'QUAN_AI_BIEN') {
     // QUAN ẢI BIÊN GIỚI (Hổ Lao Quan): 2 tháp pháo đài đá cao nối bởi tường thành + cổng sắt!
     const w = r * 1.85;
@@ -833,40 +875,117 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
     ctx.moveTo(x - 26, y + 12); ctx.lineTo(x, y - 22); ctx.lineTo(x + 26, y + 12);
     ctx.closePath();
     ctx.fill(); ctx.stroke();
+  } else if (node.tier === 'CANH_DONG') {
+    // CÁNH ĐỒNG LÚA VÀNG: Ruộng bậc thang lúa chín vàng rực + chòi canh nông!
+    const w = r * 1.92;
+    const h = r * 1.32;
+    ctx.fillStyle = '#6b5c22';
+    ctx.strokeStyle = '#f5d76e';
+    ctx.lineWidth = 3.2;
+    ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    ctx.fillStyle = '#c9a63a';
+    for (let row = -2; row <= 2; row += 1) {
+      ctx.fillRect(x - w * 0.44, y + row * 14 - 4, w * 0.88, 7);
+    }
+    ctx.fillStyle = roofCol;
+    ctx.strokeStyle = '#fff0a8';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 26, y + 4); ctx.lineTo(x, y - 26); ctx.lineTo(x + 26, y + 4);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  } else if (node.tier === 'TRAI_CHAN_NUOI') {
+    // TRẠI CHĂN NUÔI / MỤC TRƯỜNG: Chuồng rào gỗ vuông + nhà kho cỏ khô + đàn gia súc!
+    const w = r * 1.88;
+    const h = r * 1.3;
+    ctx.fillStyle = '#364d26';
+    ctx.strokeStyle = '#d4a36a';
+    ctx.lineWidth = 3.6;
+    ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    ctx.strokeStyle = '#a87842';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x - w * 0.42, y - h * 0.4, w * 0.84, h * 0.8);
+    // Chuồng mái ngói màu phe + đống cỏ vàng
+    ctx.fillStyle = roofCol;
+    ctx.strokeStyle = '#ffe5a3';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 32, y + 6); ctx.lineTo(x - 18, y - 24); ctx.lineTo(x + 18, y - 24); ctx.lineTo(x + 32, y + 6);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#e8d8b8';
+    ctx.beginPath(); ctx.ellipse(x - 24, y + 22, 8, 5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(x + 24, y + 20, 8, 5, 0, 0, Math.PI * 2); ctx.fill();
+  } else if (node.tier === 'BAI_CA') {
+    // LÀNG CHÀI · BÃI ĐÁNH CÁ: Vịnh nước xanh lấp lánh + cầu tàu gỗ + lưới đánh cá & thuyền chài!
+    ctx.fillStyle = '#185478';
+    ctx.strokeStyle = '#7ce6ff';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath(); ctx.ellipse(x, y + 4, r * 1.08, r * 0.78, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#78502a';
+    ctx.fillRect(x - r * 0.72, y + 10, r * 1.44, 14);
+    ctx.fillStyle = roofCol;
+    ctx.strokeStyle = '#d9f7ff';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 30, y + 6); ctx.lineTo(x, y - 26); ctx.lineTo(x + 30, y + 6);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+  } else if (node.tier === 'RUNG_SAN') {
+    // RỪNG SĂN BẮN & LÂM TRƯỜNG: Rừng thông 3 lớp xanh thẫm + lán thợ săn gỗ!
+    ctx.fillStyle = '#1f3b21';
+    ctx.strokeStyle = '#7be692';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.ellipse(x, y + 4, r * 1.04, r * 0.76, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    for (const [ox, oy] of [[-28, -8], [28, -8], [-22, 16], [22, 16]]) {
+      ctx.fillStyle = '#2f6e34';
+      ctx.beginPath();
+      ctx.moveTo(x + ox - 14, y + oy + 8); ctx.lineTo(x + ox, y + oy - 16); ctx.lineTo(x + ox + 14, y + oy + 8);
+      ctx.closePath(); ctx.fill();
+    }
+    ctx.fillStyle = roofCol;
+    ctx.strokeStyle = '#d8ffbc';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(x - 24, y + 8); ctx.lineTo(x, y - 22); ctx.lineTo(x + 24, y + 8);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
   } else {
-    // HUYỆN THÀNH: Tường đá vuông vức + lỗ châu mai + nha môn mái ngói màu phe + cổng thành!
-    const w = r * 1.66;
-    const h = r * 1.24;
+    // HUYỆN THÀNH: Tường đá vuông vức + lỗ châu mai + nha môn mái đao cong màu phe + cổng vòm!
+    const w = r * 1.72;
+    const h = r * 1.3;
     ctx.fillStyle = stoneCol;
-    ctx.strokeStyle = '#cfb788';
-    ctx.lineWidth = 2.8;
+    ctx.strokeStyle = '#d9c090';
+    ctx.lineWidth = 3.2;
     ctx.fillRect(x - w / 2, y - h / 2, w, h);
     ctx.strokeRect(x - w / 2, y - h / 2, w, h);
 
     ctx.fillStyle = stoneLit;
-    for (let mx = -w / 2 + 5; mx < w / 2 - 10; mx += 14) {
-      ctx.fillRect(x + mx, y - h / 2 - 4, 8, 5);
+    for (let mx = -w / 2 + 6; mx < w / 2 - 12; mx += 16) {
+      ctx.fillRect(x + mx, y - h / 2 - 5, 9, 6);
     }
-    // Mái nhà nha môn màu phe
     ctx.fillStyle = roofCol;
     ctx.strokeStyle = '#ffebb5';
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
-    ctx.moveTo(x - 28, y + 6);
-    ctx.lineTo(x - 16, y - 20);
-    ctx.lineTo(x + 16, y - 20);
-    ctx.lineTo(x + 28, y + 6);
+    ctx.moveTo(x - 36, y + 8);
+    ctx.quadraticCurveTo(x - 22, y - 4, x - 18, y - 24);
+    ctx.lineTo(x + 18, y - 24);
+    ctx.quadraticCurveTo(x + 22, y - 4, x + 36, y + 8);
     ctx.closePath();
     ctx.fill(); ctx.stroke();
-    // Cổng vòm
     ctx.fillStyle = '#18110b';
-    ctx.beginPath(); ctx.arc(x, y + h / 2, 10, Math.PI, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#cfb788';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(x, y + h / 2, 12, Math.PI, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
 
   // VẾT NỨT TƯỜNG THÀNH KHI MẤT MÁU (< 65%) & KHÓI LỬA KHI VỠ TƯỜNG!
   if (wallRatio < 0.65) {
     ctx.strokeStyle = '#140c07';
-    ctx.lineWidth = 2.8;
+    ctx.lineWidth = 3.4;
     ctx.beginPath();
     ctx.moveTo(x - r * 0.55, y - r * 0.35);
     ctx.lineTo(x - r * 0.32, y - 4);
@@ -879,24 +998,43 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
     ctx.stroke();
   }
 
-  // Cờ Quân Kỳ bay phấp phới bên sườn thành
+  // ĐẠI KỲ QUÂN PHẠT TO RÕ RỰC RỠ BÊN SƯỜN THÀNH (nhìn thoáng qua phân biệt phe ngay lập tức!)
   if (faction || isBandit) {
-    const fx = x + r * 0.85;
-    const fy = y - r * 0.55;
-    const wv = Math.sin(elapsed * 8.5 + node.x * 0.03) * 4;
-    ctx.strokeStyle = '#e8cf8e';
-    ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.moveTo(fx, fy + 18); ctx.lineTo(fx, fy - 26); ctx.stroke();
+    const fx = x + r * 0.92;
+    const fy = y - r * 0.56;
+    const wv = Math.sin(elapsed * 7.5 + node.x * 0.025) * 7;
+    const wv2 = Math.cos(elapsed * 7.5 + node.x * 0.025) * 5;
+    // Cán cờ vàng đồng cao 92px + quả cầu đỉnh cờ
+    ctx.strokeStyle = '#ffe188';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath(); ctx.moveTo(fx, fy + 34); ctx.lineTo(fx, fy - 62); ctx.stroke();
+    ctx.fillStyle = '#fff0a6';
+    ctx.beginPath(); ctx.arc(fx, fy - 66, 6.5, 0, Math.PI * 2); ctx.fill();
+
+    // Lá cờ lớn 82×46px màu phe viền vàng nổi bật
     ctx.fillStyle = isBandit ? '#d9842b' : faction.color;
-    ctx.strokeStyle = '#fff0bd';
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = '#fff3bf';
+    ctx.lineWidth = 3.4;
     ctx.beginPath();
-    ctx.moveTo(fx, fy - 26);
-    ctx.quadraticCurveTo(fx + 14, fy - 24 + wv, fx + 26, fy - 20 - wv * 0.5);
-    ctx.lineTo(fx + 21, fy - 14);
-    ctx.quadraticCurveTo(fx + 12, fy - 10 + wv * 0.6, fx, fy - 11);
+    ctx.moveTo(fx + 2, fy - 60);
+    ctx.quadraticCurveTo(fx + 44, fy - 58 + wv, fx + 84, fy - 48 + wv2);
+    ctx.lineTo(fx + 70, fy - 36 + wv * 0.5);
+    ctx.lineTo(fx + 82, fy - 20 + wv2);
+    ctx.quadraticCurveTo(fx + 42, fy - 14 + wv * 0.6, fx + 2, fy - 18);
     ctx.closePath();
     ctx.fill(); ctx.stroke();
+
+    // Chữ tắt tên phe viết đậm ngay giữa lá cờ cho cực dễ phân biệt!
+    const rawFlagLbl = isBandit ? 'TẶC' : String(faction.regionName || faction.baseName || faction.id || '').trim();
+    const flagTxt = rawFlagLbl.split(/\s+/)[0].slice(0, 4).toUpperCase();
+    ctx.font = '900 22px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+    ctx.strokeText(flagTxt, fx + 39, fy - 38 + wv * 0.35);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(flagTxt, fx + 39, fy - 38 + wv * 0.35);
   }
 
   // Lửa cháy bập bùng trên tường thành khi đang bị công phá hoặc tường vừa vỡ!

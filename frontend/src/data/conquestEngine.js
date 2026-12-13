@@ -202,9 +202,312 @@ export const CITY_TIER_RULES = Object.freeze({
     defenseBonus: 0.12,
     woundedRecoveryBonus: 0.18,
     generalHealMult: 2.0,
+    grainPerSec: 1.2,
+    grainLoot: 15,
     summary: 'Cứu chữa thương binh +18% & giúp Tướng trọng thương hồi máu nhanh gấp đôi (×2)!',
   },
+  CANH_DONG: {
+    tier: 'CANH_DONG',
+    name: 'Cánh Đồng Lúa Vàng',
+    icon: '🌾',
+    defaultTroops: 15,
+    cap: Infinity,
+    regenPerSec: 0.58,
+    wallMaxHp: 38,
+    wallRegenPerSec: 0.5,
+    radius: 60,
+    defenseBonus: 0.04,
+    globalRegenPct: 0.12,
+    grainPerSec: 5.5,
+    grainLoot: 35,
+    summary: 'Vựa lúa chiến lược: +5.5 lương/giây, chiếm cướp ngay +35 lương & +12% hồi quân toàn phe (thủ yếu, cần bảo vệ!).',
+  },
+  TRAI_CHAN_NUOI: {
+    tier: 'TRAI_CHAN_NUOI',
+    name: 'Trại Chăn Nuôi & Mục Trường',
+    icon: '🐄',
+    defaultTroops: 16,
+    cap: Infinity,
+    regenPerSec: 0.58,
+    wallMaxHp: 42,
+    wallRegenPerSec: 0.5,
+    radius: 60,
+    defenseBonus: 0.08,
+    marchSpeedPct: 0.1,
+    globalAttackBonus: 0.08,
+    grainPerSec: 4.8,
+    grainLoot: 30,
+    summary: 'Cung cấp thịt quân lương & chiến mã: +4.8 lương/giây, cướp +30 lương, +10% tốc hành quân & +8% sức công!',
+  },
+  BAI_CA: {
+    tier: 'BAI_CA',
+    name: 'Làng Chài · Bãi Đánh Cá',
+    icon: '🐟',
+    defaultTroops: 15,
+    cap: Infinity,
+    regenPerSec: 0.56,
+    wallMaxHp: 40,
+    wallRegenPerSec: 0.5,
+    radius: 60,
+    defenseBonus: 0.1,
+    boatSpeedBonus: 0.15,
+    grainPerSec: 5.2,
+    winterImmuneGrain: true,
+    grainLoot: 30,
+    summary: 'Nguồn thủy sản dồi dào quanh năm: +5.2 lương/giây (KHÔNG giảm sản lượng Mùa Đông!), cướp +30 lương & +15% tốc chiến thuyền!',
+  },
+  RUNG_SAN: {
+    tier: 'RUNG_SAN',
+    name: 'Rừng Săn Bắn & Lâm Trường',
+    icon: '🦌',
+    defaultTroops: 17,
+    cap: Infinity,
+    regenPerSec: 0.56,
+    wallMaxHp: 44,
+    wallRegenPerSec: 0.55,
+    radius: 60,
+    defenseBonus: 0.18,
+    ambushDamageBonus: 0.15,
+    buildDiscountPct: 0.2,
+    grainPerSec: 4.4,
+    grainLoot: 25,
+    summary: 'Thú rừng & gỗ công sự: +4.4 lương/giây, cướp +25 lương, +15% sát thương Mai Phục & giảm 20% quân phí xây Đường/Trại/Pháo!',
+  },
 });
+
+// === HỆ THỐNG ĐỊA HÌNH CHIẾN THUẬT (ƯU ĐIỂM & NHƯỢC ĐIỂM RIÊNG RÕ RỆT) ===
+export const TERRAIN_TACTICAL_RULES = Object.freeze({
+  DONG_BANG: {
+    code: 'DONG_BANG',
+    name: 'Đồng Bằng',
+    icon: '🌾',
+    color: '#9ad66b',
+    defenseBonus: -0.08,
+    attackBonus: 0.06,
+    marchSpeedMult: 1.14,
+    grainYieldMult: 1.28,
+    grainUpkeepMult: 1.0,
+    ambushBonus: 0,
+    cannonMult: 1.05,
+    pros: '+14% tốc hành quân · +28% sản lượng lương thực',
+    cons: '-8% phòng thủ (địa thế trống trải dễ bị bao vây)',
+  },
+  NUI: {
+    code: 'NUI',
+    name: 'Núi Hiểm',
+    icon: '⛰️',
+    color: '#c7b299',
+    defenseBonus: 0.28,
+    attackBonus: 0,
+    marchSpeedMult: 0.78,
+    grainYieldMult: 0.82,
+    grainUpkeepMult: 1.08,
+    ambushBonus: 0.14,
+    cannonMult: 1.15,
+    pros: '+28% phòng thủ địa hiểm · +15% uy lực pháo/cung từ trên cao',
+    cons: '-22% tốc hành quân · -18% lương thực (đất đá cằn cỗi)',
+  },
+  RUNG: {
+    code: 'RUNG',
+    name: 'Rừng Rậm',
+    icon: '🌲',
+    color: '#5ec776',
+    defenseBonus: 0.16,
+    attackBonus: 0,
+    marchSpeedMult: 0.88,
+    grainYieldMult: 1.15,
+    grainUpkeepMult: 0.95,
+    ambushBonus: 0.22,
+    cannonMult: 0.85,
+    pros: '+22% sát thương Mai Phục · +16% thủ · +15% lương săn bắn',
+    cons: '-12% tốc hành quân · -15% uy lực Đại Bác (vướng tán cây)',
+  },
+  SONG: {
+    code: 'SONG',
+    name: 'Ven Sông',
+    icon: '🌊',
+    color: '#6ecdf2',
+    defenseBonus: 0.14,
+    attackBonus: 0,
+    marchSpeedMult: 0.86,
+    grainYieldMult: 1.22,
+    grainUpkeepMult: 0.96,
+    ambushBonus: 0.12,
+    cannonMult: 1.0,
+    pros: '+22% lương & thủy sản · +14% thủ bờ sông (Bán Độ Nhi Kích)',
+    cons: 'Hành quân qua sông phải lên thuyền (-22% đến -44% tốc khi lũ)',
+  },
+  DOI: {
+    code: 'DOI',
+    name: 'Đồi Cao',
+    icon: '🏔️',
+    color: '#d4b77a',
+    defenseBonus: 0.16,
+    attackBonus: 0.05,
+    marchSpeedMult: 0.92,
+    grainYieldMult: 1.02,
+    grainUpkeepMult: 1.0,
+    ambushBonus: 0.08,
+    cannonMult: 1.1,
+    pros: '+16% phòng thủ · +10% uy lực pháo trên cao · +5% công đổ dốc',
+    cons: '-8% tốc hành quân leo dốc',
+  },
+  SA_MAC: {
+    code: 'SA_MAC',
+    name: 'Sa Mạc',
+    icon: '🏜️',
+    color: '#f0be67',
+    defenseBonus: -0.05,
+    attackBonus: 0.12,
+    marchSpeedMult: 0.95,
+    grainYieldMult: 0.72,
+    grainUpkeepMult: 1.25,
+    ambushBonus: 0.06,
+    cannonMult: 0.92,
+    pros: '+12% sức xung kích kỵ binh · bão cát dễ che giấu hành quân',
+    cons: 'Tiêu hao lương +25% · -28% sản lượng lương · -5% phòng thủ',
+  },
+  BIEN: {
+    code: 'BIEN',
+    name: 'Hải Đảo · Ven Biển',
+    icon: '⛵',
+    color: '#66d9ff',
+    defenseBonus: 0.2,
+    attackBonus: 0,
+    marchSpeedMult: 0.88,
+    grainYieldMult: 1.3,
+    grainUpkeepMult: 0.95,
+    ambushBonus: 0.08,
+    cannonMult: 1.0,
+    pros: '+30% lương cá biển quanh năm · +20% thủ đảo hiểm trở',
+    cons: 'Buộc phải thủy chiến vượt biển, chịu ảnh hưởng thủy triều',
+  },
+});
+
+export function getTerrainTacticalInfo(terrainCode = 'DONG_BANG') {
+  return TERRAIN_TACTICAL_RULES[terrainCode] || TERRAIN_TACTICAL_RULES.DONG_BANG;
+}
+
+// === HỆ THỐNG LƯƠNG THỰC & HẬU CẦN DÀI HẠN ===
+export const GRAIN_LOGISTICS_RULES = Object.freeze({
+  INITIAL_GRAIN: 185,
+  MAX_GRAIN: 999,
+  ABUNDANT_THRESHOLD: 140,
+  STARVE_THRESHOLD: 35,
+  UPKEEP_PER_GARRISON_TROOP: 0.032,
+  UPKEEP_PER_MARCH_TROOP: 0.024,
+});
+
+export function evaluateGrainStatus(grain = GRAIN_LOGISTICS_RULES.INITIAL_GRAIN) {
+  const g = Math.max(0, Number(grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN));
+  if (g >= GRAIN_LOGISTICS_RULES.ABUNDANT_THRESHOLD) {
+    return {
+      code: 'DU_LUONG',
+      label: 'Dư Lương',
+      icon: '🌾',
+      color: '#8ff5b5',
+      attackMult: 1.12,
+      regenMult: 1.15,
+      speedMult: 1.06,
+      summary: 'Quân lương dồi dào: +15% hồi quân, +12% công, +6% tốc hành quân!',
+    };
+  }
+  if (g >= GRAIN_LOGISTICS_RULES.STARVE_THRESHOLD) {
+    return {
+      code: 'ON_DINH',
+      label: 'Ổn Định',
+      icon: '🌾',
+      color: '#ffe694',
+      attackMult: 1.0,
+      regenMult: 1.0,
+      speedMult: 1.0,
+      summary: 'Quân lương ổn định — hãy chiếm thêm Cánh Đồng / Bãi Cá / Trại Chăn để giữ thế dư lương!',
+    };
+  }
+  if (g > 0) {
+    return {
+      code: 'THIEU_LUONG',
+      label: 'Thiếu Lương!',
+      icon: '⚠️',
+      color: '#ffab5e',
+      attackMult: 0.82,
+      regenMult: 0.45,
+      speedMult: 0.84,
+      summary: 'Thiếu lương nghiêm trọng (-55% hồi quân, -18% công, -16% tốc)! Cần chiếm ngay Cánh Đồng / Trại Chăn / Bãi Cá!',
+    };
+  }
+  return {
+    code: 'CAN_KIET',
+    label: 'Cạn Lương!',
+    icon: '💀',
+    color: '#ff6e5c',
+    attackMult: 0.72,
+    regenMult: 0.0,
+    speedMult: 0.76,
+    summary: 'Kho lương cạn sạch (0% hồi quân, -28% công, -24% tốc)! Phải đánh cướp kho lương hoặc vùng nông nghiệp ngay!',
+  };
+}
+
+export function computeNodeGrainPerSec(node, season = null) {
+  if (!node?.ownerId || node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID) return 0;
+  const tier = CITY_TIER_RULES[node.tier];
+  const terrain = getTerrainTacticalInfo(node.terrain);
+  const baseByTier = tier?.grainPerSec !== undefined
+    ? tier.grainPerSec
+    : node.tier === 'DO_THANH'
+      ? 3.6
+      : node.tier === 'TRONG_TRAN'
+        ? 2.6
+        : node.tier === 'KHO_LUONG'
+          ? 4.6
+          : node.tier === 'HUYEN_THANH'
+            ? 2.0
+            : 1.4;
+  const seasonMult = season?.code === 'DONG'
+    ? (tier?.winterImmuneGrain ? 1.0 : 0.78)
+    : season?.code === 'THU'
+      ? 1.18
+      : season?.code === 'XUAN'
+        ? 1.08
+        : 1.0;
+  return Math.round(baseByTier * (terrain.grainYieldMult || 1) * seasonMult * 100) / 100;
+}
+
+export function computeFactionGrainBalance(faction, allNodes = [], activeConvoys = [], season = null) {
+  if (!faction || faction.eliminated) {
+    return { incomePerSec: 0, upkeepPerSec: 0, netPerSec: 0, garrisonTroops: 0, marchingTroops: 0 };
+  }
+  let incomePerSec = 0;
+  let garrisonTroops = 0;
+  let upkeepWeighted = 0;
+  for (let i = 0; i < allNodes.length; i += 1) {
+    const n = allNodes[i];
+    if (n.ownerId !== faction.id) continue;
+    incomePerSec += computeNodeGrainPerSec(n, season);
+    const tr = Math.max(0, Number(n.troops || 0));
+    garrisonTroops += tr;
+    const tInfo = getTerrainTacticalInfo(n.terrain);
+    upkeepWeighted += tr * GRAIN_LOGISTICS_RULES.UPKEEP_PER_GARRISON_TROOP * (tInfo.grainUpkeepMult || 1);
+  }
+  let marchingTroops = 0;
+  for (let i = 0; i < activeConvoys.length; i += 1) {
+    const c = activeConvoys[i];
+    if (c.ownerId !== faction.id || c.isBandit) continue;
+    const tr = Math.max(0, Number(c.troops || 0));
+    marchingTroops += tr;
+    upkeepWeighted += tr * GRAIN_LOGISTICS_RULES.UPKEEP_PER_MARCH_TROOP;
+  }
+  const winterExtra = season?.code === 'DONG' ? 1.16 : 1.0;
+  const upkeepPerSec = Math.round(upkeepWeighted * winterExtra * 100) / 100;
+  const inc = Math.round(incomePerSec * 100) / 100;
+  return {
+    incomePerSec: inc,
+    upkeepPerSec,
+    netPerSec: Math.round((inc - upkeepPerSec) * 100) / 100,
+    garrisonTroops: Math.floor(garrisonTroops),
+    marchingTroops: Math.floor(marchingTroops),
+  };
+}
 
 export function resolveAmbushCannonClash(convoy, cannon) {
   const incoming = Math.max(1, Math.floor(convoy.troops || 0));
@@ -749,6 +1052,7 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
         wallHp: tierInfo.wallMaxHp || 66,
         wallMaxHp: tierInfo.wallMaxHp || 66,
         wallRegenDelay: 0,
+        grainStore: tierInfo.tier === 'DO_THANH' ? 45 : tierInfo.tier === 'TRONG_TRAN' ? 30 : 18,
         wounded: 0,
         woundedFrac: 0,
         cachedRegen: tierInfo.regenPerSec,
@@ -972,23 +1276,37 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
   });
 
   const corridorPois = [
-    { code: 'DEPOT_MID', name: 'Kho Lương Tiền Tuyến', short: 'Kho Lương', tier: 'KHO_LUONG', ...clampPt(midAllX, midAllY), ownerId: null },
-    { code: 'RELAY_FLANK_A', name: 'Dịch Trạm Bắc Đạo', short: 'Trạm Bắc Đạo', tier: 'DICH_TRAM', ...clampPt(midAllX + px * spread, midAllY + py * spread), ownerId: null },
-    { code: 'RELAY_FLANK_B', name: 'Dịch Trạm Nam Đạo', short: 'Trạm Nam Đạo', tier: 'DICH_TRAM', ...clampPt(midAllX - px * spread, midAllY - py * spread), ownerId: null },
-    { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', ...clampPt(midAllX - ux * (spread * 0.35) + px * (spread * 1.45), midAllY - uy * (spread * 0.35) + py * (spread * 1.45)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
-    { code: 'BANDIT_2', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', ...clampPt(midAllX + ux * (spread * 0.35) - px * (spread * 1.45), midAllY + uy * (spread * 0.35) - py * (spread * 1.45)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+    { code: 'DEPOT_MID', name: 'Kho Lương Tiền Tuyến', short: 'Kho Lương', tier: 'KHO_LUONG', terrain: 'DONG_BANG', ...clampPt(midAllX, midAllY), ownerId: null },
+    { code: 'FARM_MID', name: 'Cánh Đồng Lúa Vàng', short: 'Cánh Đồng Lúa', tier: 'CANH_DONG', terrain: 'DONG_BANG', ...clampPt(midAllX - ux * (spread * 0.48) + px * (spread * 0.72), midAllY - uy * (spread * 0.48) + py * (spread * 0.72)), ownerId: null },
+    { code: 'RANCH_MID', name: 'Trại Chăn Nuôi Mục Trường', short: 'Trại Chăn Nuôi', tier: 'TRAI_CHAN_NUOI', terrain: 'DOI', ...clampPt(midAllX + ux * (spread * 0.48) - px * (spread * 0.72), midAllY + uy * (spread * 0.48) - py * (spread * 0.72)), ownerId: null },
+    { code: 'FOREST_HUNT', name: 'Rừng Săn Bắn & Lâm Trường', short: 'Rừng Săn Bắn', tier: 'RUNG_SAN', terrain: 'RUNG', ...clampPt(midAllX - px * (spread * 1.15), midAllY - py * (spread * 1.15)), ownerId: null },
+    { code: 'RELAY_FLANK_A', name: 'Dịch Trạm Bắc Đạo', short: 'Trạm Bắc Đạo', tier: 'DICH_TRAM', terrain: 'DONG_BANG', ...clampPt(midAllX + px * (spread * 1.15), midAllY + py * (spread * 1.15)), ownerId: null },
+    { code: 'BANDIT_1', name: 'Trại Sơn Tặc Hắc Sơn', short: 'Sơn Tặc Hắc Sơn', tier: 'TRAI_SON_TAC', terrain: 'RUNG', ...clampPt(midAllX - ux * (spread * 0.35) + px * (spread * 1.55), midAllY - uy * (spread * 0.35) + py * (spread * 1.55)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
+    { code: 'BANDIT_2', name: 'Trại Sơn Tặc Lục Lâm', short: 'Sơn Tặc Lục Lâm', tier: 'TRAI_SON_TAC', terrain: 'RUNG', ...clampPt(midAllX + ux * (spread * 0.35) - px * (spread * 1.55), midAllY + uy * (spread * 0.35) - py * (spread * 1.55)), ownerId: CONQUEST_CONSTANTS.BANDIT_FACTION_ID },
   ];
 
   if (hasWater) {
     let dockPos = clampPt(midAllX + px * (spread * 0.55), midAllY + py * (spread * 0.55));
+    let fishPos = clampPt(midAllX - px * (spread * 0.55), midAllY - py * (spread * 0.55));
     let bestD = Infinity;
+    let secondD = Infinity;
     for (const wp of visibleRiverPoints) {
       const d = Math.hypot(wp.x - midAllX, wp.y - midAllY);
-      if (d < bestD) { bestD = d; dockPos = clampPt(wp.x, wp.y); }
+      if (d < bestD) {
+        secondD = bestD;
+        fishPos = dockPos;
+        bestD = d;
+        dockPos = clampPt(wp.x, wp.y);
+      } else if (d < secondD && Math.hypot(wp.x - dockPos.x, wp.y - dockPos.y) > 420) {
+        secondD = d;
+        fishPos = clampPt(wp.x, wp.y);
+      }
     }
-    corridorPois.push({ code: 'DOCK_MID', name: 'Bến Thủy Quân Giang Tân', short: 'Bến Thủy Quân', tier: 'BEN_THUY_QUAN', ...dockPos, ownerId: null });
+    corridorPois.push({ code: 'FISHERY_MID', name: 'Làng Chài · Bãi Đánh Cá', short: 'Bãi Đánh Cá', tier: 'BAI_CA', terrain: 'SONG', ...fishPos, ownerId: null });
+    corridorPois.push({ code: 'DOCK_MID', name: 'Bến Thủy Quân Giang Tân', short: 'Bến Thủy Quân', tier: 'BEN_THUY_QUAN', terrain: 'SONG', ...dockPos, ownerId: null });
   } else {
-    corridorPois.push({ code: 'MEDIC_MID', name: 'Y Xá Hoa Đà', short: 'Y Xá Dã Chiến', tier: 'Y_XA', ...clampPt(midAllX + ux * (spread * 0.45), midAllY + uy * (spread * 0.45)), ownerId: null });
+    corridorPois.push({ code: 'FARM_OASIS', name: 'Cánh Đồng Ốc Đảo', short: 'Cánh Đồng Ốc Đảo', tier: 'CANH_DONG', terrain: 'DONG_BANG', ...clampPt(midAllX + ux * (spread * 0.52), midAllY + uy * (spread * 0.52)), ownerId: null });
+    corridorPois.push({ code: 'MEDIC_MID', name: 'Y Xá Hoa Đà', short: 'Y Xá Dã Chiến', tier: 'Y_XA', terrain: 'DOI', ...clampPt(midAllX - ux * (spread * 0.52), midAllY - uy * (spread * 0.52)), ownerId: null });
   }
 
   for (const cp of corridorPois) neutralTemplates.push(cp);
@@ -1000,11 +1318,11 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
       name: nt.name,
       short: nt.short,
       regionCode: 'NEUTRAL',
-      regionName: nt.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? 'Sơn Tặc' : (nt.isHistoricalPass ? 'Quan Ải Lịch Sử' : 'Biên Giới'),
+      regionName: nt.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? 'Sơn Tặc' : (nt.isHistoricalPass ? 'Quan Ải Lịch Sử' : 'Tài Nguyên · Biên Giới'),
       isDbCity: false,
       tier: nt.tier,
-      trait: traitFromTerrain('DONG_BANG', nt.tier),
-      terrain: nt.tier === 'TRAI_SON_TAC' ? 'RUNG' : 'DONG_BANG',
+      trait: traitFromTerrain(nt.terrain || 'DONG_BANG', nt.tier),
+      terrain: nt.terrain || (nt.tier === 'TRAI_SON_TAC' || nt.tier === 'RUNG_SAN' ? 'RUNG' : nt.tier === 'BAI_CA' || nt.tier === 'BEN_THUY_QUAN' ? 'SONG' : nt.isHistoricalPass ? 'NUI' : 'DONG_BANG'),
       x: nt.x,
       y: nt.y,
       ownerId: nt.ownerId,
@@ -1013,6 +1331,7 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
       wallHp: tierInfo.wallMaxHp || 44,
       wallMaxHp: tierInfo.wallMaxHp || 44,
       wallRegenDelay: 0,
+      grainStore: tierInfo.grainLoot || (nt.tier === 'KHO_LUONG' ? 40 : 18),
       wounded: 0,
       woundedFrac: 0,
       cachedRegen: nt.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? tierInfo.banditRegenPerSec : 0,
@@ -1207,8 +1526,14 @@ export function computeFactionModifiers(faction, allNodes = []) {
     forgesCount: owned.filter((n) => n.tier === 'LO_REN').length,
     beaconsCount: owned.filter((n) => n.tier === 'DAI_PHONG_HOA').length,
     medicsCount: owned.filter((n) => n.tier === 'Y_XA').length,
+    farmsCount: owned.filter((n) => n.tier === 'CANH_DONG').length,
+    ranchesCount: owned.filter((n) => n.tier === 'TRAI_CHAN_NUOI').length,
+    fisheriesCount: owned.filter((n) => n.tier === 'BAI_CA').length,
+    huntingForestsCount: owned.filter((n) => n.tier === 'RUNG_SAN').length,
     scoutRangeBonus: owned.some((n) => n.tier === 'DAI_PHONG_HOA') ? 190 : 0,
-    boatSpeedBonus: owned.some((n) => n.tier === 'BEN_THUY_QUAN') ? 0.35 : 0,
+    boatSpeedBonus: (owned.some((n) => n.tier === 'BEN_THUY_QUAN') ? 0.35 : 0) + (owned.some((n) => n.tier === 'BAI_CA') ? 0.15 : 0),
+    ambushDamageBonus: owned.some((n) => n.tier === 'RUNG_SAN') ? 0.15 : 0,
+    buildDiscountPct: owned.some((n) => n.tier === 'RUNG_SAN') ? 0.2 : 0,
     woundedRecoveryBonus: owned.some((n) => n.tier === 'Y_XA') ? 0.18 : 0,
     generalHealMult: owned.some((n) => n.tier === 'Y_XA') ? 2.0 : 1.0,
     legacy,
@@ -1243,7 +1568,8 @@ export function computeNodeRegenPerSec(node, faction, allNodes = [], adjacency =
     }
   }
   const base = tier ? tier.regenPerSec : CONQUEST_CONSTANTS.BASE_REGEN_PER_SEC;
-  return Math.round((base + generalRegen + mods.flatRegenBonus) * (1 + mods.globalRegenPct + neighborBonusPct) * 100) / 100;
+  const grainMult = faction.grain !== undefined ? evaluateGrainStatus(faction.grain).regenMult : 1.0;
+  return Math.round((base + generalRegen + mods.flatRegenBonus) * (1 + mods.globalRegenPct + neighborBonusPct) * grainMult * 100) / 100;
 }
 
 export function computeNodeCap(node) {
@@ -1306,8 +1632,11 @@ export function resolveConquestArrival({ targetNode, convoy, attackerFaction, de
 
   const attWallSiegeBonus = Number(attGenProf?.siegeWallBonus || 0);
   const attPenetration = Number(attGenProf?.enemyDefenseDebuff || 0);
-  const attackMult = Math.max(0.55, (1 + Number(attMods.attackBonus || 0) + Number(convoy.attackBonus || 0)) * (1 - Math.min(0.32, defEnemyAtkDebuff)));
-  const defenseMult = Math.max(0.75, (1 + Number(defMods.defenseBonus || 0) + Number(trait?.defenseBonus || 0) + Number(tier?.defenseBonus || 0) + defGenBonus) * (1 - Math.min(0.28, attPenetration)));
+  const terrainInfo = getTerrainTacticalInfo(targetNode.terrain);
+  const attGrainMult = attackerFaction && attackerFaction.grain !== undefined ? evaluateGrainStatus(attackerFaction.grain).attackMult : 1.0;
+  const defGrainMult = defenderFaction && defenderFaction.grain !== undefined ? evaluateGrainStatus(defenderFaction.grain).attackMult : 1.0;
+  const attackMult = Math.max(0.5, (1 + Number(attMods.attackBonus || 0) + Number(convoy.attackBonus || 0) + Number(terrainInfo.attackBonus || 0)) * attGrainMult * (1 - Math.min(0.32, defEnemyAtkDebuff)));
+  const defenseMult = Math.max(0.7, (1 + Number(defMods.defenseBonus || 0) + Number(trait?.defenseBonus || 0) + Number(tier?.defenseBonus || 0) + Number(terrainInfo.defenseBonus || 0) + defGenBonus) * Math.max(0.82, defGrainMult) * (1 - Math.min(0.28, attPenetration)));
 
   const effAttack = incoming * attackMult;
   const curWallHp = Math.max(0, Number(targetNode.wallHp || 0));
@@ -1455,7 +1784,9 @@ export function chooseAiConquestMove(faction, allNodes, adjacency, activeConvoys
       if (troopsToSend <= effectiveTarget * (dst.ownerId && dst.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? 1.08 : 0.95)) continue;
 
       let score = (troopsToSend - effectiveTarget) * 1.05;
-      if (dst.tier === 'KHO_LUONG') score += 34;
+      const lowGrainBonus = Number(faction.grain ?? 185) < 110 ? 32 : 0;
+      if (dst.tier === 'KHO_LUONG') score += 34 + lowGrainBonus;
+      if (dst.tier === 'CANH_DONG' || dst.tier === 'BAI_CA' || dst.tier === 'TRAI_CHAN_NUOI' || dst.tier === 'RUNG_SAN') score += 30 + lowGrainBonus;
       if (dst.tier === 'DICH_TRAM') score += 26;
       if (dst.tier === 'TRAI_SON_TAC') score += 28;
       if (dst.tier === 'DO_THANH') score += 36;
