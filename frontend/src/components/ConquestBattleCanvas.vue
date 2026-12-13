@@ -4411,6 +4411,17 @@ function render() {
     const intelBadge = vis.reason === 'OVERWHELM_INTEL'
       ? `👁️ Thám báo ${vis.remainingSec}s`
       : (vis.reason === 'SCOUT' && vis.remainingSec > 0 && vis.remainingSec <= 6 ? `👁️ Trinh sát ${vis.remainingSec}s` : '');
+    const relation = !node.ownerId
+      ? 'NEUTRAL'
+      : node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID
+        ? 'BANDIT'
+        : !viewerFid
+          ? 'NEUTRAL'
+          : node.ownerId === viewerFid
+            ? 'SELF'
+            : isAllyOwner(node.ownerId, viewerFid)
+              ? 'ALLY'
+              : 'ENEMY';
     drawFortressCitadel(ctx, node, f, {
       elapsed: state.elapsed,
       hoveredCode,
@@ -4418,6 +4429,7 @@ function render() {
       stationedGenerals,
       fogHidden: !vis.visible,
       intelBadge,
+      relation,
     });
   }
 
