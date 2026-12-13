@@ -2291,112 +2291,8 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
   const isFlood = weather?.code === 'NUOC_LEN';
   const isLowTide = weather?.code === 'NUOC_RONG';
   const isSnow = weather?.code === 'BAO_TUYET';
-  const domTerrain = terrainFeatures.regionTerrainProfile?.dominant || 'DONG_BANG';
 
-  // 0. Tông màu bản đồ lụa cổ Tam Quốc đồng bộ theo loại địa hình chủ đạo của vùng đang giao chiến!
-  ctx.save();
-  const toneMap = {
-    SA_MAC: 'rgba(186, 134, 62, 0.14)',
-    DONG_BANG: 'rgba(168, 140, 72, 0.10)',
-    NUI: 'rgba(84, 78, 66, 0.14)',
-    RUNG: 'rgba(42, 74, 44, 0.13)',
-    DOI: 'rgba(138, 112, 68, 0.12)',
-    SONG: 'rgba(54, 98, 102, 0.11)',
-    BIEN: 'rgba(42, 86, 106, 0.11)',
-  };
-  ctx.fillStyle = toneMap[domTerrain] || 'rgba(148, 120, 72, 0.10)';
-  ctx.fillRect(0, 0, W, H);
-
-  // Viền tối cổ điển bốn góc kiểu họa đồ chiến trận Tam Quốc
-  const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.38, W * 0.5, H * 0.5, Math.max(W, H) * 0.68);
-  vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  vig.addColorStop(1, 'rgba(18, 12, 6, 0.34)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, W, H);
-  ctx.restore();
-
-  // 0a. Miền sinh thái cố định chiếu từ bản đồ chính (Sa mạc, Sơn lâm, Bình nguyên, Gò đồi) kèm vân họa đồ cổ!
-  if (terrainFeatures.terrainPolys?.length) {
-    ctx.save();
-    ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
-    for (const tz of terrainFeatures.terrainPolys) {
-      if (!tz.points?.length) continue;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(tz.points[0].x, tz.points[0].y);
-      for (let i = 1; i < tz.points.length; i += 1) ctx.lineTo(tz.points[i].x, tz.points[i].y);
-      ctx.closePath();
-      ctx.fillStyle = tz.type === 'SA_MAC'
-        ? 'rgba(196, 148, 72, 0.18)'
-        : tz.type === 'RUNG'
-          ? 'rgba(34, 78, 42, 0.18)'
-          : tz.type === 'DOI'
-            ? 'rgba(132, 106, 64, 0.16)'
-            : 'rgba(142, 148, 74, 0.13)';
-      ctx.fill();
-      ctx.strokeStyle = tz.type === 'SA_MAC'
-        ? 'rgba(218, 174, 96, 0.28)'
-        : tz.type === 'RUNG'
-          ? 'rgba(72, 122, 74, 0.26)'
-          : 'rgba(182, 152, 92, 0.24)';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([18, 14]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Vân địa hình cổ cắt gọn bên trong từng vùng sinh thái
-      ctx.clip();
-      let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
-      for (let pi = 0; pi < tz.points.length; pi += 1) {
-        if (tz.points[pi].x < minX) minX = tz.points[pi].x;
-        if (tz.points[pi].x > maxX) maxX = tz.points[pi].x;
-        if (tz.points[pi].y < minY) minY = tz.points[pi].y;
-        if (tz.points[pi].y > maxY) maxY = tz.points[pi].y;
-      }
-      const x0 = Math.max(0, Math.floor(minX / 260) * 260);
-      const x1 = Math.min(W, maxX);
-      const y0 = Math.max(0, Math.floor(minY / 220) * 220);
-      const y1 = Math.min(H, maxY);
-      ctx.lineWidth = 2.2;
-      if (tz.type === 'DONG_BANG') {
-        // Luống ruộng bậc thang cổ điển vùng Đồng Bằng Hoa Bắc / Trung Nguyên
-        ctx.strokeStyle = 'rgba(214, 186, 106, 0.16)';
-        ctx.beginPath();
-        for (let gy = y0; gy <= y1; gy += 220) {
-          for (let gx = x0; gx <= x1; gx += 260) {
-            ctx.moveTo(gx + 20, gy + 30); ctx.lineTo(gx + 135, gy + 30);
-            ctx.moveTo(gx + 20, gy + 54); ctx.lineTo(gx + 135, gy + 54);
-            ctx.moveTo(gx + 20, gy + 78); ctx.lineTo(gx + 135, gy + 78);
-          }
-        }
-        ctx.stroke();
-      } else if (tz.type === 'SA_MAC') {
-        // Sóng cát uốn lượn vùng Hà Tây / Tây Vực
-        ctx.strokeStyle = 'rgba(235, 194, 114, 0.22)';
-        ctx.beginPath();
-        for (let gy = y0; gy <= y1; gy += 220) {
-          for (let gx = x0; gx <= x1; gx += 260) {
-            ctx.moveTo(gx + 15, gy + 60);
-            ctx.quadraticCurveTo(gx + 95, gy + 24, gx + 175, gy + 60);
-          }
-        }
-        ctx.stroke();
-      } else if (tz.type === 'DOI') {
-        // Đường đồng mức gò đồi Giang Đông
-        ctx.strokeStyle = 'rgba(176, 146, 88, 0.22)';
-        ctx.beginPath();
-        for (let gy = y0; gy <= y1; gy += 240) {
-          for (let gx = x0; gx <= x1; gx += 280) {
-            ctx.moveTo(gx + 20, gy + 90);
-            ctx.quadraticCurveTo(gx + 95, gy + 32, gx + 170, gy + 90);
-          }
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-    ctx.restore();
-  }
+  // 0. Không phủ màu đục hay lưới ô vuông đè lên bản đồ gốc Đại Hán — giữ nguyên địa hình sắc nét, không trộn màu hay tối đen 4 góc!
 
   // 0b. Đường biên giới & vùng lãnh thổ ĐỒNG BỘ MÀU TRỰC TIẾP KHI CHIẾM THÀNH (toàn vùng hoặc chia 2 màu tỷ lệ!)
   if (terrainFeatures.territoryPolygons?.length) {
@@ -2465,13 +2361,13 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
       for (let i = 1; i < tp.points.length; i += 1) ctx.lineTo(tp.points[i].x, tp.points[i].y);
       ctx.closePath();
 
-      ctx.globalAlpha = isLiveSplit ? 0.27 : (tp.isSubordinate ? 0.24 : 0.2);
+      ctx.globalAlpha = isLiveSplit ? 0.14 : (tp.isSubordinate ? 0.12 : 0.1);
       ctx.fillStyle = fillStyle;
       ctx.fill();
 
-      ctx.globalAlpha = tp.isSubordinate ? 0.78 : 0.7;
+      ctx.globalAlpha = tp.isSubordinate ? 0.72 : 0.65;
       ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = tp.isSubordinate ? 6.4 : 5.2;
+      ctx.lineWidth = tp.isSubordinate ? 5.6 : 4.6;
       if (tp.isSubordinate || isLiveSplit) ctx.setLineDash([22, 12]);
       else ctx.setLineDash([14, 9]);
       ctx.stroke();
@@ -2695,37 +2591,16 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     ctx.restore();
   }
 
-  // 1d. BÌNH NGUYÊN / THẢO NGUYÊN KỴ MÃ (vẽ ô ruộng lúa vàng cổ điển & đồng cỏ thảo nguyên · +12% tốc!)
+  // 1d. BÌNH NGUYÊN / THẢO NGUYÊN KỴ MÃ (mềm mại tự nhiên, KHÔNG kẻ lưới ô vuông!)
   if (terrainFeatures.meadows?.length) {
     ctx.save();
     for (const md of terrainFeatures.meadows) {
-      ctx.save();
-      ctx.beginPath(); ctx.ellipse(md.x, md.y, md.rx, md.ry, -0.15, 0, Math.PI * 2);
-      ctx.fillStyle = md.isSteppe ? 'rgba(94, 132, 68, 0.24)' : 'rgba(192, 162, 74, 0.24)';
-      ctx.fill();
-      ctx.strokeStyle = md.isSteppe ? 'rgba(148, 190, 108, 0.45)' : 'rgba(228, 194, 96, 0.46)';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = md.isSteppe ? 'rgba(94, 136, 72, 0.16)' : 'rgba(196, 166, 72, 0.15)';
+      ctx.strokeStyle = md.isSteppe ? 'rgba(148, 190, 108, 0.38)' : 'rgba(228, 194, 96, 0.38)';
+      ctx.lineWidth = 2.8;
       ctx.setLineDash([16, 12]);
-      ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(md.x, md.y, md.rx, md.ry, -0.15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       ctx.setLineDash([]);
-
-      // Họa tiết ô ruộng lúa vàng cổ / thảm cỏ thảo nguyên cắt bên trong vùng bình nguyên
-      ctx.clip();
-      ctx.strokeStyle = md.isSteppe ? 'rgba(182, 224, 136, 0.24)' : 'rgba(235, 204, 114, 0.24)';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      for (let ry = -md.ry; ry <= md.ry; ry += 28) {
-        ctx.moveTo(md.x - md.rx, md.y + ry);
-        ctx.lineTo(md.x + md.rx, md.y + ry - 16);
-      }
-      if (!md.isSteppe) {
-        for (let rx = -md.rx; rx <= md.rx; rx += 64) {
-          ctx.moveTo(md.x + rx, md.y - md.ry);
-          ctx.lineTo(md.x + rx + 18, md.y + md.ry);
-        }
-      }
-      ctx.stroke();
-      ctx.restore();
 
       ctx.font = '800 22px system-ui, sans-serif';
       ctx.textAlign = 'center';
@@ -3357,33 +3232,24 @@ export function drawLiveFactionTerritoryTint(ctx, nodes = [], factionById = {}) 
     const f = factionById[node.ownerId];
     if (!f?.color) continue;
     const rgb = hexToRgbTriplet(f.color);
+    // Vầng màu gọn quanh từng thành (KHÔNG tràn rộng chồng chéo làm trộn màu đục giữa 2 phe!)
     const radius = node.tier === 'DO_THANH'
-      ? 490
+      ? 245
       : node.tier === 'TRONG_TRAN'
-        ? 400
+        ? 205
         : node.tier === 'HUYEN_THANH'
-          ? 330
-          : 255;
+          ? 175
+          : 145;
 
-    const grad = ctx.createRadialGradient(node.x, node.y, radius * 0.14, node.x, node.y, radius);
-    grad.addColorStop(0, `rgba(${rgb}, 0.30)`);
-    grad.addColorStop(0.52, `rgba(${rgb}, 0.17)`);
-    grad.addColorStop(0.84, `rgba(${rgb}, 0.06)`);
+    const grad = ctx.createRadialGradient(node.x, node.y, radius * 0.25, node.x, node.y, radius);
+    grad.addColorStop(0, `rgba(${rgb}, 0.16)`);
+    grad.addColorStop(0.6, `rgba(${rgb}, 0.07)`);
     grad.addColorStop(1, `rgba(${rgb}, 0)`);
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
     ctx.fill();
-
-    // Đường biên ảnh hưởng nét đứt nhẹ quanh từng thành của phe
-    ctx.strokeStyle = `rgba(${rgb}, 0.36)`;
-    ctx.lineWidth = 4;
-    ctx.setLineDash([16, 14]);
-    ctx.beginPath();
-    ctx.arc(node.x, node.y, radius * 0.52, 0, Math.PI * 2);
-    ctx.stroke();
   }
-  ctx.setLineDash([]);
   ctx.restore();
 }
 

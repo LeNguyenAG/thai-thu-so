@@ -547,17 +547,15 @@ function paintOfficialAtlasOntoBg(geoProjection, terrainFeatures) {
     let v1 = (br.svgY - ATLAS_MAP_BOUNDS.minY) / ATLAS_MAP_BOUNDS.height;
 
     const isInlandOnly = !terrainFeatures?.sea;
-    if (isInlandOnly) {
-      // KẸP CHẶT KHUNG CẮT ẢNH TRONG ĐẤT LIỀN (u <= 0.72, v <= 0.76) để các trận nội địa KHÔNG BAO GIỜ dính mép biển xanh!
-      const maxU = 0.72;
-      const maxV = 0.76;
-      const spanU = Math.max(0.18, Math.min(maxU - 0.04, u1 - u0));
-      const spanV = Math.max(0.18, Math.min(maxV - 0.04, v1 - v0));
-      u0 = Math.max(0.02, Math.min(maxU - spanU, u0));
-      u1 = u0 + spanU;
-      v0 = Math.max(0.02, Math.min(maxV - spanV, v0));
-      v1 = v0 + spanV;
-    }
+    const maxU = isInlandOnly ? 0.72 : 0.99;
+    const maxV = isInlandOnly ? 0.76 : 0.99;
+    const minBound = 0.01;
+    const spanU = Math.max(0.16, Math.min(maxU - minBound, u1 - u0));
+    const spanV = Math.max(0.16, Math.min(maxV - minBound, v1 - v0));
+    u0 = Math.max(minBound, Math.min(maxU - spanU, u0));
+    u1 = u0 + spanU;
+    v0 = Math.max(minBound, Math.min(maxV - spanV, v0));
+    v1 = v0 + spanV;
 
     const sx = Math.max(0, Math.min(imgW - 4, u0 * imgW));
     const sy = Math.max(0, Math.min(imgH - 4, v0 * imgH));
@@ -565,16 +563,16 @@ function paintOfficialAtlasOntoBg(geoProjection, terrainFeatures) {
     const sh = Math.max(4, Math.min(imgH - sy, (v1 - v0) * imgH));
 
     bctx.save();
-    bctx.fillStyle = '#241d14';
+    bctx.fillStyle = '#2a2217';
     bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
-    // Phủ kín toàn khung bằng đúng lát cắt bản đồ gốc han-imperial-atlas-v1.5.1.png!
-    const destX = u0 < 0 ? ((-u0) / Math.max(0.01, u1 - u0)) * bgCanvas.width : 0;
-    const destY = v0 < 0 ? ((-v0) / Math.max(0.01, v1 - v0)) * bgCanvas.height : 0;
-    const destW = (sw / Math.max(1, (u1 - u0) * imgW)) * bgCanvas.width;
-    const destH = (sh / Math.max(1, (v1 - v0) * imgH)) * bgCanvas.height;
+    // Luôn phủ kín 100% khung canvas (0, 0, width, height) để KHÔNG BAO GIỜ hở góc đen hình vuông!
+    const destX = 0;
+    const destY = 0;
+    const destW = bgCanvas.width;
+    const destH = bgCanvas.height;
     bctx.drawImage(img, sx, sy, sw, sh, destX, destY, destW, destH);
-    // Lớp phủ tương phản ấm nhẹ giúp thành trì, quân lính & quan đạo cực kỳ nổi bật mà vẫn giữ nguyên địa hình gốc!
-    bctx.fillStyle = 'rgba(14, 11, 7, 0.24)';
+    // Phủ tối rất nhẹ (14%) để giữ nguyên độ sắc nét bản đồ gốc mà thành trì & quân lính vẫn nổi bật
+    bctx.fillStyle = 'rgba(14, 11, 7, 0.14)';
     bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
     bctx.restore();
     atlasPaintVersion += 1;
