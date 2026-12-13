@@ -1,5 +1,8 @@
 import { evaluateAiExperience } from './arenaEngine.js';
 import {
+  desertDunes as MAP_DESERT_DUNES,
+  forestClusters as MAP_FOREST_CLUSTERS,
+  hillClusters as MAP_HILL_CLUSTERS,
   lakes as MAP_LAKES,
   mountainRanges as MAP_MOUNTAINS,
   provinceByCode as MAP_PROVINCE_BY_CODE,
@@ -3173,13 +3176,94 @@ export function buildTacticalTerrainFeatures(
     }
   }
 
+  // 5d. CHIẾU CHÍNH XÁC CỬA ẢI LỊCH SỬ, GÒ ĐỒI, RỪNG CÂY & CỒN CÁT THỰC TẾ TỪ BẢN ĐỒ CHÍNH WEB (threeKingdomsMap.js)!
+  const passes = [];
+  const hills = [];
+  const forestPatches = [];
+  if (geoProjection?.project) {
+    for (const ps of MAP_PASSES) {
+      const p = geoProjection.project(ps.x, ps.y);
+      if (p.x < 120 || p.x > W - 120 || p.y < 120 || p.y > H - 120) continue;
+      const nearbyNode = (nodes || []).find((n) => Math.hypot(n.x - p.x, n.y - p.y) < 165);
+      passes.push({
+        name: ps.name,
+        note: ps.note || '',
+        x: Math.round(p.x),
+        y: Math.round(p.y),
+        hasNode: Boolean(nearbyNode),
+      });
+    }
+    for (const hc of MAP_HILL_CLUSTERS) {
+      const p = geoProjection.project(hc.x, hc.y);
+      if (p.x < 100 || p.x > W - 100 || p.y < 100 || p.y > H - 100) continue;
+      const clash = (nodes || []).some((n) => Math.hypot(n.x - p.x, n.y - p.y) < 155);
+      if (!clash) {
+        hills.push({
+          x: Math.round(p.x),
+          y: Math.round(p.y),
+          rx: Math.max(125, Math.min(220, Math.round(geoProjection.scale * 3.1))),
+          ry: Math.max(72, Math.min(130, Math.round(geoProjection.scale * 1.8))),
+        });
+      }
+    }
+    for (const fc of MAP_FOREST_CLUSTERS) {
+      const p = geoProjection.project(fc.x, fc.y);
+      if (p.x < 100 || p.x > W - 100 || p.y < 100 || p.y > H - 100) continue;
+      const clash = (nodes || []).some((n) => Math.hypot(n.x - p.x, n.y - p.y) < 150);
+      if (!clash) {
+        forestPatches.push({
+          x: Math.round(p.x),
+          y: Math.round(p.y),
+          r: Math.max(92, Math.min(168, Math.round(122 * (fc.scale || 1)))),
+        });
+      }
+    }
+    for (const dd of MAP_DESERT_DUNES) {
+      const p = geoProjection.project(dd.x, dd.y);
+      if (p.x < 120 || p.x > W - 120 || p.y < 120 || p.y > H - 120) continue;
+      const clash = (nodes || []).some((n) => Math.hypot(n.x - p.x, n.y - p.y) < 180)
+        || dunes.some((d) => Math.hypot(d.x - p.x, d.y - p.y) < 220);
+      if (!clash) {
+        dunes.push({ x: Math.round(p.x), y: Math.round(p.y), rx: 215, ry: 108, name: 'Cồn Cát Tây Vực' });
+      }
+    }
+  }
+
+  // Tổng hợp tỷ trọng địa hình thực tế từ các thành DB của vùng đang giao chiến
+  const terrainCounts = { DONG_BANG: 0, NUI: 0, SONG: 0, RUNG: 0, DOI: 0, SA_MAC: 0, BIEN: 0 };
+  for (let i = 0; i < (nodes || []).length; i += 1) {
+    const n = nodes[i];
+    if (!n?.isDbCity) continue;
+    const t = n.terrain || 'DONG_BANG';
+    terrainCounts[t] = (terrainCounts[t] || 0) + 1;
+  }
+  let dominantTerrain = 'DONG_BANG';
+  let bestCount = -1;
+  for (const [tk, cnt] of Object.entries(terrainCounts)) {
+    if (cnt > bestCount) {
+      bestCount = cnt;
+      dominantTerrain = tk;
+    }
+  }
+  const regionTerrainProfile = {
+    dominant: dominantTerrain,
+    counts: terrainCounts,
+    hasPasses: passes.length > 0,
+    hasRivers: rivers.length > 0,
+    hasMountains: mountains.length > 0,
+  };
+
   return {
     archetype,
+    regionTerrainProfile,
     river,
     rivers,
     lakes,
     sea,
     mountains,
+    passes,
+    hills,
+    forestPatches,
     swamps,
     jungles,
     dunes,

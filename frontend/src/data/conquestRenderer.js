@@ -2291,25 +2291,109 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
   const isFlood = weather?.code === 'NUOC_LEN';
   const isLowTide = weather?.code === 'NUOC_RONG';
   const isSnow = weather?.code === 'BAO_TUYET';
+  const domTerrain = terrainFeatures.regionTerrainProfile?.dominant || 'DONG_BANG';
 
-  // 0a. Miền sinh thái cố định chiếu từ bản đồ chính (cắt gọn trong khung W×H)
+  // 0. Tông màu bản đồ lụa cổ Tam Quốc đồng bộ theo loại địa hình chủ đạo của vùng đang giao chiến!
+  ctx.save();
+  const toneMap = {
+    SA_MAC: 'rgba(186, 134, 62, 0.14)',
+    DONG_BANG: 'rgba(168, 140, 72, 0.10)',
+    NUI: 'rgba(84, 78, 66, 0.14)',
+    RUNG: 'rgba(42, 74, 44, 0.13)',
+    DOI: 'rgba(138, 112, 68, 0.12)',
+    SONG: 'rgba(54, 98, 102, 0.11)',
+    BIEN: 'rgba(42, 86, 106, 0.11)',
+  };
+  ctx.fillStyle = toneMap[domTerrain] || 'rgba(148, 120, 72, 0.10)';
+  ctx.fillRect(0, 0, W, H);
+
+  // Viền tối cổ điển bốn góc kiểu họa đồ chiến trận Tam Quốc
+  const vig = ctx.createRadialGradient(W * 0.5, H * 0.5, Math.min(W, H) * 0.38, W * 0.5, H * 0.5, Math.max(W, H) * 0.68);
+  vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  vig.addColorStop(1, 'rgba(18, 12, 6, 0.34)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
+  ctx.restore();
+
+  // 0a. Miền sinh thái cố định chiếu từ bản đồ chính (Sa mạc, Sơn lâm, Bình nguyên, Gò đồi) kèm vân họa đồ cổ!
   if (terrainFeatures.terrainPolys?.length) {
     ctx.save();
     ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
     for (const tz of terrainFeatures.terrainPolys) {
       if (!tz.points?.length) continue;
+      ctx.save();
       ctx.beginPath();
       ctx.moveTo(tz.points[0].x, tz.points[0].y);
       for (let i = 1; i < tz.points.length; i += 1) ctx.lineTo(tz.points[i].x, tz.points[i].y);
       ctx.closePath();
       ctx.fillStyle = tz.type === 'SA_MAC'
-        ? 'rgba(196, 152, 74, 0.14)'
+        ? 'rgba(196, 148, 72, 0.18)'
         : tz.type === 'RUNG'
-          ? 'rgba(38, 92, 46, 0.14)'
+          ? 'rgba(34, 78, 42, 0.18)'
           : tz.type === 'DOI'
-            ? 'rgba(128, 108, 66, 0.12)'
-            : 'rgba(116, 148, 72, 0.08)';
+            ? 'rgba(132, 106, 64, 0.16)'
+            : 'rgba(142, 148, 74, 0.13)';
       ctx.fill();
+      ctx.strokeStyle = tz.type === 'SA_MAC'
+        ? 'rgba(218, 174, 96, 0.28)'
+        : tz.type === 'RUNG'
+          ? 'rgba(72, 122, 74, 0.26)'
+          : 'rgba(182, 152, 92, 0.24)';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([18, 14]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Vân địa hình cổ cắt gọn bên trong từng vùng sinh thái
+      ctx.clip();
+      let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+      for (let pi = 0; pi < tz.points.length; pi += 1) {
+        if (tz.points[pi].x < minX) minX = tz.points[pi].x;
+        if (tz.points[pi].x > maxX) maxX = tz.points[pi].x;
+        if (tz.points[pi].y < minY) minY = tz.points[pi].y;
+        if (tz.points[pi].y > maxY) maxY = tz.points[pi].y;
+      }
+      const x0 = Math.max(0, Math.floor(minX / 260) * 260);
+      const x1 = Math.min(W, maxX);
+      const y0 = Math.max(0, Math.floor(minY / 220) * 220);
+      const y1 = Math.min(H, maxY);
+      ctx.lineWidth = 2.2;
+      if (tz.type === 'DONG_BANG') {
+        // Luống ruộng bậc thang cổ điển vùng Đồng Bằng Hoa Bắc / Trung Nguyên
+        ctx.strokeStyle = 'rgba(214, 186, 106, 0.16)';
+        ctx.beginPath();
+        for (let gy = y0; gy <= y1; gy += 220) {
+          for (let gx = x0; gx <= x1; gx += 260) {
+            ctx.moveTo(gx + 20, gy + 30); ctx.lineTo(gx + 135, gy + 30);
+            ctx.moveTo(gx + 20, gy + 54); ctx.lineTo(gx + 135, gy + 54);
+            ctx.moveTo(gx + 20, gy + 78); ctx.lineTo(gx + 135, gy + 78);
+          }
+        }
+        ctx.stroke();
+      } else if (tz.type === 'SA_MAC') {
+        // Sóng cát uốn lượn vùng Hà Tây / Tây Vực
+        ctx.strokeStyle = 'rgba(235, 194, 114, 0.22)';
+        ctx.beginPath();
+        for (let gy = y0; gy <= y1; gy += 220) {
+          for (let gx = x0; gx <= x1; gx += 260) {
+            ctx.moveTo(gx + 15, gy + 60);
+            ctx.quadraticCurveTo(gx + 95, gy + 24, gx + 175, gy + 60);
+          }
+        }
+        ctx.stroke();
+      } else if (tz.type === 'DOI') {
+        // Đường đồng mức gò đồi Giang Đông
+        ctx.strokeStyle = 'rgba(176, 146, 88, 0.22)';
+        ctx.beginPath();
+        for (let gy = y0; gy <= y1; gy += 240) {
+          for (let gx = x0; gx <= x1; gx += 280) {
+            ctx.moveTo(gx + 20, gy + 90);
+            ctx.quadraticCurveTo(gx + 95, gy + 32, gx + 170, gy + 90);
+          }
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
     }
     ctx.restore();
   }
@@ -2524,16 +2608,22 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
       ctx.lineTo(last.x, last.y);
     };
     traceRiver();
-    ctx.strokeStyle = isLowTide ? 'rgba(196, 168, 112, 0.72)' : isFlood ? 'rgba(54, 130, 170, 0.45)' : 'rgba(92, 76, 48, 0.55)';
-    ctx.lineWidth = Math.max((river.baseWidth || 82) * 1.25, effW + 28);
+    ctx.strokeStyle = isLowTide ? 'rgba(198, 170, 114, 0.78)' : isFlood ? 'rgba(54, 130, 170, 0.48)' : 'rgba(124, 102, 66, 0.62)';
+    ctx.lineWidth = Math.max((river.baseWidth || 82) * 1.28, effW + 30);
     ctx.stroke();
     traceRiver();
-    ctx.strokeStyle = isSnow ? 'rgba(130, 185, 215, 0.84)' : isFlood ? 'rgba(20, 96, 152, 0.88)' : 'rgba(24, 92, 126, 0.82)';
+    ctx.strokeStyle = isSnow ? 'rgba(130, 185, 215, 0.84)' : isFlood ? 'rgba(20, 96, 152, 0.88)' : 'rgba(38, 102, 116, 0.84)';
     ctx.lineWidth = effW;
     ctx.stroke();
+    // Lòng sông sâu tông xanh ngọc cổ điển
     traceRiver();
-    ctx.strokeStyle = isFlood ? 'rgba(198, 244, 255, 0.68)' : 'rgba(138, 218, 245, 0.44)';
-    ctx.lineWidth = effW * 0.28;
+    ctx.strokeStyle = isSnow ? 'rgba(104, 156, 188, 0.65)' : 'rgba(22, 68, 86, 0.56)';
+    ctx.lineWidth = effW * 0.54;
+    ctx.stroke();
+    // Vân sóng Thủy Văn truyền thống chạy dọc dòng sông
+    traceRiver();
+    ctx.strokeStyle = isFlood ? 'rgba(198, 244, 255, 0.68)' : 'rgba(176, 224, 232, 0.46)';
+    ctx.lineWidth = effW * 0.22;
     ctx.setLineDash([28, 34]);
     ctx.lineDashOffset = -elapsed * (isFlood ? 120 : isLowTide ? 28 : 52);
     ctx.stroke();
@@ -2605,16 +2695,38 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     ctx.restore();
   }
 
-  // 1d. BÌNH NGUYÊN / THẢO NGUYÊN KỴ MÃ (+12% tốc hành quân!)
+  // 1d. BÌNH NGUYÊN / THẢO NGUYÊN KỴ MÃ (vẽ ô ruộng lúa vàng cổ điển & đồng cỏ thảo nguyên · +12% tốc!)
   if (terrainFeatures.meadows?.length) {
     ctx.save();
     for (const md of terrainFeatures.meadows) {
-      ctx.fillStyle = md.isSteppe ? 'rgba(92, 138, 72, 0.22)' : 'rgba(196, 166, 68, 0.2)';
-      ctx.strokeStyle = md.isSteppe ? 'rgba(136, 188, 102, 0.42)' : 'rgba(235, 202, 96, 0.42)';
+      ctx.save();
+      ctx.beginPath(); ctx.ellipse(md.x, md.y, md.rx, md.ry, -0.15, 0, Math.PI * 2);
+      ctx.fillStyle = md.isSteppe ? 'rgba(94, 132, 68, 0.24)' : 'rgba(192, 162, 74, 0.24)';
+      ctx.fill();
+      ctx.strokeStyle = md.isSteppe ? 'rgba(148, 190, 108, 0.45)' : 'rgba(228, 194, 96, 0.46)';
       ctx.lineWidth = 3;
       ctx.setLineDash([16, 12]);
-      ctx.beginPath(); ctx.ellipse(md.x, md.y, md.rx, md.ry, -0.15, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.stroke();
       ctx.setLineDash([]);
+
+      // Họa tiết ô ruộng lúa vàng cổ / thảm cỏ thảo nguyên cắt bên trong vùng bình nguyên
+      ctx.clip();
+      ctx.strokeStyle = md.isSteppe ? 'rgba(182, 224, 136, 0.24)' : 'rgba(235, 204, 114, 0.24)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let ry = -md.ry; ry <= md.ry; ry += 28) {
+        ctx.moveTo(md.x - md.rx, md.y + ry);
+        ctx.lineTo(md.x + md.rx, md.y + ry - 16);
+      }
+      if (!md.isSteppe) {
+        for (let rx = -md.rx; rx <= md.rx; rx += 64) {
+          ctx.moveTo(md.x + rx, md.y - md.ry);
+          ctx.lineTo(md.x + rx + 18, md.y + md.ry);
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+
       ctx.font = '800 22px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.lineWidth = 4.5;
@@ -2623,6 +2735,54 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
       ctx.strokeText(tag, md.x, md.y);
       ctx.fillStyle = md.isSteppe ? '#c6f5b0' : '#ffea9c';
       ctx.fillText(tag, md.x, md.y);
+    }
+    ctx.restore();
+  }
+
+  // 1d2. GÒ ĐỒI THỦY MẶC CHIẾU TỪ BẢN ĐỒ CHÍNH (hillClusters)
+  if (terrainFeatures.hills?.length) {
+    ctx.save();
+    for (const hl of terrainFeatures.hills) {
+      const mounds = [
+        { ox: -hl.rx * 0.32, oy: hl.ry * 0.14, w: hl.rx * 0.54, h: hl.ry * 0.56, col: '#6e5c3e' },
+        { ox: hl.rx * 0.30, oy: hl.ry * 0.18, w: hl.rx * 0.50, h: hl.ry * 0.50, col: '#635337' },
+        { ox: 0, oy: 0, w: hl.rx * 0.66, h: hl.ry * 0.72, col: '#7d6946' },
+      ];
+      for (const m of mounds) {
+        const g = ctx.createLinearGradient(hl.x + m.ox, hl.y + m.oy - m.h, hl.x + m.ox, hl.y + m.oy + m.h * 0.4);
+        g.addColorStop(0, '#9e8759');
+        g.addColorStop(0.55, m.col);
+        g.addColorStop(1, 'rgba(46, 38, 24, 0.12)');
+        ctx.fillStyle = g;
+        ctx.strokeStyle = 'rgba(44, 34, 20, 0.55)';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(hl.x + m.ox - m.w, hl.y + m.oy + m.h * 0.35);
+        ctx.quadraticCurveTo(hl.x + m.ox, hl.y + m.oy - m.h, hl.x + m.ox + m.w, hl.y + m.oy + m.h * 0.35);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // 1d3. RỪNG TÙNG BÁCH HOÀI CỔ CHIẾU TỪ BẢN ĐỒ CHÍNH (forestClusters)
+  if (terrainFeatures.forestPatches?.length) {
+    ctx.save();
+    for (const fp of terrainFeatures.forestPatches) {
+      ctx.fillStyle = 'rgba(20, 42, 22, 0.32)';
+      ctx.beginPath(); ctx.ellipse(fp.x, fp.y + 8, fp.r * 0.95, fp.r * 0.64, 0, 0, Math.PI * 2); ctx.fill();
+      for (let k = 0; k < 6; k += 1) {
+        const a = (k / 6) * Math.PI * 2 + 0.3;
+        const dist = k === 0 ? 0 : fp.r * 0.48;
+        const tx = fp.x + Math.cos(a) * dist;
+        const ty = fp.y + Math.sin(a) * dist * 0.72;
+        const tr = k === 0 ? fp.r * 0.34 : fp.r * 0.27;
+        ctx.fillStyle = k % 2 === 0 ? '#274f2b' : '#356634';
+        ctx.strokeStyle = '#142b16';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.arc(tx, ty, tr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -2735,34 +2895,39 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
         { ox: 0, oy: 8, w: m.r * 0.78, h: m.r * 0.96, col: '#63665e', shade: '#3b3e39' },
       ];
 
+    // 1h. DÃY NÚI SƠN THỦY TAM QUỐC HOÀI CỔ (sườn đá uốn lượn 2.5D, mây mù vờn đỉnh, chân núi tùng bách!)
     for (const pk of peaks) {
-      // Sườn núi sáng (mặt đón nắng)
-      ctx.fillStyle = pk.col;
-      ctx.strokeStyle = '#1f211e';
+      const mGrad = ctx.createLinearGradient(pk.ox, pk.oy - pk.h, pk.ox, pk.oy + 24);
+      mGrad.addColorStop(0, '#8c8370');
+      mGrad.addColorStop(0.35, pk.col);
+      mGrad.addColorStop(1, '#302c24');
+      ctx.fillStyle = mGrad;
+      ctx.strokeStyle = '#211d16';
       ctx.lineWidth = isGiant ? 3.8 : 2.6;
       ctx.beginPath();
       ctx.moveTo(pk.ox - pk.w, pk.oy + 24);
-      ctx.lineTo(pk.ox, pk.oy - pk.h);
-      ctx.lineTo(pk.ox + pk.w, pk.oy + 24);
+      ctx.quadraticCurveTo(pk.ox - pk.w * 0.44, pk.oy - pk.h * 0.34, pk.ox, pk.oy - pk.h);
+      ctx.quadraticCurveTo(pk.ox + pk.w * 0.44, pk.oy - pk.h * 0.34, pk.ox + pk.w, pk.oy + 24);
       ctx.closePath();
       ctx.fill(); ctx.stroke();
 
-      // Sườn núi tối (tạo khối 3D sắc cạnh!)
+      // Sườn núi tối tạo khối sơn thủy
       ctx.fillStyle = pk.shade;
       ctx.beginPath();
       ctx.moveTo(pk.ox, pk.oy - pk.h);
-      ctx.lineTo(pk.ox + pk.w * 0.14, pk.oy + 24);
+      ctx.quadraticCurveTo(pk.ox + pk.w * 0.16, pk.oy - pk.h * 0.18, pk.ox + pk.w * 0.14, pk.oy + 24);
       ctx.lineTo(pk.ox + pk.w, pk.oy + 24);
+      ctx.quadraticCurveTo(pk.ox + pk.w * 0.44, pk.oy - pk.h * 0.34, pk.ox, pk.oy - pk.h);
       ctx.closePath();
       ctx.fill();
 
-      // Đỉnh tuyết trắng hoặc đá vôi sáng
-      ctx.fillStyle = (isSnow || m.snowy) ? 'rgba(238, 248, 255, 0.88)' : 'rgba(232, 224, 206, 0.45)';
+      // Đỉnh tuyết trắng hoặc đỉnh đá vôi sáng cổ điển
+      ctx.fillStyle = (isSnow || m.snowy) ? 'rgba(238, 248, 255, 0.88)' : 'rgba(232, 218, 190, 0.42)';
       ctx.beginPath();
       ctx.moveTo(pk.ox, pk.oy - pk.h);
-      ctx.lineTo(pk.ox - pk.w * 0.34, pk.oy - pk.h * 0.54);
-      ctx.lineTo(pk.ox - pk.w * 0.08, pk.oy - pk.h * 0.64);
-      ctx.lineTo(pk.ox + pk.w * 0.28, pk.oy - pk.h * 0.58);
+      ctx.lineTo(pk.ox - pk.w * 0.3, pk.oy - pk.h * 0.56);
+      ctx.lineTo(pk.ox - pk.w * 0.06, pk.oy - pk.h * 0.65);
+      ctx.lineTo(pk.ox + pk.w * 0.25, pk.oy - pk.h * 0.58);
       ctx.closePath();
       ctx.fill();
     }
@@ -2770,7 +2935,7 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     // Dải mây mù vờn quanh sườn núi khổng lồ!
     if (isGiant) {
       const drift = Math.sin(elapsed * 0.8 + m.x * 0.01) * 26;
-      ctx.fillStyle = 'rgba(235, 244, 248, 0.26)';
+      ctx.fillStyle = 'rgba(235, 240, 232, 0.24)';
       ctx.beginPath(); ctx.ellipse(-m.r * 0.22 + drift, -m.r * 0.34, m.r * 0.58, 24, -0.08, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.ellipse(m.r * 0.28 - drift * 0.7, -m.r * 0.12, m.r * 0.46, 20, 0.06, 0, Math.PI * 2); ctx.fill();
     }
@@ -2783,6 +2948,65 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     ctx.strokeText(labelTxt, 0, m.r * 0.54);
     ctx.fillStyle = isGiant ? '#fff2c2' : '#f2e8ce';
     ctx.fillText(labelTxt, 0, m.r * 0.54);
+    ctx.restore();
+  }
+
+  // 1i. CỬA ẢI LỊCH SỬ CHIẾU TỪ BẢN ĐỒ CHÍNH WEB (Hàm Cốc Quan, Đồng Quan, Hổ Lao Quan, Kiếm Các, Vũ Quan...)
+  if (terrainFeatures.passes?.length) {
+    ctx.save();
+    for (const ps of terrainFeatures.passes) {
+      ctx.save();
+      ctx.translate(ps.x, ps.y);
+
+      // Đôi vách đá kẹp hẻm núi + tường đá cửa ải cổ Tam Quốc
+      for (const side of [-1, 1]) {
+        ctx.fillStyle = '#4e463a';
+        ctx.strokeStyle = '#241e16';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(side * 42, 24);
+        ctx.lineTo(side * 74, -22);
+        ctx.lineTo(side * 108, 24);
+        ctx.closePath();
+        ctx.fill(); ctx.stroke();
+      }
+      if (!ps.hasNode) {
+        // Trường thành đá chắn giữa hẻm ải + đôi chòi canh mái ngói cổ
+        ctx.fillStyle = '#6c5f4c';
+        ctx.strokeStyle = '#d9b86c';
+        ctx.lineWidth = 2.8;
+        ctx.fillRect(-54, -12, 108, 22);
+        ctx.strokeRect(-54, -12, 108, 22);
+        ctx.fillStyle = '#22170e';
+        ctx.beginPath(); ctx.arc(0, 10, 14, Math.PI, Math.PI * 2); ctx.fill();
+        for (const side of [-1, 1]) {
+          ctx.fillStyle = '#524739';
+          ctx.fillRect(side * 42 - 12, -26, 24, 24);
+          ctx.strokeRect(side * 42 - 12, -26, 24, 24);
+          ctx.fillStyle = '#7d3a2c';
+          ctx.beginPath();
+          ctx.moveTo(side * 42 - 18, -24);
+          ctx.lineTo(side * 42, -40);
+          ctx.lineTo(side * 42 + 18, -24);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+        }
+        // Biển tên Cửa Ải cổ điển
+        ctx.font = '900 26px "Segoe UI", Inter, system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const pTxt = `🏯 ${ps.name}`;
+        const pw = Math.max(150, ctx.measureText(pTxt).width + 28);
+        ctx.fillStyle = 'rgba(18, 13, 8, 0.88)';
+        ctx.strokeStyle = '#d9b566';
+        ctx.lineWidth = 2.8;
+        ctx.fillRect(-pw / 2, 22, pw, 36);
+        ctx.strokeRect(-pw / 2, 22, pw, 36);
+        ctx.fillStyle = '#ffebb3';
+        ctx.fillText(pTxt, 0, 40);
+      }
+      ctx.restore();
+    }
     ctx.restore();
   }
 }

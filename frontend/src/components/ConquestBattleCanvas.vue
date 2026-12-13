@@ -280,9 +280,12 @@ function computeOptimalCanvasMetrics() {
   const mobile = isMobileDevice.value;
   const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.85 : 2.0);
   const cssW = canvasRef.value?.clientWidth || window.innerWidth || 1440;
+  const cssH = canvasRef.value?.clientHeight || window.innerHeight || 900;
+  // Đồng bộ tỉ lệ chuẩn 5400:3040 theo đúng khung hiển thị thực tế (object-fit: contain) trên cả màn dọc điện thoại lẫn màn rộng PC!
+  const fittedCssW = Math.min(cssW, cssH * (W / H));
   const maxW = mobile ? 1920 : 2560;
   const minW = mobile ? 1080 : 1440;
-  const targetW = Math.min(maxW, Math.max(minW, Math.round(cssW * dpr)));
+  const targetW = Math.min(maxW, Math.max(minW, Math.round(fittedCssW * dpr)));
   const nextScale = Math.min(mobile ? 0.36 : 0.48, Math.max(mobile ? 0.22 : 0.28, Math.round((targetW / W) * 100) / 100));
   return {
     nextScale,
