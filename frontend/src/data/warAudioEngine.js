@@ -8,9 +8,27 @@ let ctx = null;
 let masterOut = null;
 let noiseBuffer = null;
 let unlockBound = false;
+const audioStateListeners = new Set();
 const lastPlayedAt = new Map();
 let recentBurstCount = 0;
 let recentBurstWindowTs = 0;
+
+function notifyAudioState() {
+  const unlocked = Boolean(ctx && ctx.state === 'running');
+  for (const fn of audioStateListeners) {
+    try { fn(unlocked); } catch { /* ignore */ }
+  }
+}
+
+export function isWarAudioUnlocked() {
+  return Boolean(ctx && ctx.state === 'running');
+}
+
+export function subscribeWarAudioState(fn) {
+  if (typeof fn !== 'function') return () => {};
+  audioStateListeners.add(fn);
+  return () => audioStateListeners.delete(fn);
+}
 
 function ensureAudio() {
   if (typeof window === 'undefined') return null;
@@ -30,6 +48,7 @@ function ensureAudio() {
     comp.connect(masterGain);
     masterGain.connect(ctx.destination);
     masterOut = comp;
+    ctx.onstatechange = () => notifyAudioState();
 
     // Tạo sẵn buffer nhiễu 1.5s dùng chung cho tiếng nổ pháo, lửa cháy, gạch vỡ, tên xé gió!
     const len = Math.floor(ctx.sampleRate * 1.5);
@@ -40,44 +59,52 @@ function ensureAudio() {
     }
   }
   if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
-    ctx.resume().catch(() => {});
+    ctx.resume().then(() => notifyAudioState()).catch(() => {});
   }
   return ctx;
 }
 
 /**
- * Mở khóa tuyệt đối Web Audio API trên iPhone / iPad Safari (bắt buộc chạy trong cử chỉ chạm đầu tiên của người dùng!).
+ * Mở khóa tuyệt đối Web Audio API trên iPhone / iPad Safari & Chrome Mobile (chạy trong cử chỉ chạm đầu tiên hoặc khi quay lại tab!).
  */
 export function unlockWarAudio() {
   const audio = ensureAudio();
-  if (!audio) return;
+  if (!audio) return false;
   try {
     if (audio.state !== 'running') {
-      audio.resume().catch(() => {});
+      audio.resume().then(() => notifyAudioState()).catch(() => {});
     }
     const silent = audio.createBuffer(1, 1, audio.sampleRate || 22050);
     const src = audio.createBufferSource();
     src.buffer = silent;
     src.connect(audio.destination);
     src.start(0);
-  } catch { /* ignore */ }
+    notifyAudioState();
+    return audio.state === 'running';
+  } catch {
+    return false;
+  }
 }
 
 if (typeof window !== 'undefined' && !unlockBound) {
   unlockBound = true;
-  const onFirstGesture = () => {
-    unlockWarAudio();
-    if (ctx && ctx.state === 'running') {
-      window.removeEventListener('touchstart', onFirstGesture, true);
-      window.removeEventListener('pointerdown', onFirstGesture, true);
-      window.removeEventListener('mousedown', onFirstGesture, true);
-      window.removeEventListener('keydown', onFirstGesture, true);
+  const onUserGesture = () => {
+    if (!ctx || ctx.state !== 'running') {
+      unlockWarAudio();
     }
   };
-  window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
-  window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
-  window.addEventListener('mousedown', onFirstGesture, { capture: true, passive: true });
-  window.addEventListener('keydown', onFirstGesture, { capture: true, passive: true });
+  // Giữ listener nhẹ ở chế độ passive để tự động khôi phục âm thanh khi iOS Safari bị interrupted (chuyển app/khóa màn hình)
+  window.addEventListener('touchstart', onUserGesture, { capture: true, passive: true });
+  window.addEventListener('pointerdown', onUserGesture, { capture: true, passive: true });
+  window.addEventListener('mousedown', onUserGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', onUserGesture, { capture: true, passive: true });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && ctx && ctx.state !== 'running') {
+        ctx.resume().then(() => notifyAudioState()).catch(() => {});
+      }
+    });
+  }
 }
 
 function playNoiseBurst(audio, {
@@ -262,9 +289,13 @@ export function playWarSfx(type, muted = false) {
       playTone(audio, { start: 0, duration: 0.075, type: 'triangle', freqStart: 260, freqEnd: 115, gain: 0.16, filterFreq: 700 });
       playNoiseBurst(audio, { start: 0.01, duration: 0.12, filterType: 'bandpass', freqStart: 2900, freqEnd: 850, q: 2.0, gain: 0.18 });
     } else if (type === 'march') {
-      // Trống lệnh xuất quân gọn dứt khoát
+      // Tiếng hành quân Tam Quốc: Trống lệnh xuất quân + 3 nhịp bước chân rầm rập gọn nhẹ
       playTaikoHit(audio, 0, 0.72);
-      playNoiseBurst(audio, { start: 0.05, duration: 0.12, filterType: 'bandpass', freqStart: 500, freqEnd: 240, q: 1.2, gain: 0.14 });
+      for (let step = 0; step < 3; step += 1) {
+        const t0 = 0.09 + step * 0.105;
+        playTone(audio, { start: t0, duration: 0.075, type: 'triangle', freqStart: 105 - step * 4, freqEnd: 46, gain: 0.16, filterFreq: 260 });
+        playNoiseBurst(audio, { start: t0, duration: 0.065, filterType: 'bandpass', freqStart: 540, freqEnd: 220, q: 1.3, gain: 0.12 });
+      }
     } else if (type === 'clash' || type === 'sword') {
       playSwordClash(audio, 0, 1);
       playTaikoHit(audio, 0.02, 0.45);

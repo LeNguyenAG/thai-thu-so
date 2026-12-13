@@ -16,7 +16,7 @@ import {
   X,
 } from '@lucide/vue';
 import { applyGeneralDamage, evaluateAiExperience, playArenaSfx } from '../data/arenaEngine.js';
-import { unlockWarAudio } from '../data/warAudioEngine.js';
+import { isWarAudioUnlocked, subscribeWarAudioState, unlockWarAudio } from '../data/warAudioEngine.js';
 import { acquireFocusMode, deepClone } from '../utils/activityManager.js';
 import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import ConquestControlModal from './ConquestControlModal.vue';
@@ -118,7 +118,27 @@ const paused = ref(false);
 const showHelp = ref(false);
 const showHistory = ref(false);
 const showControls = ref(false);
-const muted = ref(false);
+const muted = ref(typeof window !== 'undefined' && window.localStorage?.getItem('tts_battle_muted') === '1');
+const audioUnlocked = ref(isWarAudioUnlocked());
+let unsubAudioState = null;
+
+function toggleMute() {
+  if (muted.value) {
+    muted.value = false;
+    try { window.localStorage?.setItem('tts_battle_muted', '0'); } catch {}
+    unlockWarAudio();
+    audioUnlocked.value = isWarAudioUnlocked();
+    playArenaSfx('march', false);
+  } else if (!audioUnlocked.value) {
+    // Trên điện thoại khi trình duyệt chưa cấp quyền âm thanh: chạm 1 lần để mở khóa ngay thay vì tắt tiếng!
+    unlockWarAudio();
+    audioUnlocked.value = isWarAudioUnlocked();
+    playArenaSfx('march', false);
+  } else {
+    muted.value = true;
+    try { window.localStorage?.setItem('tts_battle_muted', '1'); } catch {}
+  }
+}
 const isBrowserFullscreen = ref(false);
 const isPseudoFullscreen = ref(false);
 const matchEnded = ref(false);
@@ -636,9 +656,10 @@ function addScreenShake() {
 }
 
 function spawnParticles(x, y, color, count = 12, speedScale = 1, debris = false) {
-  const maxP = isMobileDevice.value ? 34 : 64;
+  if (avgFrameMs > 26) return;
+  const maxP = isMobileDevice.value ? 36 : 70;
   if (state.particles.length > maxP) return;
-  const effCount = isMobileDevice.value ? Math.max(2, Math.ceil(count * 0.4)) : Math.max(3, Math.ceil(count * 0.65));
+  const effCount = isMobileDevice.value ? Math.max(2, Math.ceil(count * 0.45)) : Math.max(3, Math.ceil(count * 0.68));
   const allow = Math.min(effCount, maxP + 4 - state.particles.length);
   for (let i = 0; i < allow; i += 1) {
     const a = Math.random() * Math.PI * 2;
@@ -660,9 +681,10 @@ function spawnParticles(x, y, color, count = 12, speedScale = 1, debris = false)
 }
 
 function spawnSmoke(x, y, count = 4, dark = false) {
-  const maxP = isMobileDevice.value ? 34 : 64;
+  if (avgFrameMs > 25) return;
+  const maxP = isMobileDevice.value ? 36 : 70;
   if (state.particles.length > maxP) return;
-  const effCount = Math.min(2, count);
+  const effCount = Math.min(isMobileDevice.value ? 2 : 3, count);
   for (let i = 0; i < effCount; i += 1) {
     state.particles.push({
       x: x + (Math.random() - 0.5) * 28, y: y + (Math.random() - 0.5) * 20,
@@ -969,7 +991,7 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
     onWater: false,
   });
   if (!isBandit) {
-    playArenaSfx('march', muted.value);
+    playSyncSfx('march');
     if (routeCodes.length > 2) {
       showCmdToast(`🛤️ Hành quân xuyên ${routeCodes.length - 2} thành đồng minh → ${toNode.short}!`);
     }
@@ -2320,11 +2342,14 @@ function applyOnlineSnapshot(snap) {
     for (const ev of snap.fx) {
       if (ev.k === 'ex') {
         spawnExplosion(ev.x, ev.y, ev.r || 64, ev.c || '#ff7b24', true, true);
-        spawnParticles(ev.x, ev.y, ev.c || '#ff9436', 10, 1.1, true);
+        spawnSmoke(ev.x, ev.y, 2, true);
+        spawnParticles(ev.x, ev.y, ev.c || '#ff9436', 8, 1.05, true);
       } else if (ev.k === 'sl') {
         spawnClashSlashes(ev.x, ev.y, ev.c || '#fff2c2', ev.n || 2, true);
+        spawnParticles(ev.x, ev.y, '#ffe699', 5, 0.85, false);
       } else if (ev.k === 'mf') {
         spawnMuzzleFlash(ev.x, ev.y, ev.a || 0, true);
+        spawnSmoke(ev.x, ev.y, 1, false);
       } else if (ev.k === 'fl') {
         spawnFloat(ev.x, ev.y, ev.t, ev.c || '#ffe59c', true);
       } else if (ev.k === 'sfx' && ev.s) {
@@ -4560,12 +4585,31 @@ function render() {
     const oy = p.sy + (p.ty - p.sy) * prevT - Math.sin(prevT * Math.PI) * p.arc;
     const ang = Math.atan2(py - oy, px - ox);
     if (p.isCannon) {
+      // Bóng đạn pháo trượt trên mặt đất giúp cảm nhận độ cao vòng cung đạn bay!
+      const pyGround = p.sy + (p.ty - p.sy) * p.t;
+      const heightRatio = Math.sin(p.t * Math.PI);
+      ctx.fillStyle = `rgba(10, 8, 6, ${0.34 * (1 - heightRatio * 0.45)})`;
+      ctx.beginPath();
+      ctx.ellipse(px, pyGround + 10, 14 * (1 - heightRatio * 0.25), 6.5 * (1 - heightRatio * 0.25), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3 cuộn khói đen mịn dọc theo quỹ đạo vòng cung (vẽ trực tiếp, 0 cấp phát hạt thừa -> mượt 60fps!)
+      for (let k = 1; k <= 3; k += 1) {
+        const st = Math.max(0, p.t - k * 0.065);
+        const sxP = p.sx + (p.tx - p.sx) * st;
+        const syP = p.sy + (p.ty - p.sy) * st - Math.sin(st * Math.PI) * p.arc;
+        ctx.fillStyle = `rgba(42, 33, 26, ${0.42 - k * 0.1})`;
+        ctx.beginPath();
+        ctx.arc(sxP, syP, 8 + k * 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
       // Đuôi khói đen + vệt lửa rực (phóng to rõ trên 5400×3040!)
-      ctx.strokeStyle = 'rgba(30, 22, 16, 0.58)';
-      ctx.lineWidth = 16;
+      ctx.strokeStyle = 'rgba(30, 22, 16, 0.56)';
+      ctx.lineWidth = 15;
       ctx.lineCap = 'round';
       ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(px, py); ctx.stroke();
-      ctx.strokeStyle = 'rgba(255, 130, 38, 0.92)';
+      ctx.strokeStyle = 'rgba(255, 136, 40, 0.94)';
       ctx.lineWidth = 8.5;
       ctx.beginPath(); ctx.moveTo((ox + px) * 0.5, (oy + py) * 0.5); ctx.lineTo(px, py); ctx.stroke();
       ctx.lineCap = 'butt';
@@ -5409,6 +5453,7 @@ onMounted(() => {
   window.addEventListener('blur', clearHeldKeys);
   document.addEventListener('fullscreenchange', onFullscreenChange);
   document.addEventListener('visibilitychange', handleVisibilitySleep);
+  unsubAudioState = subscribeWarAudioState((unlocked) => { audioUnlocked.value = unlocked; });
   lastFrame = performance.now();
   rafId = window.requestAnimationFrame(loop);
 });
@@ -5417,6 +5462,7 @@ onBeforeUnmount(() => {
   // Lưu ngay snapshot mới nhất lên server (cả WS lẫn keepalive HTTP + sessionStorage) để vào lại y nguyên!
   flushSnapshotBeforeUnload();
   clearTimeout(resizeDprTimer);
+  if (unsubAudioState) { unsubAudioState(); unsubAudioState = null; }
   if (unsubMp) { unsubMp(); unsubMp = null; }
   if (releaseFocus) { releaseFocus(); releaseFocus = null; }
   if (rafId) window.cancelAnimationFrame(rafId);
@@ -5493,7 +5539,13 @@ onBeforeUnmount(() => {
           <button class="ctrl-btn z-step" tabindex="-1" :disabled="zoomLevel >= 3.99" @click="zoomBy(0.3)">+</button>
         </div>
         <button class="ctrl-btn gold" tabindex="-1" title="Toàn màn hình 100% (ẩn hết bảng chèn)" @click="toggleFullscreen"><component :is="(isBrowserFullscreen || isPseudoFullscreen) ? Minimize2 : Maximize2" :size="13" /></button>
-        <button class="ctrl-btn" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
+        <button
+          class="ctrl-btn"
+          :class="{ gold: !muted && !audioUnlocked }"
+          tabindex="-1"
+          :title="muted ? 'Bật âm thanh chiến trận' : (!audioUnlocked ? 'Chạm để cấp quyền phát âm thanh' : 'Tắt âm thanh chiến trận')"
+          @click="toggleMute"
+        ><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
         <button v-if="!isObserver" class="ctrl-btn" tabindex="-1" :disabled="outgoingDrawPending" title="Cầu Hòa / Đình chiến chia đất theo thành đang nắm" @click="declareCeasefireDraw">
           {{ outgoingDrawPending ? '⏳' : '🤝 Hòa' }}
         </button>
@@ -5548,7 +5600,13 @@ onBeforeUnmount(() => {
           <button v-if="!isOnline" class="fs-chip" tabindex="-1" @click="paused = !paused"><component :is="paused ? Play : Pause" :size="13" /></button>
           <button class="fs-chip" tabindex="-1" title="Chiến báo" @click="showHistory = !showHistory; showHelp = false; showControls = false"><History :size="13" /></button>
           <button class="fs-chip" tabindex="-1" title="Luật & Nút" @click="showHelp = !showHelp; showHistory = false; showControls = false"><BookOpen :size="13" /></button>
-          <button class="fs-chip" tabindex="-1" @click="muted = !muted"><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
+          <button
+            class="fs-chip"
+            :class="{ gold: !muted && !audioUnlocked }"
+            tabindex="-1"
+            :title="muted ? 'Bật âm thanh chiến trận' : (!audioUnlocked ? 'Chạm để mở khóa âm thanh trên điện thoại' : 'Tắt âm thanh')"
+            @click="toggleMute"
+          ><component :is="muted ? VolumeX : Volume2" :size="13" /></button>
           <button v-if="!isObserver" class="fs-chip" tabindex="-1" :disabled="outgoingDrawPending" @click="declareCeasefireDraw">🤝</button>
           <button v-if="!isMobileDevice" class="fs-chip" tabindex="-1" title="Thoát Full Map" @click="toggleFullscreen"><Minimize2 :size="13" /></button>
           <button class="fs-chip danger" tabindex="-1" @click="$emit('exit')">✕</button>
