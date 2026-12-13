@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import {
   Award,
   BookOpen,
@@ -46,10 +46,13 @@ import {
 } from '../data/conquestEngine.js';
 import {
   autoBalanceTeams,
+  autoBuildContiguousMatchup,
   buildPreBattleTerritoryReport,
   computeEmpireAttackableTargets,
   evaluateTargetFairness,
+  getAllowedRegionsForSlot,
   resolveEmpireBundleClient,
+  rollFairBorderMatchup,
   validateClientMatchup,
 } from '../data/seasonMatchLogic.js';
 
@@ -108,34 +111,30 @@ const preBattleReport = computed(() => {
 });
 
 function pickAutoSurroundingOpponents(baseCode, totalSlots = Number(factionCount.value) || 2) {
-  const frontier = computeEmpireAttackableTargets(mp.season, baseCode, regionsByCode.value, regionRecords.value);
-  const picked = [baseCode];
-  const usedEmpires = new Set([frontier.empireCode]);
-  // Ưu tiên 1: Các vùng giáp biên trực tiếp của toàn Đế chế (mỗi đối thủ là 1 đế chế riêng biệt!)
-  for (const tg of frontier.targets) {
-    if (picked.length >= 6) break;
-    if (picked.includes(tg.regionCode) || usedEmpires.has(tg.defenderEmpireCode)) continue;
-    picked.push(tg.regionCode);
-    usedEmpires.add(tg.defenderEmpireCode);
-  }
-  // Ưu tiên 2: Nếu thiếu cho trận 5-6 phe, lấy thêm vùng giáp biên còn lại hoặc vùng khác đế chế
-  for (const tg of frontier.targets) {
-    if (picked.length >= 6) break;
-    if (!picked.includes(tg.regionCode)) picked.push(tg.regionCode);
-  }
-  for (const r of regionsList.value) {
-    if (picked.length >= 6) break;
-    if (picked.includes(r.code)) continue;
-    const emp = resolveSeasonEmpire(r.code).empireCode;
-    if (usedEmpires.has(emp)) continue;
-    picked.push(r.code);
-    usedEmpires.add(emp);
-  }
+  const contiguous = autoBuildContiguousMatchup(mp.season, baseCode, 6, regionsByCode.value, regionRecords.value);
+  const picked = contiguous.length >= 2 ? contiguous : [baseCode];
   return {
     codes: picked,
     suggestedNames: picked.slice(1, totalSlots).map((c) => regionsByCode.value[c]?.name || c),
   };
 }
+
+function allowedRegionsForSlot(slotIdx) {
+  return getAllowedRegionsForSlot(mp.season, selectedCodes.value.slice(0, factionCount.value), slotIdx, regionsByCode.value, regionRecords.value);
+}
+
+watch(factionCount, (nextCnt) => {
+  const n = Number(nextCnt) || 2;
+  if (!Object.keys(regionsByCode.value).length) return;
+  const cur = selectedCodes.value.slice(0, n);
+  const check = validateClientMatchup(mp.season, cur, regionsByCode.value, regionRecords.value);
+  if (!check.ok || cur.length < n) {
+    const auto = pickAutoSurroundingOpponents(selectedCodes.value[0] || 'TU_LE', n);
+    selectedCodes.value = auto.codes;
+    if (n >= 3) applyAutoBalancedTeams(n >= 5 ? 3 : 2);
+    else slotTeams.value = ['FFA', 'FFA', 'FFA', 'FFA', 'FFA', 'FFA'];
+  }
+});
 
 async function handleAdvanceSeason() {
   const nextNum = (mp.season?.seasonNumber || 1) + 1;
@@ -390,13 +389,20 @@ function resetAll() {
 
 function setSlotRegion(slotIdx, code) {
   if (slotIdx === 0) {
-    // Khi chọn vùng xuất quân (Phe 1) -> TỰ ĐỘNG gợi ý & điền sẵn các vùng xung quanh có thể đánh!
-    const auto = pickAutoSurroundingOpponents(code, Number(factionCount.value) || 2);
+    // Khi chọn vùng xuất quân (Phe 1) -> TỰ ĐỘNG sắp đặt sẵn các vùng giáp ranh liền kề hợp lý!
+    const n = Number(factionCount.value) || 2;
+    const auto = pickAutoSurroundingOpponents(code, n);
     selectedCodes.value = auto.codes;
+    if (n >= 3) applyAutoBalancedTeams(n >= 5 ? 3 : 2);
     notice.value = auto.suggestedNames.length
-      ? `🎯 Đã chọn ${regionsByCode.value[code]?.name || code} — tự gợi ý đối thủ xung quanh: ${auto.suggestedNames.join(', ')}!`
+      ? `🎯 Đã chọn ${regionsByCode.value[code]?.name || code} — tự sắp đặt mặt trận giáp ranh: ${auto.suggestedNames.join(', ')}!`
       : '';
-    return;
+    return true;
+  }
+  const allowed = allowedRegionsForSlot(slotIdx);
+  if (!allowed.has(code)) {
+    notice.value = `⛔ Không thể chọn ${regionsByCode.value[code]?.name || code}: vùng này KHÔNG giáp ranh với mặt trận hiện tại (hoặc cùng chủ đế chế)! Hãy chọn các vùng giáp biên 🎯.`;
+    return false;
   }
   const next = [...selectedCodes.value];
   const existingIdx = next.slice(0, factionCount.value).indexOf(code);
@@ -410,15 +416,16 @@ function setSlotRegion(slotIdx, code) {
   const check = validateClientMatchup(mp.season, next.slice(0, factionCount.value), regionsByCode.value, regionRecords.value);
   if (!check.ok) {
     notice.value = check.reason;
-    return;
+    return false;
   }
   selectedCodes.value = next;
   notice.value = '';
+  return true;
 }
 
 function onMapRegionClick(code) {
-  setSlotRegion(activeSlot.value, code);
-  activeSlot.value = (activeSlot.value + 1) % factionCount.value;
+  const ok = setSlotRegion(activeSlot.value, code);
+  if (ok) activeSlot.value = (activeSlot.value + 1) % factionCount.value;
 }
 
 const teamBalancePreview = computed(() => {
@@ -492,14 +499,29 @@ function applyPreset(count, codes) {
   activeSlot.value = 0;
 }
 
-function drawRandomBorderMatchup() {
-  const list = bootstrap.value?.matchups || [];
-  if (!list.length) return;
-  const pick = list[Math.floor(Math.random() * list.length)];
-  factionCount.value = 2;
-  setSlotRegion(0, pick.a);
-  setSlotRegion(1, pick.b);
-  notice.value = `🎲 Gieo xăm giáp biên: ${regionsByCode.value[pick.a]?.name} đối đầu ${regionsByCode.value[pick.b]?.name}!`;
+function drawRandomBorderMatchup(anchorSelf = false) {
+  const n = Number(factionCount.value) || 2;
+  const rolled = rollFairBorderMatchup(mp.season, n, regionsByCode.value, {
+    anchorRegionCode: anchorSelf ? selectedCodes.value[0] : null,
+    fallbackLocalRecords: regionRecords.value,
+  });
+  if (!rolled || rolled.regionCodes.length < 2) {
+    notice.value = 'Chưa tìm thấy kèo giáp ranh phù hợp.';
+    return;
+  }
+  factionCount.value = rolled.regionCodes.length;
+  const padded = autoBuildContiguousMatchup(mp.season, rolled.regionCodes[0], 6, regionsByCode.value, regionRecords.value);
+  const nextCodes = [...rolled.regionCodes];
+  for (const c of padded) {
+    if (nextCodes.length >= 6) break;
+    if (!nextCodes.includes(c)) nextCodes.push(c);
+  }
+  selectedCodes.value = nextCodes;
+  const nextTeams = ['FFA', 'FFA', 'FFA', 'FFA', 'FFA', 'FFA'];
+  (rolled.teamAssignments || []).forEach((tid, idx) => { nextTeams[idx] = tid; });
+  slotTeams.value = nextTeams;
+  const names = rolled.regionCodes.map((c) => regionsByCode.value[c]?.name || c).join(' ⚔ ');
+  notice.value = `🎲 Random Trận Công Bằng (${rolled.balanceScore}% · 100% Giáp Ranh): ${names}!`;
 }
 
 function startBattle() {
@@ -778,10 +800,10 @@ onMounted(() => {
           </header>
 
           <div class="quick-presets">
+            <button class="fair-rand-btn" @click="drawRandomBorderMatchup(false)"><Dices :size="14" /> 🎲 Random Trận Công Bằng ({{ factionCount }}P)</button>
+            <button @click="drawRandomBorderMatchup(true)"><Dices :size="14" /> 🎯 Random quanh {{ regionsByCode[selectedCodes[0]]?.short || 'Phe 1' }}</button>
             <button @click="applyPreset(2, ['TU_LE', 'KINH_CHAU'])">⚔️ Tư Lệ vs Kinh Châu</button>
-            <button @click="applyPreset(3, ['TU_LE', 'ICH_CHAU', 'DUONG_CHAU'])">👑 Tam Quốc (3 Vùng)</button>
-            <button @click="applyPreset(4, ['TU_LE', 'KY_CHAU', 'KINH_CHAU', 'DUONG_CHAU'])">🔥 Tứ Hùng (4 Vùng)</button>
-            <button @click="drawRandomBorderMatchup"><Dices :size="14" /> Gieo xăm giáp biên</button>
+            <button @click="applyPreset(4, ['TU_LE', 'KY_CHAU', 'KINH_CHAU', 'DU_CHAU'])">🔥 Trung Nguyên 4 Vùng</button>
           </div>
 
           <div v-if="empireFrontierSuggestion.targets.length" class="frontier-suggest-box">
@@ -832,8 +854,13 @@ onMounted(() => {
                   </em>
                 </span>
                 <select :value="selectedCodes[i - 1]" @change="setSlotRegion(i - 1, $event.target.value)">
-                  <option v-for="r in regionsList" :key="r.code" :value="r.code">
-                    {{ r.name }} ({{ (r.cities || []).length }} thành · ★{{ regionRecords[r.code]?.militaryScore || 0 }})
+                  <option
+                    v-for="r in regionsList"
+                    :key="r.code"
+                    :value="r.code"
+                    :disabled="i > 1 && selectedCodes[i - 1] !== r.code && !allowedRegionsForSlot(i - 1).has(r.code)"
+                  >
+                    {{ (i > 1 && allowedRegionsForSlot(i - 1).has(r.code)) ? '⚔️ ' : (i > 1 && selectedCodes[i - 1] !== r.code ? '⛔ ' : '') }}{{ r.name }} ({{ (r.cities || []).length }} thành · ★{{ regionRecords[r.code]?.militaryScore || 0 }}){{ (i > 1 && selectedCodes[i - 1] !== r.code && !allowedRegionsForSlot(i - 1).has(r.code)) ? ' [Không giáp]' : '' }}
                   </option>
                 </select>
               </div>
@@ -1073,6 +1100,7 @@ onMounted(() => {
 .fair-chip-tag{font-style:normal;font-size:.66rem;font-weight:800;padding:1px 6px;border-radius:999px;border:1px solid currentColor;background:rgba(0,0,0,.35)}
 .frontier-chip.picked,.frontier-chip:hover{border-color:#ffd45e;background:#453212;color:#fff6cc}
 .quick-presets button{display:inline-flex;justify-content:center;align-items:center;gap:5px;padding:8px;border-radius:9px;border:1px solid #5d4f38;background:#1e1811;color:#f1dfb6;font-size:.77rem;font-weight:700;cursor:pointer}
+.quick-presets button.fair-rand-btn{border-color:#e5bd57;background:linear-gradient(135deg,#3f2d0f,#2a1d0a);color:#fff2b8}
 .quick-presets button:hover{border-color:#e5bd57;background:#2f2412}
 
 .selector-group{display:grid;gap:6px}

@@ -1126,6 +1126,48 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
     ctx.moveTo(x - 24, y + 8); ctx.lineTo(x, y - 22); ctx.lineTo(x + 24, y + 8);
     ctx.closePath();
     ctx.fill(); ctx.stroke();
+  } else if (node.tier === 'GIAO_LO') {
+    // NGÃ BA / NGÃ TƯ YẾT HẦU: Quảng trường lát đá bát giác + Cột chỉ đường 4 hướng + Lầu trạm gác mái nhỏ + Đuốc hiệu!
+    const rad = r * 1.02;
+    ctx.fillStyle = '#251e16';
+    ctx.strokeStyle = faction ? faction.color : '#e2be70';
+    ctx.lineWidth = 3.4;
+    ctx.beginPath();
+    for (let s = 0; s < 8; s += 1) {
+      const a = (s / 8) * Math.PI * 2 + Math.PI / 8;
+      const px = x + Math.cos(a) * rad;
+      const py = y + Math.sin(a) * rad * 0.82;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
+
+    // Hoa văn giao lộ chữ thập sáng trên nền đá
+    ctx.strokeStyle = 'rgba(240, 212, 146, 0.45)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(x - rad * 0.72, y); ctx.lineTo(x + rad * 0.72, y);
+    ctx.moveTo(x, y - rad * 0.58); ctx.lineTo(x, y + rad * 0.58);
+    ctx.stroke();
+
+    // Cột mốc đá & biển chỉ đường 4 ngả
+    ctx.fillStyle = '#5c3c1e';
+    ctx.fillRect(x - 4, y - 24, 8, 30);
+    ctx.fillStyle = '#e5c685';
+    ctx.strokeStyle = '#3b2511';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(x - 20, y - 20, 40, 8);
+    ctx.strokeRect(x - 20, y - 20, 40, 8);
+    ctx.fillStyle = roofCol;
+    ctx.strokeStyle = '#ffecad';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x - 18, y - 22);
+    ctx.lineTo(x, y - 36);
+    ctx.lineTo(x + 18, y - 22);
+    ctx.closePath();
+    ctx.fill(); ctx.stroke();
   } else {
     // HUYỆN THÀNH 3D: Đế thành đá + Tường gạch vuông vức + 2 chòi góc nhỏ + Nha Môn mái đao cong cửa đèn ấm + Cổng vòm!
     const w = r * 1.78;

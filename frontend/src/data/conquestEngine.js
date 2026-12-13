@@ -189,6 +189,22 @@ export const CITY_TIER_RULES = Object.freeze({
     scoutRangeBonus: 230,
     summary: 'Đốt khói báo hiệu: mở rộng tầm trinh sát xuyên Sương Mù +230px & tăng tốc phát hiện địch!',
   },
+  GIAO_LO: {
+    tier: 'GIAO_LO',
+    name: 'Ngã Ba / Ngã Tư Yết Hầu',
+    icon: '🚏',
+    defaultTroops: 8,
+    cap: Infinity,
+    regenPerSec: 0.3,
+    wallMaxHp: 28,
+    wallRegenPerSec: 0.45,
+    radius: 46,
+    defenseBonus: 0.08,
+    marchSpeedPct: 0.08,
+    grainPerSec: 0.6,
+    grainLoot: 10,
+    summary: 'Nút giao Ngã 3 / Ngã 4 rẽ nhánh tới nhiều thành khác nhau · Chiếm giữ tăng +8% tốc hành quân & cực dễ đặt 🥷 Mai Phục / 🚧 Cự Mã chặn cùng lúc nhiều hướng!',
+  },
   Y_XA: {
     tier: 'Y_XA',
     name: 'Y Xá Dã Chiến',
@@ -1567,6 +1583,122 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
         extraAdded += 1;
         totalCrossings += crossCount;
       }
+    }
+
+    // 7c. Dựng 1–2 nút giao NGÃ BA / NGÃ TƯ YẾT HẦU (GIAO_LO) thực thụ:
+    // Thay vì nối thẳng chằng chịt giữa 3–4 thành kề nhau, gom các nhánh đó gặp nhau tại 1 điểm Ngã 3 / Ngã 4
+    // => đi ra từ thành gặp Ngã Ba/Ngã Tư rồi rẽ sang 2–3 hướng thành khác cực thoáng mắt & chiến thuật!
+    const removeEdge = (uCode, vCode) => {
+      if (!adjacency.get(uCode)?.has(vCode)) return;
+      adjacency.get(uCode).delete(vCode);
+      adjacency.get(vCode).delete(uCode);
+      for (let ei = edges.length - 1; ei >= 0; ei -= 1) {
+        const [ea, eb] = edges[ei];
+        if ((ea === uCode && eb === vCode) || (ea === vCode && eb === uCode)) {
+          edges.splice(ei, 1);
+          break;
+        }
+      }
+    };
+
+    const usedInJunction = new Set();
+    const junctionNames = ['Ngã Tư Yết Hầu', 'Ngã Ba Quan Đạo', 'Ngã Ba Biên Cảnh'];
+    let createdJunctions = 0;
+    const maxJunctions = nodes.length >= 9 ? 2 : 1;
+
+    // Ưu tiên tìm các cụm tam giác (3 thành nối vòng nhau) hoặc chùm 3–4 thành ở khu vực mặt trận trung tâm
+    const clusterCandidates = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      const a = nodes[i];
+      const nbsA = Array.from(adjacency.get(a.code) || []);
+      for (let m = 0; m < nbsA.length; m += 1) {
+        for (let k = m + 1; k < nbsA.length; k += 1) {
+          const b = byCode[nbsA[m]];
+          const c = byCode[nbsA[k]];
+          if (!b || !c) continue;
+          const isTriangle = adjacency.get(b.code)?.has(c.code);
+          const span = Math.max(Math.hypot(a.x - b.x, a.y - b.y), Math.hypot(b.x - c.x, b.y - c.y), Math.hypot(a.x - c.x, a.y - c.y));
+          if (span > 2200) continue;
+          const owners = new Set([a.ownerId, b.ownerId, c.ownerId].filter(Boolean));
+          clusterCandidates.push({
+            members: [a, b, c],
+            isTriangle,
+            multiFaction: owners.size >= 2,
+            score: (isTriangle ? 120 : 40) + (owners.size >= 2 ? 90 : 0) - span * 0.03,
+          });
+        }
+      }
+    }
+    clusterCandidates.sort((u, v) => v.score - u.score);
+
+    for (const cl of clusterCandidates) {
+      if (createdJunctions >= maxJunctions) break;
+      if (cl.members.some((m) => usedInJunction.has(m.code) || m.tier === 'GIAO_LO')) continue;
+      // Mở rộng thành Ngã Tư nếu có thành thứ 4 gần trọng tâm & chưa vượt giới hạn
+      const group = [...cl.members];
+      const cx0 = group.reduce((s, m) => s + m.x, 0) / group.length;
+      const cy0 = group.reduce((s, m) => s + m.y, 0) / group.length;
+      const fourth = nodes
+        .filter((n) => n.tier !== 'GIAO_LO' && !usedInJunction.has(n.code) && !group.some((g) => g.code === n.code))
+        .map((n) => ({ n, d: Math.hypot(n.x - cx0, n.y - cy0) }))
+        .filter((x) => x.d >= 360 && x.d <= 1180)
+        .sort((u, v) => u.d - v.d)[0];
+      if (fourth && createdJunctions === 0) {
+        group.push(fourth.n);
+      }
+
+      const jx = Math.round(Math.max(padBoundX + 80, Math.min(W - padBoundX - 80, group.reduce((s, m) => s + m.x, 0) / group.length)));
+      const jy = Math.round(Math.max(padBoundY + 80, Math.min(H - padBoundY - 80, group.reduce((s, m) => s + m.y, 0) / group.length)));
+
+      // Đảm bảo điểm Ngã 3 / Ngã 4 nằm thoáng, không đè lên bất kỳ thành trì hay địa điểm nào (>= 255px)
+      const tooClose = nodes.some((n) => Math.hypot(n.x - jx, n.y - jy) < 255);
+      if (tooClose) continue;
+
+      const jTier = CITY_TIER_RULES.GIAO_LO;
+      const isFourWay = group.length >= 4;
+      const jCode = `GIAO_LO_${createdJunctions + 1}`;
+      const jName = isFourWay ? 'Ngã Tư Yết Hầu' : (junctionNames[createdJunctions + 1] || `Ngã Ba ${createdJunctions + 1}`);
+      const jNode = {
+        code: jCode,
+        name: jName,
+        short: isFourWay ? 'Ngã Tư' : 'Ngã Ba',
+        tier: 'GIAO_LO',
+        trait: 'KY_MA',
+        terrain: 'DONG_BANG',
+        regionCode: 'NEUTRAL',
+        originRegionCode: 'NEUTRAL',
+        isDbCity: false,
+        isJunctionHub: true,
+        ownerId: null,
+        x: jx,
+        y: jy,
+        troops: jTier.defaultTroops,
+        cap: Infinity,
+        baseRegen: jTier.regenPerSec,
+        wallHp: jTier.wallMaxHp,
+        wallMaxHp: jTier.wallMaxHp,
+        wallRegenPerSec: jTier.wallRegenPerSec,
+        grainStore: jTier.grainLoot,
+        radius: jTier.radius,
+        huntBuff: null,
+        flash: 0,
+        pulse: Math.random() * 6,
+      };
+
+      // Gỡ các cạnh chéo trực tiếp giữa các thành trong cụm -> định tuyến gọn qua đúng nút Ngã 3 / Ngã 4!
+      for (let gi = 0; gi < group.length; gi += 1) {
+        for (let gj = gi + 1; gj < group.length; gj += 1) {
+          removeEdge(group[gi].code, group[gj].code);
+        }
+      }
+      nodes.push(jNode);
+      byCode[jCode] = jNode;
+      adjacency.set(jCode, new Set());
+      for (const m of group) {
+        addEdge(jCode, m.code);
+        usedInJunction.add(m.code);
+      }
+      createdJunctions += 1;
     }
   }
 

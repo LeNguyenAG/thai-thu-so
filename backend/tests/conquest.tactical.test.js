@@ -35,6 +35,9 @@ import {
   buildPreBattleTerritoryReport,
   computeRegionPowerRating,
   evaluateTargetFairness,
+  getAllowedRegionsForSlot,
+  rollFairBorderMatchup,
+  validateClientMatchup,
 } from '../../frontend/src/data/seasonMatchLogic.js';
 
 test('Sương Mù Chiến Tranh: ẩn quân số địch mặc định, lộ khi quân ta áp sát/mai phục và kích hoạt Thám Báo 7s khi địch áp đảo >= 1.5x', () => {
@@ -681,4 +684,26 @@ test('Gợi ý kèo Công Bằng / Khuyên 1 cân 2 / 1 cân 3 & Bảng Thống 
     }
   }
   assert.equal(visited.size, cleanGraph.nodes.length, 'Mọi thành & điểm chiến lược phải liên thông 100%!');
+
+  // 5. Có nút giao Ngã Ba / Ngã Tư (GIAO_LO) với >= 3 nhánh rẽ tới nhiều thành khác nhau!
+  const junctions = cleanGraph.nodes.filter((n) => n.tier === 'GIAO_LO');
+  assert.ok(junctions.length >= 1, 'Chiến trường phải sinh ít nhất 1 nút giao Ngã 3 / Ngã 4 (GIAO_LO)');
+  assert.ok((cleanGraph.adjacency.get(junctions[0].code)?.size || 0) >= 3, 'Nút giao Ngã 3/4 phải có ít nhất 3 ngả rẽ!');
+
+  // 6. Ràng buộc CHẶT giáp ranh phía Client & Random Trận Công Bằng (100% giáp biên!)
+  assert.equal(validateClientMatchup(null, ['LUONG_CHAU', 'ICH_CHAU'], mockRegions).ok, false, 'Lương Châu không giáp Ích Châu -> phải chặn!');
+  assert.equal(validateClientMatchup(null, ['TU_LE', 'LUONG_CHAU'], mockRegions).ok, true, 'Tư Lệ giáp Lương Châu -> hợp lệ!');
+
+  const allowedForSlot2 = getAllowedRegionsForSlot(null, ['ICH_CHAU'], 1, mockRegions);
+  assert.equal(allowedForSlot2.has('KINH_CHAU'), true, 'Kinh Châu giáp Ích Châu -> được phép chọn');
+  assert.equal(allowedForSlot2.has('LUONG_CHAU'), false, 'Lương Châu không giáp Ích Châu -> bị khóa không cho chọn!');
+
+  const fair2P = rollFairBorderMatchup(null, 2, mockRegions);
+  assert.ok(fair2P && fair2P.regionCodes.length === 2);
+  assert.equal(validateClientMatchup(null, fair2P.regionCodes, mockRegions).ok, true, 'Trận Random 2P phải 100% giáp ranh!');
+  assert.ok(fair2P.balanceScore >= 70, `Trận Random 2P phải cân bằng (nhận ${fair2P.balanceScore}%)`);
+
+  const fair4P = rollFairBorderMatchup(null, 4, mockRegions);
+  assert.ok(fair4P && fair4P.regionCodes.length === 4);
+  assert.equal(validateClientMatchup(null, fair4P.regionCodes, mockRegions).ok, true, 'Trận Random 4P phải 100% liền kề giáp ranh!');
 });

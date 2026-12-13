@@ -234,9 +234,48 @@ export function getEmpireFrontierTargets(season, empireCode) {
   };
 }
 
+function getControlledRegionsOfEmpire(season, empireCode) {
+  const territories = season?.territories || {};
+  const list = [];
+  for (const r of ARENA_REGIONS) {
+    const terr = territories[r.code];
+    const hasShare = terr?.shares?.some((s) => s.empireCode === empireCode && s.share > 0);
+    if (hasShare || (!terr && r.code === empireCode)) list.push(r.code);
+  }
+  if (!list.length && REGION_BY_CODE[empireCode]) list.push(empireCode);
+  return list;
+}
+
+export function areRegionsOrEmpiresBordering(season, regionCodeA, regionCodeB) {
+  if (!regionCodeA || !regionCodeB) return false;
+  if (regionCodeA === regionCodeB) return true;
+  const empA = resolveControllingEmpire(season, regionCodeA);
+  const empB = resolveControllingEmpire(season, regionCodeB);
+  const setA = new Set(getControlledRegionsOfEmpire(season, empA));
+  const setB = new Set(getControlledRegionsOfEmpire(season, empB));
+  setA.add(regionCodeA);
+  setB.add(regionCodeB);
+
+  for (const rA of setA) {
+    if (setB.has(rA)) return true; // Cùng tranh chấp 1 vùng đang chia màu
+    const nbs = REGION_BY_CODE[rA]?.neighbors || [];
+    for (const nb of nbs) {
+      if (setB.has(nb)) return true;
+    }
+  }
+  for (const rB of setB) {
+    const nbs = REGION_BY_CODE[rB]?.neighbors || [];
+    for (const nb of nbs) {
+      if (setA.has(nb)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Kiểm tra tính hợp lệ của cặp/nhóm vùng tham chiến trong Mùa Giải:
- * - CẤM 2 vùng đều thuộc trọn vẹn CÙNG 1 Đế chế tuyên chiến với nhau (VD: A đã chiếm trọn B & C thì B không được đánh C!).
+ * 1. CẤM 2 vùng đều thuộc trọn vẹn CÙNG 1 Đế chế tuyên chiến với nhau (VD: A đã chiếm trọn B & C thì B không được đánh C!).
+ * 2. CẤM đánh vượt biên không giáp ranh: toàn bộ các thế lực tham chiến phải tạo thành 1 MẶT TRẬN LIỀN KỀ GIÁP BIÊN GIỚI thực tế!
  */
 export function validateSeasonMatchup(season, regionCodes = []) {
   const seenFullByEmpire = new Map();
@@ -260,6 +299,32 @@ export function validateSeasonMatchup(season, regionCodes = []) {
         };
       }
       seenFullByEmpire.set(empCode, rCode);
+    }
+  }
+
+  // Ràng buộc 2: Mọi phe tham chiến PHẢI tạo thành 1 khối mặt trận liền kề giáp biên giới!
+  if (resolved.length >= 2) {
+    const visited = new Set([0]);
+    const queue = [0];
+    while (queue.length) {
+      const i = queue.shift();
+      for (let j = 0; j < resolved.length; j += 1) {
+        if (visited.has(j)) continue;
+        if (areRegionsOrEmpiresBordering(season, resolved[i].regionCode, resolved[j].regionCode)) {
+          visited.add(j);
+          queue.push(j);
+        }
+      }
+    }
+    if (visited.size < resolved.length) {
+      const baseName = REGION_BY_CODE[resolved[0].regionCode]?.name || resolved[0].regionCode;
+      const isolated = resolved.find((_, idx) => !visited.has(idx));
+      const badName = REGION_BY_CODE[isolated.regionCode]?.name || isolated.regionCode;
+      return {
+        ok: false,
+        reason: `⛔ Không giáp ranh! ${badName} không tiếp giáp biên giới với ${baseName} (hoặc mặt trận hiện tại) — chỉ được giao chiến giữa các vùng giáp biên!`,
+        resolved,
+      };
     }
   }
   return { ok: true, resolved };

@@ -231,4 +231,15 @@ test('Quản trị Mùa Giải (Reset / Sửa / Xóa trận test) & Xếp Hạng
   const wipeAll = resetSeasonState(patched, { seasonNumber: 1, clearHallOfFame: true });
   assert.equal(wipeAll.hallOfFame.length, 0, 'Xóa dữ liệu test (clearHallOfFame=true) phải xóa sạch Bảng Vàng');
   assert.equal(wipeAll.status, 'ACTIVE');
+
+  // 4. Ràng buộc CHẶT giáp ranh: CẤM vùng rìa Tây (Tây Vực) đánh vượt biên sang rìa Đông (Dương Châu / U Châu)!
+  const farAttack = validateSeasonMatchup(wipeAll, ['TAY_VUC', 'DUONG_CHAU']);
+  assert.equal(farAttack.ok, false, 'Tây Vực không giáp Dương Châu -> bắt buộc chặn!');
+  assert.match(farAttack.reason, /Không giáp ranh/i);
+
+  // Nhưng 2 vùng giáp ranh thật (Tư Lệ vs Kinh Châu) hoặc 3 vùng liền kề (Tư Lệ + Kinh Châu + Dự Châu) phải HỢP LỆ!
+  assert.equal(validateSeasonMatchup(wipeAll, ['TU_LE', 'KINH_CHAU']).ok, true);
+  assert.equal(validateSeasonMatchup(wipeAll, ['TU_LE', 'KINH_CHAU', 'DU_CHAU']).ok, true);
+  // 3 vùng mà có 1 vùng cô lập xa tít (Tư Lệ + Kinh Châu + Tây Vực) -> PHẢI CHẶN!
+  assert.equal(validateSeasonMatchup(wipeAll, ['TU_LE', 'KINH_CHAU', 'TAY_VUC']).ok, false);
 });

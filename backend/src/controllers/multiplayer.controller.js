@@ -25,6 +25,7 @@ import {
   recordSeasonBattle,
   resetCurrentSeason,
 } from '../services/season.service.js';
+import { validateSeasonMatchup } from '../services/season.rules.js';
 import { AppError } from '../utils/http.js';
 
 export async function getGovernors(req, res) {
@@ -143,6 +144,11 @@ const createSchema = z.object({
 export async function postCreateRoom(req, res) {
   const parsed = createSchema.safeParse(req.body || {});
   if (!parsed.success) throw new AppError(400, 'Thông tin tạo phòng không hợp lệ.');
+  if (parsed.data.regionCode && parsed.data.opponentRegions?.length) {
+    const snap = await getSeasonSnapshot();
+    const check = validateSeasonMatchup(snap.season, [parsed.data.regionCode, ...parsed.data.opponentRegions.slice(0, Math.max(1, (parsed.data.maxSlots || 2) - 1))]);
+    if (!check.ok) throw new AppError(400, check.reason);
+  }
   const room = createMultiplayerRoom({ user: req.user, ...parsed.data });
   res.status(201).json({ room });
 }
@@ -212,6 +218,13 @@ export async function postToggleReady(req, res) {
 }
 
 export async function postStartRoom(req, res) {
+  const existing = getRoomById(req.params.roomId);
+  const slotRegions = (existing?.slots || []).map((s) => s.regionCode).filter(Boolean);
+  if (slotRegions.length >= 2) {
+    const snap = await getSeasonSnapshot();
+    const check = validateSeasonMatchup(snap.season, slotRegions);
+    if (!check.ok) throw new AppError(400, check.reason);
+  }
   const room = startMultiplayerMatch({ roomId: req.params.roomId, user: req.user });
   res.json({ room });
 }

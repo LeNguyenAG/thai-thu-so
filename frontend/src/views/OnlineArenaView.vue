@@ -36,12 +36,15 @@ import { loadControlProfiles, saveControlProfiles } from '../data/conquestContro
 import { loadArenaControls, saveArenaControls } from '../data/arenaControls.js';
 import {
   autoBalanceTeams,
+  autoBuildContiguousMatchup,
   buildPreBattleTerritoryReport,
   computeEmpireAttackableTargets,
   evaluateTargetFairness,
+  getAllowedRegionsForSlot,
   isRegionFullyOwnedClient,
   resolveControllingEmpireClient,
   resolveEmpireBundleClient,
+  rollFairBorderMatchup,
   validateClientMatchup,
 } from '../data/seasonMatchLogic.js';
 import { deepClone } from '../utils/activityManager.js';
@@ -268,10 +271,45 @@ const onlineArenaConfig = computed(() => {
   };
 });
 
+function allowedOppRegionsFor(oppIdx) {
+  const active = [createRegionCode.value, ...createOpponentRegions.value.slice(0, effectiveCreateSlots.value - 1)];
+  return getAllowedRegionsForSlot(mp.season, active, oppIdx + 1, regionsByCode.value);
+}
+
+function handleRollFairOnlineMatchup(anchorSelf = true) {
+  const cnt = effectiveCreateSlots.value;
+  const rolled = rollFairBorderMatchup(mp.season, cnt, regionsByCode.value, {
+    anchorRegionCode: anchorSelf ? createRegionCode.value : null,
+  });
+  if (!rolled || rolled.regionCodes.length < 2) {
+    error.value = 'Chưa tìm thấy trận giáp ranh phù hợp.';
+    return;
+  }
+  error.value = '';
+  createRegionCode.value = rolled.regionCodes[0];
+  const padded = autoBuildContiguousMatchup(mp.season, rolled.regionCodes[0], 6, regionsByCode.value);
+  const opps = [...rolled.regionCodes.slice(1)];
+  for (const c of padded) {
+    if (opps.length >= 5) break;
+    if (c !== rolled.regionCodes[0] && !opps.includes(c)) opps.push(c);
+  }
+  createOpponentRegions.value = opps;
+  if (createGameType.value === 'CONQUEST') {
+    createTeamMode.value = rolled.teamMode || 'FFA';
+  }
+  const names = rolled.regionCodes.map((c) => regionsByCode.value[c]?.name || c).join(' ⚔ ');
+  notice.value = `🎲 Random Trận Công Bằng (${rolled.balanceScore}% · 100% Giáp Ranh): ${names}!`;
+}
+
 function setOpponentRegionAt(idx, code) {
   if (code === createRegionCode.value) return;
   if (isSameFullEmpireAsSelf(code)) {
     error.value = `⚠ ${regionsByCode.value[code]?.name || code} đang thuộc trọn vẹn cùng Đế chế ${selfEmpireFrontier.value.empireName} với Phe Ta — không thể tự đánh nhau trong Mùa này!`;
+    return;
+  }
+  const allowed = allowedOppRegionsFor(idx);
+  if (!allowed.has(code)) {
+    error.value = `⛔ Không giáp ranh! ${regionsByCode.value[code]?.name || code} không tiếp giáp biên giới với mặt trận hiện tại — chỉ được chọn các vùng giáp ranh 🎯!`;
     return;
   }
   const next = [...createOpponentRegions.value];
@@ -344,27 +382,8 @@ async function applyWaitingRoomCoalition(coalition) {
 
 function autoFillSurroundingOpponents(selfCode) {
   if (!selfCode || !Object.keys(regionsByCode.value).length) return [];
-  const frontier = computeEmpireAttackableTargets(mp.season, selfCode, regionsByCode.value);
-  const picked = [];
-  const usedEmpires = new Set([frontier.empireCode]);
-  for (const tg of frontier.targets) {
-    if (picked.length >= 5) break;
-    if (picked.includes(tg.regionCode) || usedEmpires.has(tg.defenderEmpireCode)) continue;
-    picked.push(tg.regionCode);
-    usedEmpires.add(tg.defenderEmpireCode);
-  }
-  for (const tg of frontier.targets) {
-    if (picked.length >= 5) break;
-    if (!picked.includes(tg.regionCode)) picked.push(tg.regionCode);
-  }
-  for (const r of regionsList.value) {
-    if (picked.length >= 5) break;
-    if (r.code === selfCode || picked.includes(r.code)) continue;
-    const emp = resolveControllingEmpireClient(mp.season, r.code);
-    if (usedEmpires.has(emp)) continue;
-    picked.push(r.code);
-    usedEmpires.add(emp);
-  }
+  const contiguous = autoBuildContiguousMatchup(mp.season, selfCode, 6, regionsByCode.value);
+  const picked = contiguous.slice(1);
   if (picked.length) createOpponentRegions.value = picked;
   return picked;
 }
@@ -616,6 +635,14 @@ async function handleFillAi() {
 async function handleSlotUpdate(slotIdx, patch) {
   if (!activeRoom.value) return;
   error.value = '';
+  if (patch?.regionCode) {
+    const nextRegions = activeRoom.value.slots.map((s) => (s.slotIdx === slotIdx ? patch.regionCode : s.regionCode));
+    const check = validateClientMatchup(mp.season, nextRegions, regionsByCode.value);
+    if (!check.ok) {
+      error.value = check.reason;
+      return;
+    }
+  }
   try { await mp.updateSlots(activeRoom.value.id, { slotUpdates: [{ slotIdx, ...patch }] }); } catch (err) { error.value = apiError(err, 'Không thể cập nhật ô vùng.'); }
 }
 
@@ -1108,9 +1135,9 @@ onBeforeUnmount(() => {
                       v-for="r in regionsList"
                       :key="r.code"
                       :value="r.code"
-                      :disabled="r.code === createRegionCode || isSameFullEmpireAsSelf(r.code)"
+                      :disabled="r.code === createRegionCode || (createOpponentRegions[idx - 1] !== r.code && !allowedOppRegionsFor(idx - 1).has(r.code))"
                     >
-                      {{ regionOptionLabel(r) }}
+                      {{ allowedOppRegionsFor(idx - 1).has(r.code) ? '⚔️ ' : (createOpponentRegions[idx - 1] !== r.code ? '⛔ ' : '') }}{{ regionOptionLabel(r) }}{{ (createOpponentRegions[idx - 1] !== r.code && !allowedOppRegionsFor(idx - 1).has(r.code)) ? ' [Không giáp]' : '' }}
                     </option>
                   </select>
                 </div>
@@ -1118,8 +1145,13 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- TÙY CHỌN LIÊN MINH & BOT AI -->
+          <!-- TÙY CHỌN RANDOM CÔNG BẰNG, LIÊN MINH & BOT AI -->
           <div class="room-config-rows">
+            <div class="slot-count-bar">
+              <span>🎲 Sắp trận nhanh:</span>
+              <button type="button" class="active" @click="handleRollFairOnlineMatchup(true)">🎯 Random Công Bằng quanh {{ regionsByCode[createRegionCode]?.short || 'Phe Ta' }}</button>
+              <button type="button" @click="handleRollFairOnlineMatchup(false)">🎲 Random Toàn Bản Đồ ({{ effectiveCreateSlots }}P)</button>
+            </div>
             <div v-if="createGameType === 'CONQUEST'" class="slot-count-bar">
               <span>Chế độ Tổ đội:</span>
               <button :class="{ active: createTeamMode === 'FFA' }" @click="createTeamMode = 'FFA'">⚔️ Tự Do</button>

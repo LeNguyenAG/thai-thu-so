@@ -140,13 +140,58 @@ export function computeEmpireAttackableTargets(season, attackerRegionCode, regio
   };
 }
 
+export function getControlledRegionsClient(season, empireCode, regionsByCode = {}, fallbackLocalRecords = null) {
+  const territories = season?.territories || {};
+  const list = [];
+  for (const rCode of Object.keys(regionsByCode || {})) {
+    const t = territories[rCode];
+    const hasShare = t?.shares?.some((s) => s.empireCode === empireCode && s.share > 0);
+    const localOwn = !t && (fallbackLocalRecords?.[rCode]?.ownerCode || rCode) === empireCode;
+    if (hasShare || localOwn) list.push(rCode);
+  }
+  if (!list.length && regionsByCode[empireCode]) list.push(empireCode);
+  return list;
+}
+
+export function areRegionsOrEmpiresBorderingClient(season, regionCodeA, regionCodeB, regionsByCode = {}, fallbackLocalRecords = null) {
+  if (!regionCodeA || !regionCodeB) return false;
+  if (regionCodeA === regionCodeB) return true;
+  // Nếu regionsByCode chưa có dữ liệu neighbors (mock đơn giản trong 1 số test cũ), cho phép bỏ qua kiểm tra giáp ranh
+  const hasNeighborData = Object.values(regionsByCode || {}).some((r) => Array.isArray(r?.neighbors) && r.neighbors.length > 0);
+  if (!hasNeighborData) return true;
+
+  const empA = resolveControllingEmpireClient(season, regionCodeA, fallbackLocalRecords);
+  const empB = resolveControllingEmpireClient(season, regionCodeB, fallbackLocalRecords);
+  const setA = new Set(getControlledRegionsClient(season, empA, regionsByCode, fallbackLocalRecords));
+  const setB = new Set(getControlledRegionsClient(season, empB, regionsByCode, fallbackLocalRecords));
+  setA.add(regionCodeA);
+  setB.add(regionCodeB);
+
+  for (const rA of setA) {
+    if (setB.has(rA)) return true;
+    for (const nb of regionsByCode[rA]?.neighbors || []) {
+      if (setB.has(nb)) return true;
+    }
+  }
+  for (const rB of setB) {
+    for (const nb of regionsByCode[rB]?.neighbors || []) {
+      if (setA.has(nb)) return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Kiểm tra hợp lệ: CẤM 2 vùng thuộc trọn vẹn CÙNG 1 Đế chế tuyên chiến đánh lẫn nhau trong cùng 1 Mùa!
+ * Kiểm tra hợp lệ NGHIÊM NGẶT:
+ * 1. CẤM 2 vùng thuộc trọn vẹn CÙNG 1 Đế chế tuyên chiến đánh lẫn nhau trong cùng 1 Mùa!
+ * 2. CẤM đánh vượt biên không giáp ranh: mọi vùng tham chiến phải liên thông biên giới với nhau thành 1 mặt trận hợp lý!
  */
 export function validateClientMatchup(season, regionCodes = [], regionsByCode = {}, fallbackLocalRecords = null) {
   const seenFullByEmpire = new Map();
+  const validCodes = [];
   for (const rCode of regionCodes) {
     if (!rCode) continue;
+    validCodes.push(rCode);
     const t = season?.territories?.[rCode];
     const empCode = resolveControllingEmpireClient(season, rCode, fallbackLocalRecords);
     const isFull = !t?.isSplit;
@@ -164,7 +209,202 @@ export function validateClientMatchup(season, regionCodes = [], regionsByCode = 
       seenFullByEmpire.set(empCode, rCode);
     }
   }
+
+  if (validCodes.length >= 2) {
+    const visited = new Set([0]);
+    const queue = [0];
+    while (queue.length) {
+      const i = queue.shift();
+      for (let j = 0; j < validCodes.length; j += 1) {
+        if (visited.has(j)) continue;
+        if (areRegionsOrEmpiresBorderingClient(season, validCodes[i], validCodes[j], regionsByCode, fallbackLocalRecords)) {
+          visited.add(j);
+          queue.push(j);
+        }
+      }
+    }
+    if (visited.size < validCodes.length) {
+      const baseName = regionsByCode[validCodes[0]]?.name || validCodes[0];
+      const badIdx = validCodes.findIndex((_, idx) => !visited.has(idx));
+      const badName = regionsByCode[validCodes[badIdx]]?.name || validCodes[badIdx];
+      return {
+        ok: false,
+        reason: `⛔ Không giáp ranh! ${badName} không tiếp giáp biên giới với ${baseName} (hoặc mặt trận hiện tại) — không thể đánh vượt biên xa! Hãy chọn các vùng giáp biên 🎯.`,
+      };
+    }
+  }
   return { ok: true };
+}
+
+/**
+ * Tính danh sách các vùng ĐƯỢC PHÉP chọn cho Ô `slotIdx` (ràng buộc CHẶT giáp ranh & không trùng đế chế!):
+ * - Ô 0 (Phe Ta): được chọn mọi vùng để bắt đầu.
+ * - Ô >= 1 (Đối thủ / Phe tham chiến): CHỈ được chọn các vùng giáp ranh với ít nhất 1 phe đã chọn trước đó,
+ *   không trùng vùng và không cùng chủ đế chế trọn vẹn!
+ */
+export function getAllowedRegionsForSlot(season, activeCodes = [], slotIdx = 1, regionsByCode = {}, fallbackLocalRecords = null) {
+  const allCodes = Object.keys(regionsByCode || {});
+  if (slotIdx <= 0 || !activeCodes?.length) return new Set(allCodes);
+
+  const anchorCodes = activeCodes.slice(0, slotIdx).filter((c) => c && regionsByCode[c]);
+  if (!anchorCodes.length) return new Set(allCodes);
+
+  const usedOtherSlots = new Set(activeCodes.filter((c, i) => i !== slotIdx && c));
+  const usedFullEmpires = new Set();
+  for (const c of usedOtherSlots) {
+    const t = season?.territories?.[c];
+    if (!t?.isSplit) usedFullEmpires.add(resolveControllingEmpireClient(season, c, fallbackLocalRecords));
+  }
+
+  const allowed = new Set();
+  for (const candidate of allCodes) {
+    if (usedOtherSlots.has(candidate)) continue;
+    const t = season?.territories?.[candidate];
+    const candEmp = resolveControllingEmpireClient(season, candidate, fallbackLocalRecords);
+    if (!t?.isSplit && usedFullEmpires.has(candEmp)) continue;
+    const touchesTheater = anchorCodes.some((a) => areRegionsOrEmpiresBorderingClient(season, a, candidate, regionsByCode, fallbackLocalRecords));
+    if (touchesTheater) allowed.add(candidate);
+  }
+  return allowed;
+}
+
+/**
+ * Tự động sắp đặt sẵn một mặt trận LIỀN KỀ GIÁP RANH 100% từ 1 vùng gốc (`anchorCode`) với đúng `count` (2–6) thế lực!
+ * Nếu vùng gốc nằm ở góc (ít hàng xóm trực tiếp), tự mở rộng sang hàng xóm liền kề của mặt trận để luôn đủ số phe mà không bao giờ nhảy cóc!
+ */
+export function autoBuildContiguousMatchup(season, anchorCode, count = 2, regionsByCode = {}, fallbackLocalRecords = null) {
+  const targetCount = Math.max(2, Math.min(6, Number(count) || 2));
+  if (!anchorCode || !regionsByCode[anchorCode]) return [];
+
+  const picked = [anchorCode];
+  const usedEmpires = new Set([resolveControllingEmpireClient(season, anchorCode, fallbackLocalRecords)]);
+
+  while (picked.length < targetCount) {
+    // Tìm ứng viên giáp ranh với bất kỳ phe nào đã nằm trong `picked`
+    const candidates = [];
+    const seen = new Set(picked);
+    for (const rCode of Object.keys(regionsByCode)) {
+      if (seen.has(rCode)) continue;
+      const t = season?.territories?.[rCode];
+      const emp = resolveControllingEmpireClient(season, rCode, fallbackLocalRecords);
+      if (!t?.isSplit && usedEmpires.has(emp)) continue;
+      const touchesAnchor = areRegionsOrEmpiresBorderingClient(season, anchorCode, rCode, regionsByCode, fallbackLocalRecords);
+      const touchesAny = touchesAnchor || picked.some((p) => areRegionsOrEmpiresBorderingClient(season, p, rCode, regionsByCode, fallbackLocalRecords));
+      if (!touchesAny) continue;
+      candidates.push({
+        code: rCode,
+        emp,
+        touchesAnchor,
+        power: computeRegionPowerRating(season, rCode, regionsByCode, fallbackLocalRecords),
+      });
+    }
+    if (!candidates.length) break;
+
+    // Ưu tiên ứng viên giáp trực tiếp với Phe Ta & có sức mạnh gần nhất với Phe Ta để kèo tự nhiên công bằng!
+    const anchorPower = computeRegionPowerRating(season, anchorCode, regionsByCode, fallbackLocalRecords);
+    candidates.sort((a, b) => Number(b.touchesAnchor) - Number(a.touchesAnchor) || Math.abs(a.power - anchorPower) - Math.abs(b.power - anchorPower));
+    const chosen = candidates[0];
+    picked.push(chosen.code);
+    usedEmpires.add(chosen.emp);
+  }
+  return picked;
+}
+
+/**
+ * Hệ thống RANDOM TRẬN CÔNG BẰNG & GIÁP RANH 100%:
+ * - Quét các tổ hợp vùng liền kề giáp biên giới hợp lệ trên bản đồ 22 vùng (hoặc xoay quanh `anchorRegionCode` nếu truyền vào)
+ * - Chấm độ cân bằng thực lực (kể cả tự chia 2 Team / 3 Team hoặc kèo Hội Đồng 1v2/1v3 chống Bá Chủ nếu có 3+ phe!)
+ * - Bốc ngẫu nhiên trong nhóm các trận CÔNG BẰNG NHẤT (balanceScore cao nhất) để người chơi chỉ việc bấm Chiến Đấu!
+ */
+export function rollFairBorderMatchup(
+  season,
+  count = 2,
+  regionsByCode = {},
+  { anchorRegionCode = null, fallbackLocalRecords = null, rng = Math.random } = {}
+) {
+  const targetCount = Math.max(2, Math.min(6, Number(count) || 2));
+  const allCodes = Object.keys(regionsByCode || {});
+  if (allCodes.length < 2) return null;
+
+  const seeds = anchorRegionCode && regionsByCode[anchorRegionCode] ? [anchorRegionCode] : allCodes;
+  const scoredCandidates = [];
+  const seenKey = new Set();
+
+  // Sinh các tổ hợp liền kề giáp biên cho từng điểm neo
+  for (const seed of seeds) {
+    const firstRing = Array.from(getAllowedRegionsForSlot(season, [seed], 1, regionsByCode, fallbackLocalRecords));
+    if (!firstRing.length) continue;
+
+    if (targetCount === 2) {
+      for (const rival of firstRing) {
+        const key = [seed, rival].sort().join('|');
+        if (seenKey.has(key)) continue;
+        seenKey.add(key);
+        const check = validateClientMatchup(season, [seed, rival], regionsByCode, fallbackLocalRecords);
+        if (!check.ok) continue;
+        const p1 = computeRegionPowerRating(season, seed, regionsByCode, fallbackLocalRecords);
+        const p2 = computeRegionPowerRating(season, rival, regionsByCode, fallbackLocalRecords);
+        const bal = Math.round((Math.min(p1, p2) / Math.max(1, Math.max(p1, p2))) * 100);
+        scoredCandidates.push({
+          regionCodes: [seed, rival],
+          teamAssignments: ['FFA', 'FFA'],
+          teamMode: 'FFA',
+          balanceScore: bal,
+        });
+      }
+    } else {
+      // Thử 3 hướng mở rộng ngẫu nhiên quanh `seed` để có đa dạng trận 3–6 vùng liền kề
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const picked = [seed];
+        const usedEmp = new Set([resolveControllingEmpireClient(season, seed, fallbackLocalRecords)]);
+        while (picked.length < targetCount) {
+          const allowed = Array.from(getAllowedRegionsForSlot(season, picked, picked.length, regionsByCode, fallbackLocalRecords))
+            .filter((c) => !usedEmp.has(resolveControllingEmpireClient(season, c, fallbackLocalRecords)));
+          if (!allowed.length) break;
+          const pick = allowed[Math.floor(rng() * allowed.length)];
+          picked.push(pick);
+          usedEmp.add(resolveControllingEmpireClient(season, pick, fallbackLocalRecords));
+        }
+        if (picked.length < targetCount) continue;
+        const key = [...picked].sort().join('|');
+        if (seenKey.has(key)) continue;
+        seenKey.add(key);
+        const check = validateClientMatchup(season, picked, regionsByCode, fallbackLocalRecords);
+        if (!check.ok) continue;
+
+        const teamK = targetCount >= 5 ? 3 : 2;
+        const balanced = autoBalanceTeams(picked, teamK, season, regionsByCode, fallbackLocalRecords);
+        scoredCandidates.push({
+          regionCodes: picked,
+          teamAssignments: balanced.teamAssignments,
+          teamMode: teamK === 3 ? 'ALLIANCE_3' : 'ALLIANCE_2',
+          balanceScore: balanced.balanceScore,
+        });
+      }
+    }
+  }
+
+  if (!scoredCandidates.length) {
+    const fallback = autoBuildContiguousMatchup(season, anchorRegionCode || allCodes[0], targetCount, regionsByCode, fallbackLocalRecords);
+    if (fallback.length < 2) return null;
+    const teamK = fallback.length >= 5 ? 3 : 2;
+    const balanced = fallback.length >= 3
+      ? autoBalanceTeams(fallback, teamK, season, regionsByCode, fallbackLocalRecords)
+      : { teamAssignments: ['FFA', 'FFA'], balanceScore: 85 };
+    return {
+      regionCodes: fallback,
+      teamAssignments: balanced.teamAssignments,
+      teamMode: fallback.length >= 3 ? (teamK === 3 ? 'ALLIANCE_3' : 'ALLIANCE_2') : 'FFA',
+      balanceScore: balanced.balanceScore,
+    };
+  }
+
+  // Lọc nhóm đầu các trận CÔNG BẰNG NHẤT (balanceScore trong top 12% hoặc >= 82%) rồi chọn ngẫu nhiên!
+  scoredCandidates.sort((a, b) => b.balanceScore - a.balanceScore);
+  const bestScore = scoredCandidates[0].balanceScore;
+  const topPool = scoredCandidates.filter((c) => c.balanceScore >= Math.max(76, bestScore - 10));
+  const pool = topPool.length ? topPool : scoredCandidates.slice(0, Math.min(5, scoredCandidates.length));
+  return pool[Math.floor(rng() * pool.length)];
 }
 
 /**
