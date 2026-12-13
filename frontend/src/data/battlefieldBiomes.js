@@ -617,6 +617,7 @@ export function renderLivingBiomeBackground({
   ctx.strokeStyle = 'rgba(218, 186, 118, 0.22)';
   ctx.lineWidth = 4;
   ctx.strokeRect(10, 10, width - 20, height - 20);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   return off;
 }
 

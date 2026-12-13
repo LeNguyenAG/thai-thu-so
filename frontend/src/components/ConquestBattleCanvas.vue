@@ -563,6 +563,8 @@ function paintOfficialAtlasOntoBg(geoProjection, terrainFeatures) {
     const sh = Math.max(4, Math.min(imgH - sy, (v1 - v0) * imgH));
 
     bctx.save();
+    // Reset transform về ma trận đơn vị (1,0,0,1,0,0) — tránh kế thừa ctx.scale(pixelScale) từ renderLivingBiomeBackground làm bản đồ bị co nhỏ vào góc trên trái!
+    bctx.setTransform(1, 0, 0, 1, 0, 0);
     bctx.fillStyle = '#2a2217';
     bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
     // Luôn phủ kín 100% khung canvas (0, 0, width, height) để KHÔNG BAO GIỜ hở góc đen hình vuông!
@@ -4233,7 +4235,7 @@ function ensureStaticSceneCache() {
   for (let i = 0; i < state.nodes.length; i += 1) {
     ownerSig += state.nodes[i].ownerId || '_';
   }
-  const key = `${atlasPaintVersion}|${state.weather?.code || 'Q'}|${state.customRoads.length}|${state.edgeMeta.length}|${ownerSig}`;
+  const key = `${bufW}x${bufH}|${atlasPaintVersion}|${state.weather?.code || 'Q'}|${state.customRoads.length}|${state.edgeMeta.length}|${ownerSig}`;
   if (staticSceneCanvas && staticSceneKey === key) return;
 
   if (!staticSceneCanvas || staticSceneCanvas.width !== bufW || staticSceneCanvas.height !== bufH) {
@@ -4247,7 +4249,7 @@ function ensureStaticSceneCache() {
   // Bake toàn bộ 4 lớp nặng (Bản đồ gốc + Địa hình núi/sông/đầm/rừng + Màu lãnh thổ + Toàn bộ mạng lưới Quan Đạo nền)
   // CHỈ 1 LẦN khi chiếm thành/đổi thời tiết/mở đường thay vì 60 lần/giây -> giảm ~70% tải CPU/GPU!
   sctx.setTransform(1, 0, 0, 1, 0, 0);
-  sctx.drawImage(bgCanvas, 0, 0);
+  sctx.drawImage(bgCanvas, 0, 0, bufW, bufH);
   sctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
   drawTacticalTerrainOverlay(sctx, state.terrainFeatures, state.weather, 0, W, H, state.nodes, state.factionById);
   drawLiveFactionTerritoryTint(sctx, state.nodes, state.factionById);
@@ -4291,12 +4293,12 @@ function render() {
   const baseLayer = staticSceneCanvas || bgCanvas;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (z <= 1.001) {
-    if (baseLayer) ctx.drawImage(baseLayer, 0, 0);
+    if (baseLayer) ctx.drawImage(baseLayer, 0, 0, bufW, bufH);
   } else {
     ctx.fillStyle = '#0c0a07';
     ctx.fillRect(0, 0, bufW, bufH);
     ctx.setTransform(z, 0, 0, z, tx, ty);
-    if (baseLayer) ctx.drawImage(baseLayer, 0, 0);
+    if (baseLayer) ctx.drawImage(baseLayer, 0, 0, bufW, bufH);
   }
   ctx.setTransform(pixelScale * z, 0, 0, pixelScale * z, tx, ty);
 
