@@ -205,7 +205,7 @@ function showCmdToast(msg) {
   if (!msg) return;
   cmdFeedback.value = msg;
   clearTimeout(cmdFeedbackTimer);
-  cmdFeedbackTimer = setTimeout(() => { cmdFeedback.value = ''; }, 2400);
+  cmdFeedbackTimer = setTimeout(() => { cmdFeedback.value = ''; }, 1800);
 }
 
 const isOnline = computed(() => Boolean(props.onlineCtx?.roomId));
@@ -688,9 +688,6 @@ function spawnFloat(x, y, text, color = '#ffe59c', fromNet = false) {
   if (state.floats.length > 22) state.floats.shift();
   state.floats.push({ x, y, text, color, life: 1.65, maxLife: 1.65 });
   if (!fromNet) queueNetFx({ k: 'fl', x: Math.round(x), y: Math.round(y), t: text, c: color });
-  if (typeof text === 'string' && (text.startsWith('⚠') || text.startsWith('🥷') || text.startsWith('🛤️') || text.startsWith('🏕️') || text.startsWith('💣') || text.startsWith('🚧') || text.startsWith('📯') || text.startsWith('👁️'))) {
-    showCmdToast(text);
-  }
 }
 
 function isAllyOwner(ownerIdA, ownerIdB) {
@@ -5725,7 +5722,7 @@ onBeforeUnmount(() => {
 .sea-tag{padding:1px 5px;border-radius:5px;background:#12384f;border:1px solid #5cd6ff;color:#b8f0ff;font-size:.66rem;font-weight:800}
 .weather-badge b{color:var(--wc)}
 .weather-badge small{color:#c9b898;font-weight:800}
-.cmd-toast-bar{position:absolute;left:50%;top:calc(44px + env(safe-area-inset-top));transform:translateX(-50%);z-index:35;max-width:calc(100dvw - 24px);padding:6px 14px;border-radius:999px;background:rgba(28,20,10,.94);border:1.5px solid #f0c259;color:#fff0b3;font-size:.78rem;font-weight:800;text-align:center;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.72)}
+.cmd-toast-bar{position:absolute;left:calc(6px + env(safe-area-inset-left));top:calc(36px + env(safe-area-inset-top));z-index:23;max-width:min(320px,calc(100dvw - 16px));padding:3px 10px;border-radius:8px;background:rgba(20,15,9,.86);border:1px solid rgba(240,194,89,.6);color:#fff0b8;font-size:.7rem;font-weight:700;text-align:left;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nic-fog{margin:0;font-size:.72rem;color:#c5d4e2;line-height:1.35}
 .nic-intel{margin:0;font-size:.72rem;color:#ffbe4f;font-weight:800}
 .ambush-cmd-card{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:43;width:min(380px,calc(100dvw - 16px));padding:9px 10px;border-radius:12px;background:rgba(16,24,18,.96);border:1.5px solid #74f5a8;box-shadow:0 10px 26px rgba(0,0,0,.82);display:grid;gap:7px;pointer-events:auto}
