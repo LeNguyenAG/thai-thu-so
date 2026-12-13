@@ -88,6 +88,7 @@ import {
 import {
   drawAmbushPlacementTargets,
   drawAmbushSquad,
+  drawAncientCannon,
   drawCurvedRoadNetwork,
   drawDynamicRoadOverlays,
   drawDynamicWeatherOverlay,
@@ -156,6 +157,9 @@ let imeTipShown = false;
 
 let rafId = null;
 let lastFrame = 0;
+let avgFrameMs = 16.6;
+let resizeDprTimer = null;
+let renderDirty = true;
 let hudAccum = 0;
 let regenCacheAccum = 0;
 let releaseFocus = null;
@@ -272,25 +276,70 @@ function refreshStationedIcons() {
   }
 }
 
-function initGame() {
+function computeOptimalCanvasMetrics() {
   const mobile = isMobileDevice.value;
-  const dprCap = mobile ? 1.15 : 1.35;
-  const maxW = mobile ? 1240 : 1860;
-  const minW = mobile ? 960 : 1360;
-  const targetW = Math.min(maxW, Math.max(minW, Math.round((window.innerWidth || 1440) * Math.min(window.devicePixelRatio || 1, dprCap))));
-  pixelScale = Math.min(mobile ? 0.26 : 0.36, Math.max(0.2, Math.round((targetW / W) * 100) / 100));
-  bufW = Math.round(W * pixelScale);
-  bufH = Math.round(H * pixelScale);
+  const dpr = Math.min(window.devicePixelRatio || 1, mobile ? 1.85 : 2.0);
+  const cssW = canvasRef.value?.clientWidth || window.innerWidth || 1440;
+  const maxW = mobile ? 1920 : 2560;
+  const minW = mobile ? 1080 : 1440;
+  const targetW = Math.min(maxW, Math.max(minW, Math.round(cssW * dpr)));
+  const nextScale = Math.min(mobile ? 0.36 : 0.48, Math.max(mobile ? 0.22 : 0.28, Math.round((targetW / W) * 100) / 100));
+  return {
+    nextScale,
+    nextW: Math.round(W * nextScale),
+    nextH: Math.round(H * nextScale),
+  };
+}
+
+function syncCanvasDpr(rebuildBg = false) {
+  const canvas = canvasRef.value;
+  if (!canvas) return false;
+  const { nextScale, nextW, nextH } = computeOptimalCanvasMetrics();
+  if (cachedCtx && canvas.width === nextW && canvas.height === nextH && Math.abs(pixelScale - nextScale) < 0.001) {
+    return false;
+  }
+  pixelScale = nextScale;
+  bufW = nextW;
+  bufH = nextH;
+  canvas.width = bufW;
+  canvas.height = bufH;
+  cachedCtx = canvas.getContext('2d', { alpha: false, desynchronized: true }) || canvas.getContext('2d', { alpha: false });
+  if (cachedCtx) {
+    cachedCtx.imageSmoothingEnabled = true;
+    cachedCtx.imageSmoothingQuality = isMobileDevice.value ? 'medium' : 'high';
+  }
   staticSceneCanvas = null;
   staticSceneKey = '';
-  lastVisEvalAt = -1;
+  renderDirty = true;
 
-  const canvas = canvasRef.value;
-  if (canvas) {
-    canvas.width = bufW;
-    canvas.height = bufH;
-    cachedCtx = canvas.getContext('2d', { alpha: false });
+  if (rebuildBg && state) {
+    bgCanvas = renderLivingBiomeBackground({
+      width: W,
+      height: H,
+      pixelScale,
+      biome: state.biome,
+      nodes: state.nodes,
+      edges: [],
+      nodeByCode: state.nodeByCode,
+      mode: 'CONQUEST',
+      terrainFeatures: state.terrainFeatures,
+    });
+    paintOfficialAtlasOntoBg(state.geoProjection, state.terrainFeatures);
   }
+  return true;
+}
+
+function scheduleDprSync() {
+  isMobileDevice.value = typeof window !== 'undefined' && (window.innerWidth <= 960 || 'ontouchstart' in window || (navigator.maxTouchPoints || 0) > 0);
+  clearTimeout(resizeDprTimer);
+  resizeDprTimer = setTimeout(() => {
+    syncCanvasDpr(true);
+  }, 150);
+}
+
+function initGame() {
+  syncCanvasDpr(false);
+  lastVisEvalAt = -1;
 
   const regionsByCode = Object.fromEntries((props.config.regions || []).map((r) => [r.code, r]));
   const factions = props.config.factions.map((f) => ({
@@ -3933,25 +3982,13 @@ function drawAmbushCannon(ctx, ac) {
   ctx.arc(x, y, 27, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio);
   ctx.stroke();
 
-  // Cỗ Đại Bác mai phục gang đen viền đồng trên bệ bánh xe gỗ (xoay & giật lùi khi bắn!)
-  const ang = ac.angle || 0;
-  const recoil = (ac.recoil || 0) * 10;
-  ctx.save();
-  ctx.translate(x - Math.cos(ang) * recoil, y - Math.sin(ang) * recoil);
-  ctx.rotate(ang);
-  ctx.fillStyle = '#5e3c1e';
-  ctx.strokeStyle = '#d4a650';
-  ctx.lineWidth = 1.6;
-  ctx.fillRect(-12, -13, 16, 5.5);
-  ctx.fillRect(-12, 7.5, 16, 5.5);
-  ctx.fillStyle = '#1b1815';
-  ctx.strokeStyle = '#f0c45e';
-  ctx.lineWidth = 2.4;
-  ctx.fillRect(-10, -7, 34, 14);
-  ctx.strokeRect(-10, -7, 34, 14);
-  ctx.fillStyle = '#e5b856';
-  ctx.fillRect(18, -8.5, 6, 17);
-  ctx.restore();
+  // Cỗ Xe Pháo Thần Công Tam Quốc (nòng đồng thau cached 2× + bánh xe nan hoa lăn động + giật lùi + cờ phe bay!)
+  drawAncientCannon(ctx, x, y, ac.angle || 0, {
+    scale: 1.06,
+    recoil: ac.recoil || 0,
+    flag: ac.color || '#d94d42',
+    elapsed: state.elapsed,
+  });
 
   // Nhãn HP & thời gian gọn gàng, kẹp vị trí để không bị che ở sát mép trên màn hình!
   const txt = `💣 ${ac.hp} · ${Math.ceil(ac.timer)}s`;
@@ -4640,11 +4677,11 @@ function render() {
   }
   ctx.globalAlpha = 1;
 
-  // 11b. Hiệu ứng Thời Tiết Động nhẹ nhàng (tắt chim/lá bay nặng khi đông quân hoặc trên mobile để khóa 60fps mượt tuyệt đối!)
-  if (!isMobileDevice.value && state.convoys.length <= 6) {
+  // 11b. Hiệu ứng Thời Tiết Động nhẹ nhàng (tự điều chỉnh theo tốc độ khung hình avgFrameMs để khóa 60fps mượt trên cả PC lẫn điện thoại!)
+  if (!isMobileDevice.value && avgFrameMs < 22 && state.convoys.length <= 6) {
     drawAmbientLife(ctx, state.ambient, state.elapsed);
   }
-  drawDynamicWeatherOverlay(ctx, W, H, state.weather, state.elapsed, isMobileDevice.value);
+  drawDynamicWeatherOverlay(ctx, W, H, state.weather, state.elapsed, isMobileDevice.value || avgFrameMs > 23);
 
   // 12. Thông báo nổi trên bản đồ (chữ lớn rõ ràng trên 5400×3040!)
   for (let i = 0; i < state.floats.length; i += 1) {
@@ -4666,10 +4703,26 @@ function loop(ts) {
     rafId = null;
     return;
   }
-  const dt = Math.min(0.05, Math.max(0.001, (ts - lastFrame) / 1000));
+  if (!lastFrame) lastFrame = ts;
+  const rawMs = ts - lastFrame;
+  // Tự giới hạn nhịp ~60fps trên màn hình 120Hz/144Hz (ProMotion iPhone/màn gaming) để mượt đều và tiết kiệm GPU/pin!
+  if (rawMs < 15.2) {
+    rafId = window.requestAnimationFrame(loop);
+    return;
+  }
+  const dt = Math.min(0.05, Math.max(0.001, rawMs / 1000));
   lastFrame = ts;
-  updateSimulation(dt);
-  render();
+  avgFrameMs = avgFrameMs * 0.9 + Math.min(60, rawMs) * 0.1;
+
+  const offlinePaused = !isOnline.value && isModalBlocking();
+  if (!offlinePaused) {
+    updateSimulation(dt);
+    render();
+    renderDirty = false;
+  } else if (renderDirty) {
+    render();
+    renderDirty = false;
+  }
   rafId = window.requestAnimationFrame(loop);
 }
 
@@ -5268,6 +5321,7 @@ async function toggleFullscreen() {
 
 function onFullscreenChange() {
   isBrowserFullscreen.value = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  scheduleDprSync();
 }
 
 function flushSnapshotBeforeUnload() {
@@ -5343,6 +5397,8 @@ onMounted(() => {
     });
   }
   window.addEventListener('beforeunload', flushSnapshotBeforeUnload);
+  window.addEventListener('resize', scheduleDprSync, { passive: true });
+  window.addEventListener('orientationchange', scheduleDprSync, { passive: true });
   window.addEventListener('keydown', onKeyDown, { capture: true, passive: false });
   window.addEventListener('keyup', onKeyUp, { capture: true });
   window.addEventListener('mouseup', blockBrowserSideButtons, { capture: true, passive: false });
@@ -5357,11 +5413,14 @@ onMounted(() => {
 onBeforeUnmount(() => {
   // Lưu ngay snapshot mới nhất lên server (cả WS lẫn keepalive HTTP + sessionStorage) để vào lại y nguyên!
   flushSnapshotBeforeUnload();
+  clearTimeout(resizeDprTimer);
   if (unsubMp) { unsubMp(); unsubMp = null; }
   if (releaseFocus) { releaseFocus(); releaseFocus = null; }
   if (rafId) window.cancelAnimationFrame(rafId);
   if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
   window.removeEventListener('beforeunload', flushSnapshotBeforeUnload);
+  window.removeEventListener('resize', scheduleDprSync);
+  window.removeEventListener('orientationchange', scheduleDprSync);
   window.removeEventListener('keydown', onKeyDown, { capture: true });
   window.removeEventListener('keyup', onKeyUp, { capture: true });
   window.removeEventListener('mouseup', blockBrowserSideButtons, { capture: true });
