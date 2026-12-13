@@ -908,16 +908,17 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
       share: 100,
     }];
 
-    // MỞ RỘNG LÃNH THỔ TRỰC THUỘC: Nếu phe này đã chiếm vùng khác (VD: Khương chiếm Ký Châu),
-    // mang theo NGUYÊN VẸN vùng đất trực thuộc & các thành thật trong DB theo đúng tọa độ cố định!
+    // MỞ RỘNG LÃNH THỔ TRỰC THUỘC: Nếu phe này đã chiếm vùng khác (trọn vẹn HOẶC 1 phần 2-3 thành cụ thể!),
+    // mang theo NGUYÊN VẸN vùng đất & đúng các thành thật đã chiếm trong DB theo tọa độ cố định!
     const extraShares = Array.isArray(faction.extraRegionShares) ? faction.extraRegionShares : [];
-    const maxSubordinateRegions = factionCount >= 5 ? 2 : 4;
+    const maxSubordinateRegions = factionCount >= 5 ? 3 : 5;
     let addedSubRegions = 0;
     for (const extra of extraShares) {
-      if (addedSubRegions >= maxSubordinateRegions) break;
+      if (addedSubRegions >= maxSubRegionsSafe(maxSubordinateRegions)) break;
       const exCode = extra?.regionCode;
       if (!exCode || exCode === faction.regionCode || primaryRegionCodes.has(exCode) || claimedSubordinateCodes.has(exCode)) continue;
-      if (Number(extra.share || 0) < 30) continue;
+      const ownedCodeList = Array.isArray(extra.ownedCityCodes) ? extra.ownedCityCodes.filter(Boolean) : [];
+      if (Number(extra.share || 0) < 15 && ownedCodeList.length === 0) continue;
       const exReg = regionsByCode[exCode];
       const exPoly = MAP_PROVINCE_BY_CODE[exCode];
       if (!exReg && !exPoly) continue;
@@ -935,9 +936,8 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
         share: Number(extra.share || 100),
       });
 
-      const shareCitiesCount = extra.share >= 75 ? (factionCount >= 4 ? 2 : 3) : extra.share >= 50 ? 2 : 1;
       const [exLx, exLy] = exPoly?.label || [fallbackX, fallbackY];
-      const exCities = (Array.isArray(exReg?.cities) && exReg.cities.length ? exReg.cities : [{
+      const allExCities = Array.isArray(exReg?.cities) && exReg.cities.length ? exReg.cities : [{
         id: `${exCode}_CAP`,
         code: `${exCode}_CAP`,
         ten: exReg?.capitalName || exReg?.name || exPoly?.name || exCode,
@@ -947,7 +947,23 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
         danSo: 15000,
         loaiDiaHinh: 'DONG_BANG',
         isCapital: false,
-      }]).slice(0, shareCitiesCount);
+      }];
+
+      let exCities;
+      if (ownedCodeList.length > 0) {
+        const ownedSet = new Set(ownedCodeList);
+        exCities = allExCities.filter((c) => ownedSet.has(c.code || `CITY_${c.id}`));
+        if (!exCities.length) {
+          const fallbackCnt = Math.min(allExCities.length, Math.max(1, ownedCodeList.length));
+          exCities = allExCities.slice(0, fallbackCnt);
+        }
+      } else {
+        const sharePct = Number(extra.share || 100);
+        const shareCitiesCount = sharePct >= 95
+          ? Math.min(allExCities.length, factionCount >= 4 ? 3 : 5)
+          : Math.max(1, Math.round((allExCities.length * sharePct) / 100));
+        exCities = allExCities.slice(0, Math.min(allExCities.length, shareCitiesCount));
+      }
 
       for (const ec of exCities) {
         rawCities.push({
@@ -966,6 +982,21 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
 
     return { faction, fIdx, rawCities, regionEntries };
   });
+
+  // Nếu 2 phe tham chiến đang chia nhau 1 vùng chính (VD: A đã chiếm 3 thành của B, nay A đánh tiếp B!),
+  // chuyển quyền sở hữu đúng các thành đã bị chiếm sang phe A ngay từ đầu trận!
+  const cityOverrideOwnerByCode = new Map();
+  for (const faction of selectedFactions) {
+    for (const extra of Array.isArray(faction.extraRegionShares) ? faction.extraRegionShares : []) {
+      if (!extra?.regionCode || !primaryRegionCodes.has(extra.regionCode)) continue;
+      if (extra.regionCode === faction.regionCode) continue;
+      if (Array.isArray(extra.ownedCityCodes) && extra.ownedCityCodes.length) {
+        for (const cCode of extra.ownedCityCodes) {
+          cityOverrideOwnerByCode.set(`${extra.regionCode}::${cCode}`, faction.id);
+        }
+      }
+    }
+  }
 
   // 2. CẮT MAP THÔNG MINH + GIÃN KHOẢNG CÁCH THÀNH CỰC RỘNG BẢO TOÀN 100% PHƯƠNG HƯỚNG ĐỊA LÝ THẬT!
   // Bước 2a: Chiếu sơ bộ tất cả thành thật từ tọa độ DB lên đại bản đồ 5400×3040
@@ -1029,6 +1060,8 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
       let code = city.code || `${faction.id}_CITY_${city.id || idx}`;
       if (usedNodeCodes.has(code)) code = `${faction.id}_${code}_${idx}`;
       usedNodeCodes.add(code);
+      const overrideOwner = cityOverrideOwnerByCode.get(`${city.originRegionCode || faction.regionCode}::${city.code || `CITY_${city.id}`}`)
+        || cityOverrideOwnerByCode.get(`${city.originRegionCode || faction.regionCode}::${code}`);
 
       nodes.push({
         code,
@@ -1037,16 +1070,17 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
         regionCode: city.originRegionCode || faction.regionCode,
         originRegionCode: city.originRegionCode || faction.regionCode,
         regionName: city.originRegionName || faction.name,
-        isSubordinateCity: Boolean(city.isSubordinateCity),
+        isSubordinateCity: Boolean(city.isSubordinateCity || (overrideOwner && overrideOwner !== faction.id)),
         isDbCity: true,
         geoX: gx,
         geoY: gy,
+        geoSvgY: 100 - gy,
         tier: tierInfo.tier,
         trait: traitFromTerrain(city.loaiDiaHinh, tierInfo.tier),
         terrain: city.loaiDiaHinh || 'DONG_BANG',
         x: pos.x,
         y: pos.y,
-        ownerId: faction.id,
+        ownerId: overrideOwner || faction.id,
         troops: tierInfo.defaultTroops + carryoverPerCapital,
         troopFrac: 0,
         wallHp: tierInfo.wallMaxHp || 66,
@@ -1144,6 +1178,10 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
     x: finalMinX + (Number(gx) - rawMinGX) * fitSX,
     y: finalMinY + (100 - Number(gy) - rawMinSY) * fitSY,
   });
+  const unprojectToAtlas = (wx, wy) => ({
+    geoX: rawMinGX + (wx - finalMinX) / Math.max(1, fitSX),
+    svgY: rawMinSY + (wy - finalMinY) / Math.max(1, fitSY),
+  });
 
   const geoProjection = {
     minGX: rawMinGX,
@@ -1155,7 +1193,10 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
     scaleY: fitSY,
     offsetX: finalMinX,
     offsetY: finalMinY,
+    W,
+    H,
     project: projectGeo,
+    unproject: unprojectToAtlas,
   };
 
   // Chiếu đa giác lãnh thổ cố định từ bản đồ chính & đặt nhãn ngay tâm cụm thành thật của từng vùng!
@@ -1481,7 +1522,38 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
     }
   }
 
-  return { nodes, adjacency, edges, geoProjection, territoryPolygons, theaterContext };
+  // 8. Tạo ĐƯỜNG HÀNH QUÂN UỐN LƯỢN THỰC TẾ (cong quanh núi/hồ, ngã 3-4-5, phân biệt Quan Đạo đất liền & Thủy Lộ biển!)
+  const nodeMapForRoads = Object.fromEntries(nodes.map((n) => [n.code, n]));
+  const roadObstacles = [
+    ...MAP_MOUNTAINS.map((mr) => ({ ...projectGeo(mr.at[0], mr.at[1]), r: 150 })),
+    ...MAP_LAKES.map((lk) => ({ ...projectGeo(lk.x, lk.y), r: Math.max(85, lk.rx * effScale * 0.9) })),
+  ];
+  const edgeWaypoints = {};
+  const edgeSeaFlags = {};
+  for (let i = 0; i < edges.length; i += 1) {
+    const [aCode, bCode] = edges[i];
+    const na = nodeMapForRoads[aCode];
+    const nb = nodeMapForRoads[bCode];
+    if (!na || !nb) continue;
+    const ek = aCode < bCode ? `${aCode}::${bCode}` : `${bCode}::${aCode}`;
+    const seedVal = (aCode.charCodeAt(0) * 31 + bCode.charCodeAt(bCode.length - 1) * 17 + i * 13);
+    const pts = buildCurvedRoadWaypoints(na, nb, roadObstacles, seedVal);
+    edgeWaypoints[ek] = pts;
+    // Kiểm tra đoạn đường có vượt biển hay không để vẽ Thủy Lộ nét đứt xanh-vàng
+    let seaSamples = 0;
+    for (let s = 1; s < pts.length - 1; s += 1) {
+      const ag = unprojectToAtlas(pts[s].x, pts[s].y);
+      if (isAtlasGeoPointInSea(ag.geoX, ag.svgY)) seaSamples += 1;
+    }
+    edgeSeaFlags[ek] = seaSamples >= 1 || (na.terrain === 'BIEN' && nb.terrain === 'BIEN');
+  }
+  const junctions = detectRoadJunctions(edges, edgeWaypoints, nodeMapForRoads);
+
+  return { nodes, adjacency, edges, edgeWaypoints, edgeSeaFlags, junctions, geoProjection, territoryPolygons, theaterContext };
+}
+
+function maxSubRegionsSafe(n) {
+  return Math.max(1, Number(n || 3));
 }
 
 export function computeFactionModifiers(faction, allNodes = []) {
@@ -2097,6 +2169,297 @@ export function resolveMaritimeProfile(regionCodes = []) {
  * Động Đình Hồ, Bành Lễ Trạch, Sào Hồ, Tần Lĩnh, Thái Hành Sơn, Ba Thục quần sơn, Kỳ Sơn, Nam Lĩnh,
  * đa giác lãnh thổ từng châu & vùng trực thuộc, cộng Bờ Biển / Hải Đảo thủy chiến!).
  */
+// === ĐỊA LÝ BẢN ĐỒ GỐC ĐẠI HÁN (/assets/han-imperial-atlas-v1.5.1.png: x=-10..110, svgY=-15..115) ===
+export const ATLAS_MAP_BOUNDS = Object.freeze({
+  minX: -10,
+  minY: -15,
+  width: 120,
+  height: 130,
+});
+
+function pointInPoly2D(px, py, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i, i += 1) {
+    const xi = poly[i][0];
+    const yi = poly[i][1];
+    const xj = poly[j][0];
+    const yj = poly[j][1];
+    const intersect = ((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+// Đường bờ biển THẬT của bản đồ gốc han-imperial-atlas-v1.5.1.png (tọa độ SVG x=-10..110, svgY=-15..115):
+// - Vịnh Bột Hải & Hoàng Hải (góc trên phải, chừa bán đảo Sơn Đông & bán đảo Liêu Đông/Triều Tiên!)
+// - Biển Đông Hải (mép phải, chừa đảo Đài Loan!)
+// - Biển Nam Hải (mép dưới-phải, chừa đảo Hải Nam!)
+// => Tương Dương (x≈45, svgY≈55), Trường An, Lạc Dương, Thành Đô nằm 100% TRONG ĐẤT LIỀN!
+const ATLAS_SEA_POLYGONS = Object.freeze([
+  // Biển Đông & Biển Nam Hải (từ vịnh Bột Hải xuống tới Nam Hải)
+  [
+    [77, 13], [88, 12], [93, 21], [86, 28], [89, 34], [95, 39],
+    [114, 34], [114, 118], [32, 118], [31, 102], [41, 95],
+    [54, 93], [67, 86], [77, 74], [84, 58], [86, 44], [80, 34],
+    [84, 28], [76, 22],
+  ],
+]);
+
+// Các bán đảo & hòn đảo thật trên bản đồ gốc (đất liền nhô ra biển!)
+const ATLAS_LAND_PENINSULAS_AND_ISLANDS = Object.freeze([
+  // Bán đảo Sơn Đông (Thanh Châu)
+  [[72, 23], [87, 25], [88, 33], [76, 35]],
+  // Bán đảo Liêu Đông / Triều Tiên (U Châu / Cao Câu Ly)
+  [[91, 6], [108, 6], [108, 36], [96, 36], [91, 22]],
+  // Đảo Đài Loan (Đông Hải)
+  [[88, 76], [96, 76], [95, 96], [87, 96]],
+  // Đảo Hải Nam (Nam Hải)
+  [[42, 98], [51, 98], [51, 109], [42, 109]],
+]);
+
+export function isAtlasGeoPointInSea(geoX, svgY) {
+  if (!Number.isFinite(geoX) || !Number.isFinite(svgY)) return false;
+  for (let i = 0; i < ATLAS_LAND_PENINSULAS_AND_ISLANDS.length; i += 1) {
+    if (pointInPoly2D(geoX, svgY, ATLAS_LAND_PENINSULAS_AND_ISLANDS[i])) return false;
+  }
+  for (let i = 0; i < ATLAS_SEA_POLYGONS.length; i += 1) {
+    if (pointInPoly2D(geoX, svgY, ATLAS_SEA_POLYGONS[i])) return true;
+  }
+  return false;
+}
+
+export function buildIslandContour(cx, cy, radius = 110, seed = 1) {
+  const pts = [];
+  const count = 14;
+  for (let i = 0; i < count; i += 1) {
+    const a = (i / count) * Math.PI * 2;
+    const wobble = 0.84 + 0.24 * Math.sin(a * 3 + seed * 1.7) + 0.1 * Math.cos(a * 5 - seed);
+    const rx = radius * wobble * 1.12;
+    const ry = radius * wobble * 0.84;
+    pts.push({
+      x: Math.round(cx + Math.cos(a) * rx),
+      y: Math.round(cy + Math.sin(a) * ry),
+    });
+  }
+  return pts;
+}
+
+// === HỆ THỐNG ĐƯỜNG HÀNH QUÂN UỐN LƯỢN THỰC TẾ (CONG QUA NÚI/HỒ · NGÃ 3/4/5) & TÌM ĐƯỜNG XUYÊN THÀNH ĐỒNG MINH ===
+export function buildCurvedRoadWaypoints(nodeA, nodeB, obstacles = [], seed = 1) {
+  const dx = nodeB.x - nodeA.x;
+  const dy = nodeB.y - nodeA.y;
+  const dist = Math.max(1, Math.hypot(dx, dy));
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const px = -uy;
+  const py = ux;
+
+  // Độ cong tự nhiên né chướng ngại vật (núi, hồ) + uốn nhẹ theo địa thế thực (không bao giờ thẳng đơ!)
+  let bend = ((seed % 2 === 0 ? 1 : -1) * Math.min(135, Math.max(42, dist * 0.11))) * (0.75 + ((seed % 5) * 0.1));
+  const midX = (nodeA.x + nodeB.x) * 0.5;
+  const midY = (nodeA.y + nodeB.y) * 0.5;
+  for (let i = 0; i < obstacles.length; i += 1) {
+    const ob = obstacles[i];
+    const dToMid = Math.hypot(ob.x - midX, ob.y - midY);
+    if (dToMid < (ob.r || 130) + 120) {
+      // Đẩy đường uốn vòng sang phía đối diện núi/hồ!
+      const side = ((ob.x - midX) * px + (ob.y - midY) * py) >= 0 ? -1 : 1;
+      bend = side * Math.max(Math.abs(bend), (ob.r || 130) + 75);
+      break;
+    }
+  }
+  const sCurve = ((seed % 3) - 1) * Math.min(55, dist * 0.055);
+  const c1x = nodeA.x + dx * 0.33 + px * (bend * 0.82 + sCurve);
+  const c1y = nodeA.y + dy * 0.33 + py * (bend * 0.82 + sCurve);
+  const c2x = nodeA.x + dx * 0.67 + px * (bend * 0.82 - sCurve);
+  const c2y = nodeA.y + dy * 0.67 + py * (bend * 0.82 - sCurve);
+
+  // Lấy mẫu 9 điểm mượt dọc đường cong Cubic Bézier
+  const steps = 8;
+  const pts = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const mt = 1 - t;
+    const x = mt * mt * mt * nodeA.x + 3 * mt * mt * t * c1x + 3 * mt * t * t * c2x + t * t * t * nodeB.x;
+    const y = mt * mt * mt * nodeA.y + 3 * mt * mt * t * c1y + 3 * mt * t * t * c2y + t * t * t * nodeB.y;
+    pts.push({ x: Math.round(x), y: Math.round(y) });
+  }
+  return pts;
+}
+
+export function polylineLength(pts = []) {
+  let total = 0;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    total += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+  }
+  return Math.max(1, total);
+}
+
+export function samplePolylineAt(pts = [], t = 0.5) {
+  if (!pts.length) return { x: 0, y: 0, ux: 1, uy: 0, angle: 0 };
+  if (pts.length === 1) return { x: pts[0].x, y: pts[0].y, ux: 1, uy: 0, angle: 0 };
+  const clamped = Math.max(0, Math.min(1, t));
+  const total = polylineLength(pts);
+  const target = clamped * total;
+  let acc = 0;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const segLen = Math.max(0.001, Math.hypot(b.x - a.x, b.y - a.y));
+    if (acc + segLen >= target || i === pts.length - 2) {
+      const localT = Math.max(0, Math.min(1, (target - acc) / segLen));
+      const ux = (b.x - a.x) / segLen;
+      const uy = (b.y - a.y) / segLen;
+      return {
+        x: a.x + (b.x - a.x) * localT,
+        y: a.y + (b.y - a.y) * localT,
+        ux,
+        uy,
+        angle: Math.atan2(uy, ux),
+      };
+    }
+    acc += segLen;
+  }
+  const last = pts[pts.length - 1];
+  return { x: last.x, y: last.y, ux: 1, uy: 0, angle: 0 };
+}
+
+export function findNearestPointOnPolyline(px, py, pts = []) {
+  let best = { x: pts[0]?.x || 0, y: pts[0]?.y || 0, dist: Infinity, t: 0.5, angle: 0 };
+  const total = polylineLength(pts);
+  let acc = 0;
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const segLen = Math.max(0.001, Math.hypot(dx, dy));
+    const localT = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / (segLen * segLen)));
+    const qx = a.x + dx * localT;
+    const qy = a.y + dy * localT;
+    const d = Math.hypot(px - qx, py - qy);
+    if (d < best.dist) {
+      best = {
+        x: qx,
+        y: qy,
+        dist: d,
+        t: (acc + localT * segLen) / total,
+        angle: Math.atan2(dy, dx),
+      };
+    }
+    acc += segLen;
+  }
+  return best;
+}
+
+function segmentIntersect2D(a, b, c, d) {
+  const denom = (b.x - a.x) * (d.y - c.y) - (b.y - a.y) * (d.x - c.x);
+  if (Math.abs(denom) < 1e-6) return null;
+  const t = ((c.x - a.x) * (d.y - c.y) - (c.y - a.y) * (d.x - c.x)) / denom;
+  const u = ((c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x)) / denom;
+  if (t > 0.12 && t < 0.88 && u > 0.12 && u < 0.88) {
+    return { x: Math.round(a.x + t * (b.x - a.x)), y: Math.round(a.y + t * (b.y - a.y)) };
+  }
+  return null;
+}
+
+export function detectRoadJunctions(edges = [], edgeWaypoints = {}, nodeByCode = {}) {
+  const junctions = [];
+  const degMap = new Map();
+  for (const [a, b] of edges) {
+    degMap.set(a, (degMap.get(a) || 0) + 1);
+    degMap.set(b, (degMap.get(b) || 0) + 1);
+  }
+  // 1. Nút giao tại các thành/điểm có từ 3 tuyến đường trở lên (Ngã 3, Ngã 4, Ngã 5!)
+  for (const [code, deg] of degMap.entries()) {
+    if (deg >= 3 && nodeByCode[code]) {
+      const n = nodeByCode[code];
+      junctions.push({ x: n.x, y: n.y, degree: deg, kind: 'NODE_HUB', label: `Ngã ${Math.min(5, deg)}` });
+    }
+  }
+  // 2. Giao lộ cắt nhau giữa 2 tuyến đường trên chiến trường (Ngã 4 ngoài đồng!)
+  const keys = Object.keys(edgeWaypoints);
+  for (let i = 0; i < keys.length; i += 1) {
+    const p1 = edgeWaypoints[keys[i]];
+    if (!p1 || p1.length < 2) continue;
+    for (let j = i + 1; j < keys.length; j += 1) {
+      const p2 = edgeWaypoints[keys[j]];
+      if (!p2 || p2.length < 2) continue;
+      // Bỏ qua nếu 2 cạnh chung đỉnh
+      const [a1, b1] = keys[i].split('::');
+      const [a2, b2] = keys[j].split('::');
+      if (a1 === a2 || a1 === b2 || b1 === a2 || b1 === b2) continue;
+      let hit = null;
+      for (let s1 = 0; s1 < p1.length - 1 && !hit; s1 += 1) {
+        for (let s2 = 0; s2 < p2.length - 1 && !hit; s2 += 1) {
+          hit = segmentIntersect2D(p1[s1], p1[s1 + 1], p2[s2], p2[s2 + 1]);
+        }
+      }
+      if (hit && !junctions.some((jn) => Math.hypot(jn.x - hit.x, jn.y - hit.y) < 160)) {
+        junctions.push({ x: hit.x, y: hit.y, degree: 4, kind: 'CROSSROAD', label: 'Ngã 4' });
+      }
+    }
+  }
+  return junctions;
+}
+
+/**
+ * Tìm đường hành quân ngắn nhất DỌC THEO HỆ THỐNG QUAN ĐẠO qua nhiều thành phe mình / đồng minh!
+ * - Nếu 2 thành nối trực tiếp -> trả về [fromCode, toCode].
+ * - Nếu không nối trực tiếp -> dùng Dijkstra chỉ được đi xuyên qua các thành trung gian thuộc phe mình hoặc ĐỒNG MINH!
+ * - Tuyệt đối KHÔNG cho đi đường thẳng cắt ngang bản đồ khi không có quan đạo nối liền!
+ */
+export function findAlliedRoadPath(fromCode, toCode, factionId, nodeByCode = {}, adjacency = new Map(), isAllyFn = null) {
+  if (!fromCode || !toCode || fromCode === toCode) return null;
+  const src = nodeByCode[fromCode];
+  const dst = nodeByCode[toCode];
+  if (!src || !dst) return null;
+  if (adjacency.get(fromCode)?.has(toCode)) return [fromCode, toCode];
+
+  const canPassThrough = (code) => {
+    if (code === fromCode || code === toCode) return true;
+    const node = nodeByCode[code];
+    if (!node || !node.ownerId) return false;
+    if (node.ownerId === factionId) return true;
+    return typeof isAllyFn === 'function' ? Boolean(isAllyFn(node.ownerId, factionId)) : false;
+  };
+
+  const dist = new Map([[fromCode, 0]]);
+  const prev = new Map();
+  const visited = new Set();
+  const queue = [fromCode];
+
+  while (queue.length) {
+    queue.sort((a, b) => (dist.get(a) ?? Infinity) - (dist.get(b) ?? Infinity));
+    const u = queue.shift();
+    if (visited.has(u)) continue;
+    visited.add(u);
+    if (u === toCode) break;
+    const nu = nodeByCode[u];
+    for (const v of adjacency.get(u) || []) {
+      if (visited.has(v) || !canPassThrough(v)) continue;
+      const nv = nodeByCode[v];
+      if (!nv) continue;
+      const alt = (dist.get(u) ?? Infinity) + Math.hypot(nv.x - nu.x, nv.y - nu.y);
+      if (alt < (dist.get(v) ?? Infinity)) {
+        dist.set(v, alt);
+        prev.set(v, u);
+        queue.push(v);
+      }
+    }
+  }
+
+  if (!prev.has(toCode)) return null;
+  const path = [];
+  let cur = toCode;
+  while (cur) {
+    path.unshift(cur);
+    if (cur === fromCode) break;
+    cur = prev.get(cur);
+  }
+  return path[0] === fromCode ? path : null;
+}
+
 export function buildTacticalTerrainFeatures(
   W,
   H,
@@ -2104,7 +2467,8 @@ export function buildTacticalTerrainFeatures(
   nodes = [],
   regionCodes = [],
   geoProjection = null,
-  territoryPolygons = []
+  territoryPolygons = [],
+  edgeWaypoints = null
 ) {
   const seed = String(biome?.id || 'TRUNG_NGUYEN').split('').reduce((s, ch) => s + ch.charCodeAt(0) * 19, 101);
   const allCodes = Array.from(new Set([
@@ -2162,15 +2526,31 @@ export function buildTacticalTerrainFeatures(
   }
   const river = rivers[0] || null;
 
-  // 2. Hồ lớn thật từ bản đồ chính (Động Đình Hồ, Bành Lễ Trạch, Sào Hồ)
+  // 2. Hồ lớn thật từ bản đồ chính (Động Đình Hồ, Bành Lễ Trạch, Sào Hồ) + Hồ lấy nước tự nhiên quanh chiến trường!
   const lakes = [];
   if (geoProjection?.project) {
     for (const lk of MAP_LAKES) {
       const p = geoProjection.project(lk.x, lk.y);
-      const rx = Math.max(46, Math.round(lk.rx * geoProjection.scale * 0.92));
-      const ry = Math.max(30, Math.round(lk.ry * geoProjection.scale * 0.92));
+      const rx = Math.max(76, Math.round(lk.rx * geoProjection.scale * 0.92));
+      const ry = Math.max(50, Math.round(lk.ry * geoProjection.scale * 0.92));
       if (p.x + rx < -40 || p.x - rx > W + 40 || p.y + ry < -40 || p.y - ry > H + 40) continue;
       lakes.push({ name: lk.name, x: Math.round(p.x), y: Math.round(p.y), rx, ry });
+    }
+  }
+  // Bổ sung 1-2 Hồ Nước / Suối Nguồn (ốc đảo lấy nước hồi sức quân!) nếu bản đồ cắt chưa có hồ lớn
+  if (lakes.length < 1 && nodes.length >= 2) {
+    const lakeCandidates = [
+      { x: Math.round(W * 0.34), y: Math.round(H * 0.72), rx: 112, ry: 72, name: biome?.code === 'THAO_NGUYEN' ? 'Hồ Ốc Đảo Thanh Tuyền' : 'Hồ Bích Thủy' },
+      { x: Math.round(W * 0.66), y: Math.round(H * 0.28), rx: 102, ry: 66, name: 'Đầm Thanh Long' },
+    ];
+    for (const cand of lakeCandidates) {
+      if (lakes.length >= 2) break;
+      let lx = cand.x;
+      let ly = cand.y;
+      const inSea = geoProjection?.unproject && isAtlasGeoPointInSea(geoProjection.unproject(lx, ly).geoX, geoProjection.unproject(lx, ly).svgY);
+      if (inSea) continue;
+      const clashesNode = (nodes || []).some((n) => Math.hypot(n.x - lx, n.y - ly) < 230);
+      if (!clashesNode) lakes.push({ ...cand, x: lx, y: ly });
     }
   }
 
@@ -2185,12 +2565,48 @@ export function buildTacticalTerrainFeatures(
     }
   }
 
-  // 4. Bờ Biển & Quần Đảo Thủy Chiến THÔNG MINH:
-  // Chỉ vẽ mặt biển khi trận đấu THỰC SỰ có vùng hải đảo (Lâm Ấp / Giao Châu / Dương Châu / Thanh Châu) hoặc có thành địa hình BIEN!
-  // Không bao giờ vẽ biển đè nhầm lên thành đất liền của các châu nội địa!
+  // 4. Bờ Biển & Quần Đảo ĐỒNG BỘ 100% BẢN ĐỒ GỐC (/assets/han-imperial-atlas-v1.5.1.png):
+  // - Khi có geoProjection: TUYỆT ĐỐI KHÔNG vẽ dải biển giả bên phải làm ngập Tương Dương!
+  //   Chỉ những thành thật sự nằm ngoài biển trên bản đồ gốc (hoặc loaiDiaHinh==='BIEN') mới được đắp Đảo/Bán đảo 3D!
   let sea = null;
-  const hasRealSeaCity = (nodes || []).some((n) => n.terrain === 'BIEN');
-  if (maritime.coastal && (maritime.islandHeavy || hasRealSeaCity || !geoProjection)) {
+  if (geoProjection?.unproject) {
+    const islands = [];
+    for (let idx = 0; idx < (nodes || []).length; idx += 1) {
+      const n = nodes[idx];
+      const ag = geoProjection.unproject(n.x, n.y);
+      const onAtlasSea = isAtlasGeoPointInSea(ag.geoX, ag.svgY);
+      if (onAtlasSea || n.terrain === 'BIEN') {
+        const islR = (CITY_TIER_RULES[n.tier]?.radius || 64) + 74;
+        islands.push({
+          code: n.code,
+          name: n.short || n.name,
+          x: Math.round(n.x),
+          y: Math.round(n.y),
+          r: islR,
+          isPeninsula: n.terrain === 'BIEN' && !onAtlasSea,
+          contour: buildIslandContour(n.x, n.y, islR, idx + seed),
+        });
+      }
+    }
+    // Kiểm tra xem trong khung cắt bản đồ gốc có phần biển nào hiện diện không
+    let seaCells = 0;
+    for (let gx = 0; gx <= 6; gx += 1) {
+      for (let gy = 0; gy <= 4; gy += 1) {
+        const ag = geoProjection.unproject((gx / 6) * W, (gy / 4) * H);
+        if (isAtlasGeoPointInSea(ag.geoX, ag.svgY)) seaCells += 1;
+      }
+    }
+    if (islands.length > 0 || seaCells > 0) {
+      sea = {
+        name: maritime.seaName,
+        islandHeavy: maritime.islandHeavy || islands.length >= 2,
+        useAtlasSea: true,
+        coastPoints: [],
+        islands,
+      };
+    }
+  } else if (maritime.coastal) {
+    // Fallback cho unit test độc lập không truyền geoProjection
     const coastStartX = Math.round(W * (1 - maritime.seaRatio));
     const coastPoints = [];
     for (let i = 0; i <= 12; i += 1) {
@@ -2200,19 +2616,42 @@ export function buildTacticalTerrainFeatures(
       coastPoints.push({ x: Math.round(x), y: Math.round(y) });
     }
     const islands = [];
-    for (const n of nodes || []) {
+    for (let idx = 0; idx < (nodes || []).length; idx += 1) {
+      const n = nodes[idx];
       const coastXAtY = coastStartX + Math.sin((n.y / H) * Math.PI * 2.4 + seed) * 95 - (n.y / H > 0.72 ? (n.y / H - 0.72) * 420 : 0);
-      if (n.terrain === 'BIEN' || n.x >= coastXAtY - 40 || (maritime.islandHeavy && n.y >= H * 0.74 && n.x >= W * 0.56)) {
-        islands.push({ code: n.code, x: Math.round(n.x), y: Math.round(n.y), r: (CITY_TIER_RULES[n.tier]?.radius || 54) + 56 });
+      if (n.terrain === 'BIEN' || n.x >= coastXAtY - 40) {
+        const islR = (CITY_TIER_RULES[n.tier]?.radius || 64) + 70;
+        islands.push({ code: n.code, x: Math.round(n.x), y: Math.round(n.y), r: islR, contour: buildIslandContour(n.x, n.y, islR, idx + seed) });
       }
     }
-    sea = {
-      name: maritime.seaName,
-      islandHeavy: maritime.islandHeavy,
-      coastStartX,
-      coastPoints,
-      islands,
-    };
+    sea = { name: maritime.seaName, islandHeavy: maritime.islandHeavy, useAtlasSea: false, coastStartX, coastPoints, islands };
+  }
+
+  // 5b. Bụi Rừng Mai Phục tự nhiên ven các khúc cua quan đạo (cấp điểm ẩn nấp +15% sát thương phục kích!)
+  const ambushBushes = [];
+  if (edgeWaypoints && typeof edgeWaypoints === 'object') {
+    const entries = Object.entries(edgeWaypoints);
+    for (let i = 0; i < entries.length && ambushBushes.length < 18; i += 1) {
+      const [ek, pts] = entries[i];
+      if (!pts || pts.length < 3) continue;
+      for (const sampleT of [0.36, 0.64]) {
+        if (ambushBushes.length >= 18) break;
+        const sp = samplePolylineAt(pts, sampleT);
+        const side = (i + (sampleT > 0.5 ? 1 : 0)) % 2 === 0 ? 1 : -1;
+        const bx = Math.round(sp.x - sp.uy * 58 * side);
+        const by = Math.round(sp.y + sp.ux * 58 * side);
+        if (bx < 160 || bx > W - 160 || by < 160 || by > H - 160) continue;
+        if (geoProjection?.unproject) {
+          const ag = geoProjection.unproject(bx, by);
+          if (isAtlasGeoPointInSea(ag.geoX, ag.svgY)) continue;
+        }
+        const nearCity = (nodes || []).some((n) => Math.hypot(n.x - bx, n.y - by) < 175);
+        const nearBush = ambushBushes.some((b) => Math.hypot(b.x - bx, b.y - by) < 210);
+        if (!nearCity && !nearBush) {
+          ambushBushes.push({ x: bx, y: by, r: 58, edgeKey: ek, roadT: sampleT });
+        }
+      }
+    }
   }
 
   // 5. Các Dãy Núi Hiểm Yếu CỐ ĐỊNH từ bản đồ chính (Thái Hành Sơn, Tần Lĩnh, Ba Thục quần sơn, Kỳ Sơn, Đại Ba Sơn, Nam Lĩnh!)
@@ -2270,8 +2709,11 @@ export function buildTacticalTerrainFeatures(
     lakes,
     sea,
     mountains,
+    ambushBushes,
     terrainPolys,
     territoryPolygons: territoryPolygons || [],
+    geoProjection: geoProjection || null,
+    waterMask: null,
     maritime,
   };
 }
@@ -2312,14 +2754,35 @@ export function computeShiftedRiverPoints(river, W = 3200, H = 1800, shiftPhase 
   return pts;
 }
 
-export function isPointInSea(x, y, sea) {
-  if (!sea || !sea.coastPoints?.length) return false;
-  // Nếu nằm trên đất đảo quanh thành -> không tính là đang dưới nước
-  for (let i = 0; i < (sea.islands || []).length; i += 1) {
-    const isl = sea.islands[i];
-    if (Math.hypot(x - isl.x, y - isl.y) <= isl.r * 0.72) return false;
+export function isPointInSea(x, y, sea, terrainFeatures = null, nodes = null) {
+  // 1. Trong bán kính đất liền / đảo của bất kỳ thành trì nào -> LUÔN LÀ ĐẤT LIỀN (xuống thuyền đi bộ ngay!)
+  if (Array.isArray(nodes)) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const n = nodes[i];
+      const landR = (CITY_TIER_RULES[n.tier]?.radius || 62) + 58;
+      if (Math.hypot(x - n.x, y - n.y) <= landR) return false;
+    }
   }
-  // Nội suy đường bờ biển tại tọa độ y
+  if (sea?.islands?.length) {
+    for (let i = 0; i < sea.islands.length; i += 1) {
+      const isl = sea.islands[i];
+      if (Math.hypot(x - isl.x, y - isl.y) <= isl.r * 0.88) return false;
+    }
+  }
+  // 2. Nếu có Water Mask trích trực tiếp từ ảnh bản đồ gốc han-imperial-atlas-v1.5.1.png -> chuẩn từng pixel bờ biển!
+  const wm = terrainFeatures?.waterMask;
+  if (wm?.data && wm.cols > 0 && wm.rows > 0 && wm.W > 0 && wm.H > 0) {
+    const col = Math.max(0, Math.min(wm.cols - 1, Math.floor((x / wm.W) * wm.cols)));
+    const row = Math.max(0, Math.min(wm.rows - 1, Math.floor((y / wm.H) * wm.rows)));
+    return wm.data[row * wm.cols + col] === 1;
+  }
+  // 3. Nếu đang dùng hệ chiếu bản đồ gốc (geoProjection.unproject) -> kiểm tra đúng đa giác biển thật của bản đồ gốc!
+  if (sea?.useAtlasSea && terrainFeatures?.geoProjection?.unproject) {
+    const ag = terrainFeatures.geoProjection.unproject(x, y);
+    return isAtlasGeoPointInSea(ag.geoX, ag.svgY);
+  }
+  // 4. Fallback legacy cho test độc lập không truyền geoProjection
+  if (!sea || !sea.coastPoints?.length) return false;
   const pts = sea.coastPoints;
   for (let i = 0; i < pts.length - 1; i += 1) {
     const a = pts[i];
@@ -2357,7 +2820,7 @@ export function computePointTerrainEffect(
   dirX,
   terrainFeatures,
   weather = CONQUEST_WEATHER_EVENTS.QUANG_DANG,
-  { elapsed = 0, season = null, hasNavalDock = false } = {}
+  { elapsed = 0, season = null, hasNavalDock = false, nodes = null } = {}
 ) {
   const w = weather || CONQUEST_WEATHER_EVENTS.QUANG_DANG;
   const seasonSpeed = season?.marchSpeedMult ?? 1.0;
@@ -2365,31 +2828,35 @@ export function computePointTerrainEffect(
   let onRiver = false;
   let onSea = false;
   let onMountain = false;
+  let nearLake = false;
+  let inBush = false;
+
+  // Kiểm tra nhanh có đang đứng trên nền đất liền của thành trì hay không (không bao giờ đi thuyền trong thành!)
+  let onCityLand = false;
+  if (Array.isArray(nodes)) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const n = nodes[i];
+      const landR = (CITY_TIER_RULES[n.tier]?.radius || 62) + 52;
+      if (Math.hypot(x - n.x, y - n.y) <= landR) {
+        onCityLand = true;
+        break;
+      }
+    }
+  }
 
   // Thủy triều tự nhiên Nước Lớn ↔ Nước Ròng (chu kỳ 48s) kết hợp thời tiết!
   const naturalTide = 1 + Math.sin(elapsed * 0.13) * 0.22;
   const tideWidthScale = Math.max(0.52, Math.min(1.65, (w.riverWidthScale || 1) * naturalTide));
 
-  const riverList = Array.isArray(terrainFeatures?.rivers) && terrainFeatures.rivers.length
-    ? terrainFeatures.rivers
-    : (terrainFeatures?.river ? [terrainFeatures.river] : []);
-  for (let i = 0; i < riverList.length; i += 1) {
-    const rv = riverList[i];
-    if (!rv?.points?.length) continue;
-    const effHalfW = ((rv.baseWidth || 82) * tideWidthScale) * 0.56;
-    if (distancePointToPolyline(x, y, rv.points) <= effHalfW) {
-      onRiver = true;
-      const riverMult = hasNavalDock ? Math.max(0.95, (w.riverSpeedMult ?? 0.78) + 0.35) : (w.riverSpeedMult ?? 0.78);
-      speedMult *= riverMult;
-      break;
-    }
-  }
-  if (!onRiver && terrainFeatures?.lakes?.length) {
-    for (let i = 0; i < terrainFeatures.lakes.length; i += 1) {
-      const lk = terrainFeatures.lakes[i];
-      const nx = (x - lk.x) / Math.max(1, lk.rx * tideWidthScale);
-      const ny = (y - lk.y) / Math.max(1, lk.ry * tideWidthScale);
-      if (nx * nx + ny * ny <= 1) {
+  if (!onCityLand) {
+    const riverList = Array.isArray(terrainFeatures?.rivers) && terrainFeatures.rivers.length
+      ? terrainFeatures.rivers
+      : (terrainFeatures?.river ? [terrainFeatures.river] : []);
+    for (let i = 0; i < riverList.length; i += 1) {
+      const rv = riverList[i];
+      if (!rv?.points?.length) continue;
+      const effHalfW = ((rv.baseWidth || 82) * tideWidthScale) * 0.56;
+      if (distancePointToPolyline(x, y, rv.points) <= effHalfW) {
         onRiver = true;
         const riverMult = hasNavalDock ? Math.max(0.95, (w.riverSpeedMult ?? 0.78) + 0.35) : (w.riverSpeedMult ?? 0.78);
         speedMult *= riverMult;
@@ -2397,7 +2864,24 @@ export function computePointTerrainEffect(
       }
     }
   }
-  if (terrainFeatures?.sea && isPointInSea(x, y, terrainFeatures.sea)) {
+  if (terrainFeatures?.lakes?.length) {
+    for (let i = 0; i < terrainFeatures.lakes.length; i += 1) {
+      const lk = terrainFeatures.lakes[i];
+      const nx = (x - lk.x) / Math.max(1, lk.rx * tideWidthScale);
+      const ny = (y - lk.y) / Math.max(1, lk.ry * tideWidthScale);
+      const r2 = nx * nx + ny * ny;
+      if (!onCityLand && !onRiver && r2 <= 0.85) {
+        onRiver = true;
+        const riverMult = hasNavalDock ? Math.max(0.95, (w.riverSpeedMult ?? 0.78) + 0.35) : (w.riverSpeedMult ?? 0.78);
+        speedMult *= riverMult;
+      } else if (r2 <= 2.4) {
+        // Đi ven hồ lấy nước ngọt tiếp sức (+8% tốc hành quân!)
+        nearLake = true;
+        speedMult *= 1.08;
+      }
+    }
+  }
+  if (!onCityLand && (terrainFeatures?.sea || terrainFeatures?.waterMask) && isPointInSea(x, y, terrainFeatures.sea, terrainFeatures, nodes)) {
     onSea = true;
     const seaMult = hasNavalDock ? 1.18 : (w.code === 'NUOC_LEN' ? 0.66 : 0.84);
     speedMult *= seaMult;
@@ -2412,16 +2896,27 @@ export function computePointTerrainEffect(
       }
     }
   }
+  if (terrainFeatures?.ambushBushes?.length) {
+    for (let i = 0; i < terrainFeatures.ambushBushes.length; i += 1) {
+      const b = terrainFeatures.ambushBushes[i];
+      if (Math.hypot(x - b.x, y - b.y) <= (b.r || 58) * 1.25) {
+        inBush = true;
+        break;
+      }
+    }
+  }
   if ((w.code === 'GIO_DONG' || w.code === 'THUAN_PHONG') && Math.abs(dirX) > 0.15) {
     speedMult *= dirX > 0 ? 1.22 : 0.86;
   }
-  const onWater = onRiver || onSea;
+  const onWater = !onCityLand && (onRiver || onSea);
   return {
     speedMult: Math.max(0.32, Math.min(1.6, speedMult)),
     onRiver,
     onSea,
     onWater,
     onMountain,
+    nearLake,
+    inBush,
     tideWidthScale,
   };
 }

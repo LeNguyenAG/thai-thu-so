@@ -63,6 +63,7 @@ export function createFreshSeason(seasonNumber = 1, hallOfFame = []) {
       ],
       dominantEmpireCode: r.code,
       isSplit: false,
+      cityOwners: {},
       lastBattleAt: null,
     };
   }
@@ -143,6 +144,102 @@ export function resolveControllingEmpire(season, regionCode) {
   return terr.dominantEmpireCode || terr.shares[0].empireCode || regionCode;
 }
 
+export function isRegionFullyOwnedBy(season, regionCode, empireCode) {
+  const terr = season?.territories?.[regionCode];
+  if (!terr || !terr.shares?.length) return regionCode === empireCode;
+  return !terr.isSplit && terr.shares.length === 1 && terr.shares[0].empireCode === empireCode;
+}
+
+/**
+ * Tính danh sách các vùng ĐỐI THỦ giáp biên giới thực tế của cả Đế chế (gồm cả vùng gốc lẫn vùng đã chiếm trọn/1 phần!):
+ * - Nếu Đế chế A chiếm trọn B, và D giáp B -> D nằm trong danh sách gợi ý vùng A có thể đánh!
+ * - Loại trừ tuyệt đối các vùng mà A đã chiếm trọn 100% (không cho tự đánh nhau trong cùng đế chế!).
+ */
+export function getEmpireFrontierTargets(season, empireCode) {
+  const territories = season?.territories || {};
+  const controlledRegions = [];
+  for (const r of ARENA_REGIONS) {
+    const terr = territories[r.code];
+    const hasShare = terr?.shares?.some((s) => s.empireCode === empireCode && s.share > 0);
+    if (hasShare || (!terr && r.code === empireCode)) {
+      controlledRegions.push(r.code);
+    }
+  }
+  const seenTargets = new Map();
+  for (const fromCode of controlledRegions) {
+    const meta = REGION_BY_CODE[fromCode];
+    for (const nbCode of meta?.neighbors || []) {
+      if (isRegionFullyOwnedBy(season, nbCode, empireCode)) continue;
+      if (seenTargets.has(nbCode)) continue;
+      const nbTerr = territories[nbCode];
+      const defEmp = resolveControllingEmpire(season, nbCode);
+      seenTargets.set(nbCode, {
+        regionCode: nbCode,
+        regionName: REGION_BY_CODE[nbCode]?.name || nbCode,
+        defenderEmpireCode: defEmp,
+        defenderEmpireName: REGION_BY_CODE[defEmp]?.name || defEmp,
+        isSplit: Boolean(nbTerr?.isSplit),
+        viaRegionCode: fromCode,
+        viaRegionName: meta?.name || fromCode,
+      });
+    }
+  }
+  // Thêm cả các vùng đang bị chia 2 màu mà đế chế này đang tranh chấp (có thể đánh tiếp để thống nhất trọn vẹn!)
+  for (const fromCode of controlledRegions) {
+    const terr = territories[fromCode];
+    if (terr?.isSplit && !seenTargets.has(fromCode)) {
+      const otherShare = terr.shares.find((s) => s.empireCode !== empireCode);
+      const defEmp = otherShare?.empireCode || resolveControllingEmpire(season, fromCode);
+      seenTargets.set(fromCode, {
+        regionCode: fromCode,
+        regionName: REGION_BY_CODE[fromCode]?.name || fromCode,
+        defenderEmpireCode: defEmp,
+        defenderEmpireName: REGION_BY_CODE[defEmp]?.name || defEmp,
+        isSplit: true,
+        viaRegionCode: fromCode,
+        viaRegionName: REGION_BY_CODE[fromCode]?.name || fromCode,
+      });
+    }
+  }
+  return {
+    empireCode,
+    empireName: REGION_BY_CODE[empireCode]?.name || empireCode,
+    controlledRegions,
+    targets: Array.from(seenTargets.values()),
+  };
+}
+
+/**
+ * Kiểm tra tính hợp lệ của cặp/nhóm vùng tham chiến trong Mùa Giải:
+ * - CẤM 2 vùng đều thuộc trọn vẹn CÙNG 1 Đế chế tuyên chiến với nhau (VD: A đã chiếm trọn B & C thì B không được đánh C!).
+ */
+export function validateSeasonMatchup(season, regionCodes = []) {
+  const seenFullByEmpire = new Map();
+  const resolved = [];
+  for (const rCode of regionCodes) {
+    if (!REGION_BY_CODE[rCode]) continue;
+    const terr = season?.territories?.[rCode];
+    const empCode = resolveControllingEmpire(season, rCode);
+    const isFull = !terr?.isSplit;
+    resolved.push({ regionCode: rCode, empireCode: empCode, isFull });
+    if (isFull) {
+      if (seenFullByEmpire.has(empCode)) {
+        const prevRegion = seenFullByEmpire.get(empCode);
+        const empName = REGION_BY_CODE[empCode]?.name || empCode;
+        const n1 = REGION_BY_CODE[prevRegion]?.name || prevRegion;
+        const n2 = REGION_BY_CODE[rCode]?.name || rCode;
+        return {
+          ok: false,
+          reason: `${n1} và ${n2} đều đang thuộc quyền kiểm soát trọn vẹn của Đế chế ${empName} trong Mùa này — không thể tự tuyên chiến với nhau!`,
+          resolved,
+        };
+      }
+      seenFullByEmpire.set(empCode, rCode);
+    }
+  }
+  return { ok: true, resolved };
+}
+
 function setTerritoryShares(season, regionCode, nextShares, nowIso) {
   const terr = season.territories[regionCode];
   if (!terr) return null;
@@ -206,6 +303,18 @@ export function applySeasonBattleResult(seasonInput, payload = {}) {
   const breakdown = payload.regionCityBreakdown && typeof payload.regionCityBreakdown === 'object'
     ? payload.regionCityBreakdown
     : null;
+  const cityOwnersPayload = payload.regionCityOwners && typeof payload.regionCityOwners === 'object'
+    ? payload.regionCityOwners
+    : null;
+
+  const updateCityOwnersForRegion = (regionCode, ownerMap) => {
+    const terr = season.territories[regionCode];
+    if (!terr || !ownerMap || typeof ownerMap !== 'object') return;
+    if (!terr.cityOwners || typeof terr.cityOwners !== 'object') terr.cityOwners = {};
+    for (const [cityCode, empCode] of Object.entries(ownerMap)) {
+      if (cityCode && REGION_BY_CODE[empCode]) terr.cityOwners[cityCode] = empCode;
+    }
+  };
 
   const winners = participants.filter((p) => p.won);
   const losers = participants.filter((p) => !p.won);
@@ -242,11 +351,13 @@ export function applySeasonBattleResult(seasonInput, payload = {}) {
 
       const updated = setTerritoryShares(season, targetRegionCode, nextShares, nowIso);
       if (updated) {
+        if (cityOwnersPayload?.[targetRegionCode]) updateCityOwnersForRegion(targetRegionCode, cityOwnersPayload[targetRegionCode]);
         changedRegions.push({
           regionCode: targetRegionCode,
           regionName: updated.nativeName,
           shares: updated.shares,
           isSplit: updated.isSplit,
+          cityOwners: updated.cityOwners || {},
         });
       }
     }
@@ -301,19 +412,34 @@ export function applySeasonBattleResult(seasonInput, payload = {}) {
       }
     }
   } else if (primaryWinner) {
-    // 4. FULL_CONQUEST: Chuyển toàn bộ vùng đất mục tiêu của phe thua sang phe/liên minh thắng!
+    // 4. FULL_CONQUEST: Chuyển toàn bộ vùng đất mục tiêu & vùng trực thuộc tham chiến của phe thua sang phe/liên minh thắng!
     const winnerTeam = winners.length > 1 ? winners : [primaryWinner];
     const loserEmpires = new Set(losers.map((l) => l.empireCode));
     const targetRegionCodes = new Set(losers.map((l) => l.regionCode));
+    // Mọi vùng đất thật có thành tham chiến trên sa bàn (gồm cả vùng trực thuộc của phe thua!) đều đổi chủ trọn vẹn theo phe thắng!
+    if (breakdown) {
+      for (const rCode of Object.keys(breakdown)) {
+        const t = season.territories[rCode];
+        if (t && (loserEmpires.has(t.dominantEmpireCode) || t.shares?.some((s) => loserEmpires.has(s.empireCode)))) {
+          targetRegionCodes.add(rCode);
+        }
+      }
+    }
+    if (cityOwnersPayload) {
+      for (const rCode of Object.keys(cityOwnersPayload)) {
+        const t = season.territories[rCode];
+        if (t && (loserEmpires.has(t.dominantEmpireCode) || t.shares?.some((s) => loserEmpires.has(s.empireCode)))) {
+          targetRegionCodes.add(rCode);
+        }
+      }
+    }
 
-    // Ngoài vùng trực tiếp tham chiến của kẻ thua, nếu đây là đòn quyết định của cùng 1 đế chế thua, lấy thêm tối đa 1 vùng trực thuộc nếu cần
     for (const targetCode of targetRegionCodes) {
       const terr = season.territories[targetCode];
       if (!terr) continue;
 
       if (winnerTeam.length === 1) {
         const wCode = winnerTeam[0].empireCode;
-        // Chuyển toàn bộ cổ phần của các phe thua (hoặc 100% nếu vùng này do phe thua làm chủ) sang phe thắng!
         const nextShares = terr.shares.map((s) => (
           loserEmpires.has(s.empireCode) || terr.dominantEmpireCode === s.empireCode
             ? { ...s, empireCode: wCode }
@@ -324,6 +450,14 @@ export function applySeasonBattleResult(seasonInput, payload = {}) {
         }
         const updated = setTerritoryShares(season, targetCode, nextShares, nowIso);
         if (updated) {
+          if (cityOwnersPayload?.[targetCode]) {
+            updateCityOwnersForRegion(targetCode, cityOwnersPayload[targetCode]);
+          } else if (updated.cityOwners) {
+            for (const cKey of Object.keys(updated.cityOwners)) {
+              if (loserEmpires.has(updated.cityOwners[cKey])) updated.cityOwners[cKey] = wCode;
+            }
+          }
+          if (!updated.isSplit) updated.cityOwners = {};
           changedRegions.push({
             regionCode: targetCode,
             regionName: updated.nativeName,

@@ -33,6 +33,13 @@ import { useMultiplayerStore } from '../stores/multiplayer.store.js';
 import { buildGridFromPreset } from '../data/arenaEngine.js';
 import { loadControlProfiles, saveControlProfiles } from '../data/conquestControls.js';
 import { loadArenaControls, saveArenaControls } from '../data/arenaControls.js';
+import {
+  computeEmpireAttackableTargets,
+  isRegionFullyOwnedClient,
+  resolveControllingEmpireClient,
+  resolveEmpireBundleClient,
+  validateClientMatchup,
+} from '../data/seasonMatchLogic.js';
 import { deepClone } from '../utils/activityManager.js';
 
 const route = useRoute();
@@ -96,12 +103,19 @@ const allHumansReady = computed(() => {
 const hasOpenSlot = computed(() => Boolean(activeRoom.value?.slots?.some((s) => s.kind === 'OPEN')));
 const effectiveCreateSlots = computed(() => (createGameType.value === 'CONQUEST' ? createSlots.value : 2));
 
-// Gợi ý đối thủ giáp biên ngay dưới vùng Phe Ta đang chọn!
-const borderRivalsForSelf = computed(() => {
-  const myReg = regionsByCode.value[createRegionCode.value];
-  const neighbors = Array.isArray(myReg?.neighbors) ? myReg.neighbors : [];
-  return neighbors.map((code) => regionsByCode.value[code]).filter(Boolean);
+// Gợi ý đối thủ giáp biên thực tế của TOÀN BỘ ĐẾ CHẾ Phe Ta (gồm cả vùng đã chiếm; không bao giờ gợi ý vùng cùng chủ!)
+const selfEmpireFrontier = computed(() => {
+  if (!createRegionCode.value || !Object.keys(regionsByCode.value).length) {
+    return { empireCode: createRegionCode.value, empireName: '', controlledRegions: [], targets: [] };
+  }
+  return computeEmpireAttackableTargets(mp.season, createRegionCode.value, regionsByCode.value);
 });
+const borderRivalsForSelf = computed(() => selfEmpireFrontier.value.targets);
+
+function isSameFullEmpireAsSelf(regionCode) {
+  const selfEmp = resolveControllingEmpireClient(mp.season, createRegionCode.value);
+  return isRegionFullyOwnedClient(mp.season, regionCode, selfEmp);
+}
 
 // Các slot xem trước trên Bản Đồ Mùa Giải (khi chưa vào phòng -> hiển thị ngay Phe Ta vs Đối Thủ đang chọn!)
 const previewMapSlots = computed(() => {
@@ -134,21 +148,11 @@ const previewMapSlots = computed(() => {
 });
 
 function resolveSeasonEmpireForRegion(regionCode) {
-  const terr = mp.season?.territories?.[regionCode];
-  const empireCode = terr?.dominantEmpireCode || terr?.shares?.[0]?.empireCode || regionCode;
-  const empireObj = (mp.empires || []).find((e) => e.empireCode === empireCode) || null;
-  const extraRegionShares = [];
-  if (mp.season?.territories) {
-    for (const [rCode, t] of Object.entries(mp.season.territories)) {
-      if (rCode === regionCode) continue;
-      const sh = t.shares?.find((s) => s.empireCode === empireCode);
-      if (sh && sh.share >= 30) extraRegionShares.push({ regionCode: rCode, share: sh.share });
-    }
-  }
+  const bundle = resolveEmpireBundleClient(mp.season, regionCode, regionsByCode.value);
+  const empireObj = (mp.empires || []).find((e) => e.empireCode === bundle.empireCode) || null;
   return {
-    empireCode,
-    empireName: empireObj?.empireName || regionsByCode.value[empireCode]?.name || regionCode,
-    extraRegionShares,
+    ...bundle,
+    empireName: empireObj?.empireName || bundle.empireName,
     weightedRegions: empireObj?.weightedRegions || 1,
   };
 }
@@ -235,12 +239,22 @@ const onlineArenaConfig = computed(() => {
 
 function setOpponentRegionAt(idx, code) {
   if (code === createRegionCode.value) return;
+  if (isSameFullEmpireAsSelf(code)) {
+    error.value = `⚠ ${regionsByCode.value[code]?.name || code} đang thuộc trọn vẹn cùng Đế chế ${selfEmpireFrontier.value.empireName} với Phe Ta — không thể tự đánh nhau trong Mùa này!`;
+    return;
+  }
   const next = [...createOpponentRegions.value];
   const clash = next.indexOf(code);
   if (clash >= 0 && clash !== idx) {
     next[clash] = next[idx];
   }
   next[idx] = code;
+  const check = validateClientMatchup(mp.season, [createRegionCode.value, ...next.slice(0, effectiveCreateSlots.value - 1)], regionsByCode.value);
+  if (!check.ok) {
+    error.value = check.reason;
+    return;
+  }
+  error.value = '';
   createOpponentRegions.value = next;
 }
 
@@ -366,12 +380,19 @@ async function handleCreateRoom() {
   error.value = '';
   try {
     const slots = effectiveCreateSlots.value;
+    const chosenRegion = createRegionCode.value || myRegionCode.value;
+    const chosenOpps = createOpponentRegions.value.slice(0, slots - 1);
+    const matchupCheck = validateClientMatchup(mp.season, [chosenRegion, ...chosenOpps], regionsByCode.value);
+    if (!matchupCheck.ok) {
+      error.value = matchupCheck.reason;
+      return;
+    }
     const room = await mp.createRoom({
       gameType: createGameType.value,
       maxSlots: slots,
       teamMode: createGameType.value === 'CONQUEST' ? createTeamMode.value : 'FFA',
-      regionCode: createRegionCode.value || myRegionCode.value,
-      opponentRegions: createOpponentRegions.value.slice(0, slots - 1),
+      regionCode: chosenRegion,
+      opponentRegions: chosenOpps,
       fillAiOnCreate: createFillAi.value,
       title: createTitle.value,
     });
@@ -477,6 +498,12 @@ async function handleToggleReady() {
 async function handleStartMatch() {
   if (!activeRoom.value || !isHost.value) return;
   error.value = '';
+  const slotRegions = (activeRoom.value.slots || []).map((s) => s.regionCode).filter(Boolean);
+  const check = validateClientMatchup(mp.season, slotRegions, regionsByCode.value);
+  if (!check.ok) {
+    error.value = check.reason;
+    return;
+  }
   try {
     mp.clearCachedSnapshot(activeRoom.value.id);
     const room = await mp.startMatch(activeRoom.value.id);
@@ -535,6 +562,7 @@ async function recordOnlineSeasonResult(result) {
         outcome: result.outcome || 'FULL_CONQUEST',
         winnerEmpireCode: result.winnerEmpireCode || result.winnerRegionCode || null,
         regionCityBreakdown: result.regionCityBreakdown || undefined,
+        regionCityOwners: result.regionCityOwners || undefined,
         participants: result.factions.map((f) => ({
           regionCode: f.regionCode,
           empireCode: f.empireCode || resolveSeasonEmpireForRegion(f.regionCode).empireCode,
@@ -713,6 +741,7 @@ onBeforeUnmount(() => {
         :regions-by-code="regionsByCode"
         :active-slots="previewMapSlots"
         :selected-region-code="mySlot?.regionCode || createRegionCode || myRegionCode"
+        :attackable-codes="activeRoom ? [] : borderRivalsForSelf.map((t) => t.regionCode)"
         :can-advance-season="canAdvanceSeason"
         @select-region="handleMapSelectRegion"
         @advance-season="handleAdvanceSeason"
@@ -891,17 +920,17 @@ onBeforeUnmount(() => {
                 <option v-for="r in regionsList" :key="r.code" :value="r.code">{{ regionOptionLabel(r) }}</option>
               </select>
               <div v-if="borderRivalsForSelf.length" class="border-rivals">
-                <small>⚡ Đối thủ giáp biên gợi ý (bấm chọn nhanh):</small>
+                <small>🎯 Gợi ý vùng biên giới Đế chế {{ selfEmpireFrontier.empireName }} có thể đánh (bấm chọn nhanh):</small>
                 <div class="rival-chips">
                   <button
                     v-for="nb in borderRivalsForSelf"
-                    :key="nb.code"
+                    :key="nb.regionCode"
                     type="button"
                     class="rival-chip"
-                    :class="{ picked: createOpponentRegions.slice(0, effectiveCreateSlots - 1).includes(nb.code) }"
-                    @click.stop="quickPickBorderRival(nb.code)"
+                    :class="{ picked: createOpponentRegions.slice(0, effectiveCreateSlots - 1).includes(nb.regionCode) }"
+                    @click.stop="quickPickBorderRival(nb.regionCode)"
                   >
-                    ⚔️ {{ nb.name }}
+                    ⚔️ {{ nb.regionName }}<template v-if="nb.defenderEmpireCode !== nb.regionCode"> ({{ nb.defenderEmpireName }})</template>
                   </button>
                 </div>
               </div>
@@ -929,7 +958,12 @@ onBeforeUnmount(() => {
                     @click.stop
                     @change="setOpponentRegionAt(idx - 1, $event.target.value)"
                   >
-                    <option v-for="r in regionsList" :key="r.code" :value="r.code" :disabled="r.code === createRegionCode">
+                    <option
+                      v-for="r in regionsList"
+                      :key="r.code"
+                      :value="r.code"
+                      :disabled="r.code === createRegionCode || isSameFullEmpireAsSelf(r.code)"
+                    >
                       {{ regionOptionLabel(r) }}
                     </option>
                   </select>

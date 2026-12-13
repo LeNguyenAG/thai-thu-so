@@ -41,6 +41,7 @@ import {
 } from '../data/battlefieldBiomes.js';
 import {
   AMBUSH_RULES,
+  ATLAS_MAP_BOUNDS,
   CITY_TIER_RULES,
   CONQUEST_CONSTANTS,
   CONQUEST_HUNT_BUFFS,
@@ -52,6 +53,7 @@ import {
   REGION_LEGACY_MILESTONES,
   areAlliedFactions,
   buildCityTheaterGraph,
+  buildCurvedRoadWaypoints,
   buildTacticalTerrainFeatures,
   calculateMilitaryScoreGain,
   canDeployAmbushSquad,
@@ -68,6 +70,8 @@ import {
   evaluateGrainStatus,
   evaluateNodeVisibility,
   evaluateRegionLegacyBuffs,
+  findAlliedRoadPath,
+  findNearestPointOnPolyline,
   getTerrainTacticalInfo,
   initGeneralCombatState,
   resolveAmbushCannonClash,
@@ -76,11 +80,14 @@ import {
   resolveMidRoadClash,
   rollNextWeather,
   rollTacticalItemReward,
+  samplePolylineAt,
   tickCityWallRegen,
   tickGeneralHealing,
 } from '../data/conquestEngine.js';
 import {
+  drawAmbushPlacementTargets,
   drawAmbushSquad,
+  drawCurvedRoadNetwork,
   drawDynamicWeatherOverlay,
   drawFortressCitadel,
   drawMarchingSoldiers,
@@ -295,7 +302,17 @@ function initGame() {
   const factionById = Object.fromEntries(factions.map((f) => [f.id, f]));
 
   const biome = resolveTheaterBiome(factions.map((f) => f.regionCode));
-  const { nodes, adjacency, edges, geoProjection, territoryPolygons, theaterContext } = buildCityTheaterGraph(factions, regionsByCode, W, H);
+  const {
+    nodes,
+    adjacency,
+    edges,
+    edgeWaypoints,
+    edgeSeaFlags,
+    junctions,
+    geoProjection,
+    territoryPolygons,
+    theaterContext,
+  } = buildCityTheaterGraph(factions, regionsByCode, W, H);
   const nodeByCode = Object.fromEntries(nodes.map((n) => [n.code, n]));
   const edgeMeta = edges.map(([a, b]) => ({ a, b, key: edgeKeyOf(a, b) }));
 
@@ -319,14 +336,14 @@ function initGame() {
     f.capitalCode = capital?.code || null;
   }
 
-  // Vẽ nền địa hình 1 lần duy nhất ở đúng độ phân giải buffer => blit 1:1 siêu nhẹ 60fps!
+  // Vẽ nền tạm mượt 60fps rồi dán bản đồ gốc /assets/han-imperial-atlas-v1.5.1.png khớp 100% tọa độ địa lý!
   bgCanvas = renderLivingBiomeBackground({
     width: W,
     height: H,
     pixelScale,
     biome,
     nodes,
-    edges,
+    edges: [],
     nodeByCode,
     mode: 'CONQUEST',
     seed: factions.map((f) => f.regionCode).join('').split('').reduce((s, ch) => s + ch.charCodeAt(0) * 31, 3200),
@@ -354,8 +371,13 @@ function initGame() {
     nodes,
     factions.map((f) => f.regionCode),
     geoProjection,
-    territoryPolygons
+    territoryPolygons,
+    edgeWaypoints
   );
+
+  // Nạp & cắt chuẩn bản đồ gốc Đại Hán (/assets/han-imperial-atlas-v1.5.1.png) theo đúng geoProjection
+  // + trích Water Mask 180×100 pixel để thuyền CHỈ chạy trên nước thật, lên bờ lập tức đi bộ!
+  paintOfficialAtlasOntoBg(geoProjection, terrainFeatures);
 
   state = {
     elapsed: 0,
@@ -378,6 +400,10 @@ function initGame() {
     adjacency,
     edges,
     edgeMeta,
+    edgeWaypoints: edgeWaypoints || {},
+    edgeSeaFlags: edgeSeaFlags || {},
+    junctions: junctions || [],
+    geoProjection,
     customRoads: [],
     roadProjects: [],
     convoys: [],
@@ -412,6 +438,94 @@ function initGame() {
   setTimeout(() => { if (bannerText.value.includes(biome.name.toUpperCase())) bannerText.value = ''; }, 2600);
   refreshCachedRegen();
   syncHud();
+}
+
+let cachedOfficialAtlasImg = null;
+function paintOfficialAtlasOntoBg(geoProjection, terrainFeatures) {
+  if (!bgCanvas || !geoProjection?.unproject) return;
+  const drawAtlas = (img) => {
+    if (!bgCanvas || !img?.naturalWidth || !img?.naturalHeight) return;
+    const bctx = bgCanvas.getContext('2d');
+    if (!bctx) return;
+    const tl = geoProjection.unproject(0, 0);
+    const br = geoProjection.unproject(W, H);
+    const imgW = img.naturalWidth;
+    const imgH = img.naturalHeight;
+    const u0 = (tl.geoX - ATLAS_MAP_BOUNDS.minX) / ATLAS_MAP_BOUNDS.width;
+    const v0 = (tl.svgY - ATLAS_MAP_BOUNDS.minY) / ATLAS_MAP_BOUNDS.height;
+    const u1 = (br.geoX - ATLAS_MAP_BOUNDS.minX) / ATLAS_MAP_BOUNDS.width;
+    const v1 = (br.svgY - ATLAS_MAP_BOUNDS.minY) / ATLAS_MAP_BOUNDS.height;
+
+    const sx = Math.max(0, Math.min(imgW - 4, u0 * imgW));
+    const sy = Math.max(0, Math.min(imgH - 4, v0 * imgH));
+    const sw = Math.max(4, Math.min(imgW - sx, (u1 - u0) * imgW));
+    const sh = Math.max(4, Math.min(imgH - sy, (v1 - v0) * imgH));
+
+    bctx.save();
+    bctx.fillStyle = '#241d14';
+    bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+    // Phủ kín toàn khung bằng đúng lát cắt bản đồ gốc han-imperial-atlas-v1.5.1.png!
+    const destX = u0 < 0 ? ((-u0) / Math.max(0.01, u1 - u0)) * bgCanvas.width : 0;
+    const destY = v0 < 0 ? ((-v0) / Math.max(0.01, v1 - v0)) * bgCanvas.height : 0;
+    const destW = (sw / Math.max(1, (u1 - u0) * imgW)) * bgCanvas.width;
+    const destH = (sh / Math.max(1, (v1 - v0) * imgH)) * bgCanvas.height;
+    bctx.drawImage(img, sx, sy, sw, sh, destX, destY, destW, destH);
+    // Lớp phủ tương phản ấm nhẹ giúp thành trì, quân lính & quan đạo cực kỳ nổi bật mà vẫn giữ nguyên địa hình gốc!
+    bctx.fillStyle = 'rgba(14, 11, 7, 0.24)';
+    bctx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+    bctx.restore();
+
+    // Trích Water Mask 180×100 trực tiếp từ pixel biển xanh của ảnh bản đồ gốc => 100% CHUẨN BỜ BIỂN THẬT!
+    try {
+      const cols = 180;
+      const rows = 100;
+      const sampleC = document.createElement('canvas');
+      sampleC.width = cols;
+      sampleC.height = rows;
+      const sctx = sampleC.getContext('2d', { willReadFrequently: true });
+      sctx.drawImage(img, sx, sy, sw, sh, (destX / bgCanvas.width) * cols, (destY / bgCanvas.height) * rows, (destW / bgCanvas.width) * cols, (destH / bgCanvas.height) * rows);
+      const px = sctx.getImageData(0, 0, cols, rows).data;
+      const mask = new Uint8Array(cols * rows);
+      for (let i = 0; i < cols * rows; i += 1) {
+        const r = px[i * 4];
+        const g = px[i * 4 + 1];
+        const b = px[i * 4 + 2];
+        // Biển xanh lam/xanh xám của bản đồ gốc: kênh Blue cao hơn hẳn Red và sáng hơn đất tối
+        if (b > r + 7 && b >= 76 && g >= r + 2) mask[i] = 1;
+      }
+      if (terrainFeatures) {
+        terrainFeatures.waterMask = { cols, rows, W, H, data: mask };
+      }
+    } catch {
+      // Fallback sang đa giác biển isAtlasGeoPointInSea nếu trình duyệt hạn chế getImageData
+    }
+  };
+
+  if (cachedOfficialAtlasImg?.complete && cachedOfficialAtlasImg.naturalWidth > 0) {
+    drawAtlas(cachedOfficialAtlasImg);
+    return;
+  }
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    cachedOfficialAtlasImg = img;
+    drawAtlas(img);
+  };
+  img.src = '/assets/han-imperial-atlas-v1.5.1.png';
+}
+
+function getOrientedWaypoints(fromCode, toCode) {
+  const na = state?.nodeByCode?.[fromCode];
+  const nb = state?.nodeByCode?.[toCode];
+  if (!na || !nb) return [];
+  const ek = edgeKeyOf(fromCode, toCode);
+  const raw = state?.edgeWaypoints?.[ek];
+  if (!raw || raw.length < 2) {
+    return [{ x: na.x, y: na.y }, { x: nb.x, y: nb.y }];
+  }
+  const dStart = Math.hypot(raw[0].x - na.x, raw[0].y - na.y);
+  const dEnd = Math.hypot(raw[raw.length - 1].x - na.x, raw[raw.length - 1].y - na.y);
+  return dStart <= dEnd ? raw : [...raw].reverse();
 }
 
 function shiftAllRivers(phase) {
@@ -567,6 +681,23 @@ function buildRegionCityBreakdown() {
   return breakdown;
 }
 
+function buildRegionCityOwners() {
+  const owners = {};
+  if (!state) return owners;
+  for (const node of state.nodes) {
+    if (!node.isDbCity) continue;
+    const reg = node.originRegionCode || node.regionCode;
+    if (!reg || reg === 'NEUTRAL') continue;
+    if (!node.ownerId || node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID) continue;
+    const ownerFaction = state.factionById[node.ownerId];
+    const empCode = ownerFaction?.empireCode || ownerFaction?.regionCode;
+    if (!empCode) continue;
+    if (!owners[reg]) owners[reg] = {};
+    owners[reg][node.code] = empCode;
+  }
+  return owners;
+}
+
 function activeEnemyBarricadeOn(edgeKey, moverOwnerId) {
   for (let i = 0; i < state.barricades.length; i += 1) {
     const b = state.barricades[i];
@@ -619,11 +750,19 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
   if (fromNode.ownerId !== factionId) return false;
 
   const isBandit = factionId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID;
-  const isNeighbor = state.adjacency.get(fromCode)?.has(toCode);
-  if (!isNeighbor && toNode.ownerId !== factionId) {
-    if (!isBandit) spawnFloat(toNode.x, toNode.y - 36, '⚠ Chỉ tiến quân theo tuyến quan đạo nối liền!', '#ffad99');
+  // TÌM ĐƯỜNG THỰC TẾ DỌC THEO QUAN ĐẠO (cho phép xuyên qua nhiều thành phe mình / đồng minh, CẤM bay thẳng cắt bản đồ!)
+  const routeCodes = findAlliedRoadPath(fromCode, toCode, factionId, state.nodeByCode, state.adjacency, isAllyOwner);
+  if (!routeCodes || routeCodes.length < 2) {
+    if (!isBandit) {
+      const msg = '⚠ Không có tuyến quan đạo phe ta/đồng minh nối tới thành này — hãy mở đường mới hoặc chiếm thành trung gian!';
+      spawnFloat(toNode.x, toNode.y - 36, msg, '#ffad99');
+      showCmdToast(msg);
+    }
     return false;
   }
+
+  const firstHopToCode = routeCodes[1];
+  const firstHopNode = state.nodeByCode[firstHopToCode] || toNode;
 
   if (isOnlineGuest.value && factionId === props.onlineCtx?.myFactionId) {
     mp.sendPacket('MP_CONQUEST_CMD', { roomId: props.onlineCtx.roomId, cmd: 'MARCH', factionId, fromCode, toCode, ratio });
@@ -636,7 +775,7 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
   const faction = isBandit ? null : state.factionById[factionId];
   if (!isBandit && !faction) return false;
 
-  const ek = edgeKeyOf(fromCode, toCode);
+  const ek = edgeKeyOf(fromCode, firstHopToCode);
   const blocker = activeEnemyBarricadeOn(ek, factionId);
   if (blocker) {
     if (!isBandit) spawnFloat(blocker.x, blocker.y - 24, `🚧 Tuyến đường bị Cự Mã chặn (${Math.ceil(blocker.timer)}s)!`, '#ffae70');
@@ -683,16 +822,18 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
   const biomeAtk = Number(state.biome?.modifiers?.attackPct || 0);
   const speed = CONQUEST_CONSTANTS.BASE_MARCH_SPEED * Math.max(0.65, 1 + mods.marchSpeedPct + genSpd + Number(trait?.marchSpeedPct || 0) + biomeSpeed);
 
-  const dx = toNode.x - fromNode.x;
-  const dy = toNode.y - fromNode.y;
+  const waypoints = getOrientedWaypoints(fromCode, firstHopToCode);
+  const nextWp = waypoints[1] || { x: firstHopNode.x, y: firstHopNode.y };
+  const dx = nextWp.x - fromNode.x;
+  const dy = nextWp.y - fromNode.y;
   const len = Math.max(1, Math.hypot(dx, dy));
   const perpX = -dy / len;
   const perpY = dx / len;
   let sameRoadCount = 0;
   for (let i = 0; i < state.convoys.length; i += 1) {
-    if (state.convoys[i].fromCode === fromCode && state.convoys[i].toCode === toCode) sameRoadCount += 1;
+    if (state.convoys[i].fromCode === fromCode && state.convoys[i].toCode === firstHopToCode) sameRoadCount += 1;
   }
-  const laneOffset = 10 + (sameRoadCount % 3) * 7;
+  const laneOffset = ((sameRoadCount % 3) - 1) * 10;
   const convoyId = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   let convoyGeneral = null;
   if (leadingGen) {
@@ -716,12 +857,18 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
     color: isBandit ? '#b88635' : faction.color,
     isBandit,
     fromCode,
-    toCode,
+    toCode: firstHopToCode,
+    finalToCode: toCode,
+    routeCodes,
+    routeIdx: 0,
+    waypoints,
+    wpIdx: 1,
+    laneOffset,
     edgeKey: ek,
     x: fromNode.x + perpX * laneOffset,
     y: fromNode.y + perpY * laneOffset,
-    tx: toNode.x + perpX * laneOffset * 0.4,
-    ty: toNode.y + perpY * laneOffset * 0.4,
+    tx: nextWp.x,
+    ty: nextWp.y,
     troops: sendCount,
     speed,
     attackBonus: mods.attackBonus + genAtk + Number(trait?.attackBonus || 0) + biomeAtk,
@@ -735,8 +882,14 @@ function dispatchMarch(factionId, fromCode, toCode, ratio = 0.5) {
     dustTimer: 0.18,
     hitShake: 0,
     hitFlash: 0,
+    onWater: false,
   });
-  if (!isBandit) playArenaSfx('march', muted.value);
+  if (!isBandit) {
+    playArenaSfx('march', muted.value);
+    if (routeCodes.length > 2) {
+      showCmdToast(`🛤️ Hành quân xuyên ${routeCodes.length - 2} thành đồng minh → ${toNode.short}!`);
+    }
+  }
   return true;
 }
 
@@ -1054,6 +1207,7 @@ function buildTempCamp(factionId) {
     state.adjacency.get(lt.code).add(campCode);
     state.edges.push([campCode, lt.code]);
     state.edgeMeta.push({ a: campCode, b: lt.code, key: k });
+    state.edgeWaypoints[k] = buildCurvedRoadWaypoints(campNode, lt, state.terrainFeatures?.mountains || [], campCode.length * 13);
     state.customRoads.push({ key: k, aCode: campCode, bCode: lt.code, ownerId: factionId, color: faction.color, isCampLink: true });
   }
 
@@ -1408,19 +1562,66 @@ function findNearestRoadPoint(px, py, factionId, preferredFromCode = null) {
     } else {
       continue;
     }
-    const dx = toN.x - fromN.x;
-    const dy = toN.y - fromN.y;
-    const len2 = dx * dx + dy * dy || 1;
-    const t = Math.max(0.24, Math.min(0.76, ((px - fromN.x) * dx + (py - fromN.y) * dy) / len2));
-    const qx = fromN.x + dx * t;
-    const qy = fromN.y + dy * t;
-    const d = Math.hypot(px - qx, py - qy);
+    const pts = getOrientedWaypoints(fromN.code, toN.code);
+    const nearest = findNearestPointOnPolyline(px, py, pts);
+    const clampedT = Math.max(0.22, Math.min(0.78, nearest.t));
+    const sampled = samplePolylineAt(pts, clampedT);
+    const d = Math.hypot(px - sampled.x, py - sampled.y);
     if (d < bestDist) {
       bestDist = d;
-      best = { fromNode: fromN, toNode: toN, tx: qx, ty: qy, dist: d };
+      best = { fromNode: fromN, toNode: toN, tx: Math.round(sampled.x), ty: Math.round(sampled.y), dist: d };
     }
   }
   return best;
+}
+
+/**
+ * Sinh các DẤU ✕ MAI PHỤC tương tác dọc theo MỌI tuyến đường nối ra từ thành đang chọn (kể cả nối thành ta & thành địch!)
+ * — tự động ghim vào 🌿 Bụi Rừng Mai Phục gần đó nếu có (+15% ST phục kích)!
+ */
+function getActiveAmbushSpots() {
+  if (!ambushPlaceMode.value || !state || isObserver.value) return [];
+  const fid = primaryMobileFid.value;
+  if (!fid) return [];
+  const cur = state.cursors[fid];
+  const srcCand = cur?.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === fid
+    ? state.nodeByCode[cur.sourceCode]
+    : (cur?.focusCode && state.nodeByCode[cur.focusCode]?.ownerId === fid
+      ? state.nodeByCode[cur.focusCode]
+      : state.nodes.filter((n) => n.ownerId === fid).sort((a, b) => b.troops - a.troops)[0]);
+  if (!srcCand) return [];
+
+  const spots = [];
+  const bushes = state.terrainFeatures?.ambushBushes || [];
+  for (const nbCode of state.adjacency.get(srcCand.code) || []) {
+    const nb = state.nodeByCode[nbCode];
+    if (!nb) continue;
+    const pts = getOrientedWaypoints(srcCand.code, nbCode);
+    for (const t of [0.34, 0.66]) {
+      const sp = samplePolylineAt(pts, t);
+      // Ưu tiên điểm gần Bụi Rừng Mai Phục
+      let sx = Math.round(sp.x);
+      let sy = Math.round(sp.y);
+      let inBush = false;
+      for (let bi = 0; bi < bushes.length; bi += 1) {
+        const b = bushes[bi];
+        if (Math.hypot(b.x - sx, b.y - sy) <= 135) {
+          sx = Math.round((sx + b.x) * 0.5);
+          sy = Math.round((sy + b.y) * 0.5);
+          inBush = true;
+          break;
+        }
+      }
+      spots.push({
+        fromCode: srcCand.code,
+        toCode: nbCode,
+        x: sx,
+        y: sy,
+        inBush,
+      });
+    }
+  }
+  return spots;
 }
 
 function deployAmbushSquad(factionId, customTarget = null) {
@@ -1460,9 +1661,14 @@ function deployAmbushSquad(factionId, customTarget = null) {
   }
 
   if (typeof tx !== 'number' || typeof ty !== 'number') {
-    tx = (fromNode.x + toNode.x) * 0.5;
-    ty = (fromNode.y + toNode.y) * 0.5;
+    const midPt = samplePolylineAt(getOrientedWaypoints(fromNode.code, toNode.code), 0.5);
+    tx = midPt.x;
+    ty = midPt.y;
   }
+  const inBush = Boolean(
+    customTarget?.inBush
+    || (state.terrainFeatures?.ambushBushes || []).some((b) => Math.hypot(b.x - tx, b.y - ty) <= 135)
+  );
   fromNode.troops -= check.sendCount;
   const am = {
     id: `am-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1475,6 +1681,7 @@ function deployAmbushSquad(factionId, customTarget = null) {
     y: fromNode.y,
     tx: Math.round(tx),
     ty: Math.round(ty),
+    inBush,
     troops: check.sendCount,
     speed: CONQUEST_CONSTANTS.BASE_MARCH_SPEED * 1.15,
     status: 'MOVING', // 'MOVING' -> 'HIDDEN'
@@ -1484,8 +1691,8 @@ function deployAmbushSquad(factionId, customTarget = null) {
   state.ambushes.push(am);
   if (cur) cur.sourceCode = null;
   spawnRing(tx, ty, '#74f5a8', 62);
-  spawnFloat(fromNode.x, fromNode.y - 38, `🥷 Cử ${check.sendCount} quân mai phục tuyến ${fromNode.short} ↔ ${toNode.short}!`, '#9cf5bc');
-  pushFeed(`🥷 ${faction.baseName} bí mật cử ${check.sendCount} phục binh ra mai phục trên tuyến ${fromNode.short} ↔ ${toNode.short}!`);
+  spawnFloat(fromNode.x, fromNode.y - 38, `🥷 Cử ${check.sendCount} quân mai phục${inBush ? ' (🌿Bụi rừng +15% ST)' : ''} tuyến ${fromNode.short} ↔ ${toNode.short}!`, '#9cf5bc');
+  pushFeed(`🥷 ${faction.baseName} bí mật cử ${check.sendCount} phục binh ra mai phục${inBush ? ' trong bụi rừng' : ''} trên tuyến ${fromNode.short} ↔ ${toNode.short}!`);
   playSyncSfx('march');
   syncHud();
   return true;
@@ -1521,10 +1728,11 @@ function triggerAmbushStrike(factionId, ambushId) {
     getTerrainTacticalInfo(nearNodeB?.terrain).ambushBonus || 0,
   );
   const huntForestBonus = state.nodes.some((n) => n.ownerId === factionId && n.tier === 'RUNG_SAN') ? 0.15 : 0;
+  const bushBonus = am.inBush ? 0.15 : 0;
   const fakeAmbushConvoy = {
     ownerId: factionId,
     troops: Math.floor(am.troops),
-    attackBonus: (isHalfCross ? 0.45 : AMBUSH_RULES.STRIKE_ATTACK_BONUS) + terrAmbushBonus + huntForestBonus,
+    attackBonus: (isHalfCross ? 0.45 : AMBUSH_RULES.STRIKE_ATTACK_BONUS) + terrAmbushBonus + huntForestBonus + bushBonus,
   };
   const clashRes = resolveMidRoadClash(fakeAmbushConvoy, targetConvoy);
   const mx = (am.x + targetConvoy.x) / 2;
@@ -1664,6 +1872,7 @@ function surrenderFaction(factionId, skipConfirm = false) {
 
 function buildConquestMatchResult({ winningSideKey = null, outcome = 'FULL_CONQUEST' } = {}) {
   const regionCityBreakdown = buildRegionCityBreakdown();
+  const regionCityOwners = buildRegionCityOwners();
   const isDraw = outcome === 'DRAW';
   const summaryFactions = state.factions.map((f) => {
     const ownedNodes = state.nodes.filter((n) => n.ownerId === f.id);
@@ -1722,6 +1931,7 @@ function buildConquestMatchResult({ winningSideKey = null, outcome = 'FULL_CONQU
     elapsed: Math.floor(state.elapsed),
     totalCities: state.nodes.length,
     regionCityBreakdown,
+    regionCityOwners,
     factions: summaryFactions,
     battleLog: state.feed.slice(0, 20),
   };
@@ -1880,6 +2090,7 @@ function buildOnlineSnapshotPayload(includeFullNodeMeta = false) {
       id: c.id, ownerId: c.ownerId, color: c.color, isBandit: Boolean(c.isBandit), edgeKey: c.edgeKey,
       fromCode: c.fromCode, toCode: c.toCode, isReinforce: Boolean(c.isReinforce),
       x: Math.round(c.x), y: Math.round(c.y), tx: Math.round(c.tx), ty: Math.round(c.ty),
+      onWater: Boolean(c.onWater),
       troops: c.troops, speed: Math.round(c.speed), attackBonus: Number((c.attackBonus || 0).toFixed(2)), phase: Number((c.phase || 0).toFixed(2)),
       general: c.general ? { role: c.general.role, name: c.general.name, hp: Math.round(c.general.hp), maxHp: Math.round(c.general.maxHp) } : null,
     })),
@@ -2066,6 +2277,11 @@ function applyOnlineSnapshot(snap) {
       existingEdges.add(ek);
       state.edges.push([cr.aCode, cr.bCode]);
       state.edgeMeta.push({ a: cr.aCode, b: cr.bCode, key: ek });
+      const na = state.nodeByCode[cr.aCode];
+      const nb = state.nodeByCode[cr.bCode];
+      if (na && nb && !state.edgeWaypoints[ek]) {
+        state.edgeWaypoints[ek] = buildCurvedRoadWaypoints(na, nb, state.terrainFeatures?.mountains || [], ek.length * 17);
+      }
     }
   }
   for (const sf of snap.factions || []) {
@@ -2134,6 +2350,7 @@ function updateSimulation(dt) {
           elapsed: state.elapsed,
           season: guestCal.season,
           hasNavalDock: hasDock,
+          nodes: state.nodes,
         });
         c.onWater = terr.onWater;
         const cOwnerF = !c.isBandit ? state.factionById[c.ownerId] : null;
@@ -2305,6 +2522,7 @@ function updateSimulation(dt) {
         state.adjacency.get(rp.bCode)?.add(rp.aCode);
         state.edges.push([rp.aCode, rp.bCode]);
         state.edgeMeta.push({ a: rp.aCode, b: rp.bCode, key: rp.key });
+        state.edgeWaypoints[rp.key] = buildCurvedRoadWaypoints(a, b, state.terrainFeatures?.mountains || [], rp.key.length * 17);
         state.customRoads.push({ key: rp.key, aCode: rp.aCode, bCode: rp.bCode, ownerId: rp.ownerId, color: rp.color });
         spawnRing((a.x + b.x) / 2, (a.y + b.y) / 2, '#ffe078', 70);
         spawnFloat((a.x + b.x) / 2, (a.y + b.y) / 2 - 20, `🛤️ THÔNG ĐƯỜNG ${a.short} ↔ ${b.short}!`, '#9df7bc');
@@ -2588,9 +2806,27 @@ function updateSimulation(dt) {
     if (c.hitFlash > 0) c.hitFlash = Math.max(0, c.hitFlash - dt * 5);
     const target = state.nodeByCode[c.toCode];
     if (!target) { state.convoys.splice(i, 1); continue; }
+    // Bám sát từng điểm uốn lượn dọc tuyến Quan Đạo thực tế (không chạy thẳng cắt ngang núi/biển!)
+    const wps = Array.isArray(c.waypoints) && c.waypoints.length >= 2 ? c.waypoints : null;
+    if (wps) {
+      let curWpIdx = Math.max(1, Math.min(wps.length - 1, c.wpIdx || 1));
+      let wpPt = wps[curWpIdx];
+      while (curWpIdx < wps.length - 1 && Math.hypot(wpPt.x - c.x, wpPt.y - c.y) <= Math.max(28, c.speed * dt * 1.5)) {
+        curWpIdx += 1;
+        wpPt = wps[curWpIdx];
+      }
+      c.wpIdx = curWpIdx;
+      c.tx = wpPt.x;
+      c.ty = wpPt.y;
+    } else {
+      c.tx = target.x;
+      c.ty = target.y;
+    }
     const dx = c.tx - c.x;
     const dy = c.ty - c.y;
     const dist = Math.hypot(dx, dy);
+    const distToTargetNode = Math.hypot(target.x - c.x, target.y - c.y);
+    const isFinalWaypoint = !wps || c.wpIdx >= wps.length - 1;
     const targetR = CITY_TIER_RULES[target.tier]?.radius || 30;
 
     const blocker = activeEnemyBarricadeOn(c.edgeKey, c.ownerId);
@@ -2714,7 +2950,27 @@ function updateSimulation(dt) {
       }
     }
 
-    if (dist <= c.speed * dt + targetR * 0.55) {
+    if (isFinalWaypoint && distToTargetNode <= c.speed * dt + targetR * 0.58) {
+      // Nếu đang hành quân XUYÊN THÀNH ĐỒNG MINH và vẫn còn chặng tiếp theo trong routeCodes -> chuyển sang chặng kế tiếp dọc quan đạo!
+      if (
+        Array.isArray(c.routeCodes)
+        && Number(c.routeIdx || 0) + 1 < c.routeCodes.length - 1
+        && isAllyOwner(target.ownerId, c.ownerId)
+      ) {
+        c.routeIdx = Number(c.routeIdx || 0) + 1;
+        c.fromCode = c.routeCodes[c.routeIdx];
+        c.toCode = c.routeCodes[c.routeIdx + 1];
+        c.edgeKey = edgeKeyOf(c.fromCode, c.toCode);
+        const nextWps = getOrientedWaypoints(c.fromCode, c.toCode);
+        c.waypoints = nextWps;
+        c.wpIdx = 1;
+        c.x = target.x;
+        c.y = target.y;
+        c.tx = nextWps[1]?.x ?? target.x;
+        c.ty = nextWps[1]?.y ?? target.y;
+        c.onWater = false; // Qua thành trung gian đất liền lập tức chuyển sang bộ binh!
+        continue;
+      }
       const attF = c.isBandit ? null : state.factionById[c.ownerId];
       const defF = target.ownerId && target.ownerId !== CONQUEST_CONSTANTS.BANDIT_FACTION_ID ? state.factionById[target.ownerId] : null;
       const prevOwner = target.ownerId;
@@ -2872,17 +3128,19 @@ function updateSimulation(dt) {
 
     const boostMult = !c.isBandit && (state.factionById[c.ownerId]?.speedBoostTimer || 0) > 0 ? 1.75 : 1;
     const hasDock = !c.isBandit && state.nodes.some((n) => n.ownerId === c.ownerId && n.tier === 'BEN_THUY_QUAN');
-    const terr = computePointTerrainEffect(c.x, c.y, dx / dist, state.terrainFeatures, state.weather, {
+    const terr = computePointTerrainEffect(c.x, c.y, dx / Math.max(1, dist), state.terrainFeatures, state.weather, {
       elapsed: state.elapsed,
       season: cal.season,
       hasNavalDock: hasDock,
+      nodes: state.nodes,
     });
     c.onWater = terr.onWater;
     const cOwnerF = !c.isBandit ? state.factionById[c.ownerId] : null;
     const grainSpeedMult = cOwnerF ? evaluateGrainStatus(cOwnerF.grain ?? GRAIN_LOGISTICS_RULES.INITIAL_GRAIN).speedMult : 1;
     const fromTerrMult = getTerrainTacticalInfo(state.nodeByCode[c.fromCode]?.terrain).marchSpeedMult || 1;
-    c.x += (dx / dist) * c.speed * boostMult * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
-    c.y += (dy / dist) * c.speed * boostMult * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
+    const stepLen = Math.max(1, dist);
+    c.x += (dx / stepLen) * c.speed * boostMult * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
+    c.y += (dy / stepLen) * c.speed * boostMult * terr.speedMult * grainSpeedMult * fromTerrMult * dt;
   }
 
   for (let i = state.convoys.length - 1; i >= 0; i -= 1) {
@@ -3900,41 +4158,73 @@ function render() {
   blockedRoadsSet.clear();
   for (let i = 0; i < state.barricades.length; i += 1) blockedRoadsSet.add(state.barricades[i].edgeKey);
 
-  if (activeRoadsSet.size > 0 || blockedRoadsSet.size > 0) {
-    ctx.setLineDash([12, 8]);
-    for (let i = 0; i < state.edgeMeta.length; i += 1) {
-      const em = state.edgeMeta[i];
-      const isBlocked = blockedRoadsSet.has(em.key);
-      if (!isBlocked && !activeRoadsSet.has(em.key)) continue;
-      const na = state.nodeByCode[em.a];
-      const nb = state.nodeByCode[em.b];
-      if (!na || !nb) continue;
-      ctx.strokeStyle = isBlocked ? 'rgba(255, 118, 66, 0.78)' : 'rgba(255, 224, 128, 0.65)';
-      ctx.lineWidth = isBlocked ? 4.5 : 3;
-      ctx.beginPath(); ctx.moveTo(na.x, na.y); ctx.lineTo(nb.x, nb.y); ctx.stroke();
-    }
-    ctx.setLineDash([]);
-  }
-
-  // 4. Đường ngắm chọn nguồn -> đích
-  const drawLink = (fromCode, toX, toY, color) => {
-    const src = state.nodeByCode[fromCode];
-    if (!src) return;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4.5;
-    ctx.setLineDash([12, 7]);
-    ctx.beginPath(); ctx.moveTo(src.x, src.y); ctx.lineTo(toX, toY); ctx.stroke();
-    ctx.setLineDash([]);
-  };
+  // Tính đường hành quân dự kiến (kể cả xuyên nhiều thành đồng minh!) để tô sáng ngay trên quan đạo thực tế
+  const previewPathEdges = new Set();
+  const previewRouteLabels = [];
   for (const fid of activeHumanFids.value) {
     const cur = state.cursors[fid];
-    if (cur?.sourceCode) {
-      const dst = state.nodeByCode[cur.focusCode];
-      const fCol = state.factionById[fid]?.color || '#ff8e7a';
-      if (dst) drawLink(cur.sourceCode, dst.x, dst.y, fCol);
+    if (cur?.sourceCode && cur.focusCode && cur.sourceCode !== cur.focusCode) {
+      const path = findAlliedRoadPath(cur.sourceCode, cur.focusCode, fid, state.nodeByCode, state.adjacency, isAllyOwner);
+      if (path && path.length >= 2) {
+        for (let k = 0; k < path.length - 1; k += 1) previewPathEdges.add(edgeKeyOf(path[k], path[k + 1]));
+        const midSeg = getOrientedWaypoints(path[Math.floor((path.length - 1) / 2)], path[Math.floor((path.length - 1) / 2) + 1]);
+        const mpPt = samplePolylineAt(midSeg, 0.5);
+        const ratio = CONQUEST_CONSTANTS.SEND_RATIOS[cur.ratioIdx] || 0.5;
+        const srcN = state.nodeByCode[cur.sourceCode];
+        const sendCnt = srcN ? Math.min(Math.floor(srcN.troops) - 1, Math.max(1, Math.floor(srcN.troops * ratio))) : 0;
+        previewRouteLabels.push({ x: mpPt.x, y: mpPt.y, text: `⚔️ ${Math.round(ratio * 100)}% (${sendCnt} quân)`, color: '#ffe67d' });
+      }
     }
   }
-  if (dragFromCode && dragPos && dragMoved) drawLink(dragFromCode, dragPos.x, dragPos.y, '#ffe585');
+  if (dragFromCode && dragPos && dragMoved && dragOwnerId) {
+    const hoveredTarget = findNodeAt(dragPos.x, dragPos.y, false, 1280, zoomLevel.value);
+    if (hoveredTarget && hoveredTarget.code !== dragFromCode) {
+      const path = findAlliedRoadPath(dragFromCode, hoveredTarget.code, dragOwnerId, state.nodeByCode, state.adjacency, isAllyOwner);
+      if (path && path.length >= 2) {
+        for (let k = 0; k < path.length - 1; k += 1) previewPathEdges.add(edgeKeyOf(path[k], path[k + 1]));
+      }
+    }
+  }
+
+  // 3b. Vẽ TOÀN BỘ Mạng Lưới Quan Đạo Uốn Lượn Thực Tế (Rõ nét + Thủy Lộ biển + Giao Lộ Ngã 3/4/5!)
+  drawCurvedRoadNetwork(ctx, {
+    edgeMeta: state.edgeMeta,
+    edgeWaypoints: state.edgeWaypoints,
+    edgeSeaFlags: state.edgeSeaFlags,
+    junctions: state.junctions,
+    nodeByCode: state.nodeByCode,
+    activeRoadsSet,
+    blockedRoadsSet,
+    highlightPathEdges: previewPathEdges,
+    elapsed: state.elapsed,
+  });
+
+  // 3c. Vẽ các DẤU ✕ MAI PHỤC tương tác dọc theo mọi tuyến đường nối từ thành đang chọn (cả thành ta & thành địch!)
+  const activeAmbushSpots = getActiveAmbushSpots();
+  if (activeAmbushSpots.length) {
+    drawAmbushPlacementTargets(ctx, activeAmbushSpots, state.elapsed);
+  }
+
+  // 4. Đường kéo thả trực quan + Nhãn % quân số đem theo RÕ RÀNG KHÔNG BỊ ĐÈ!
+  if (dragFromCode && dragPos && dragMoved) {
+    const src = state.nodeByCode[dragFromCode];
+    if (src) {
+      ctx.strokeStyle = '#ffe585';
+      ctx.lineWidth = 7;
+      ctx.setLineDash([18, 12]);
+      ctx.beginPath(); ctx.moveTo(src.x, src.y); ctx.lineTo(dragPos.x, dragPos.y); ctx.stroke();
+      ctx.setLineDash([]);
+      const cur = state.cursors[dragOwnerId];
+      const ratio = CONQUEST_CONSTANTS.SEND_RATIOS[cur?.ratioIdx ?? 1] || 0.5;
+      const sendCnt = Math.min(Math.floor(src.troops) - 1, Math.max(1, Math.floor(src.troops * ratio)));
+      previewRouteLabels.push({
+        x: (src.x + dragPos.x) * 0.5,
+        y: (src.y + dragPos.y) * 0.5 - 32,
+        text: `⚔️ ${Math.round(ratio * 100)}% (${sendCnt} quân)`,
+        color: '#ffe67d',
+      });
+    }
+  }
 
   // 5. Vòng sóng chấn động
   for (let i = 0; i < state.rings.length; i += 1) {
@@ -3995,29 +4285,38 @@ function render() {
     });
   }
 
-  // 8. Vòng con trỏ P1 / P2 trượt mượt mà
+  // 8. Vòng con trỏ P1 / P2 trượt mượt mà + Hộp hiển thị % QUÂN SỐ XUẤT QUÂN SIÊU TO RÕ, KHÔNG BỊ ĐÈ!
   const drawCursorRing = (cur, color, label) => {
     const n = state.nodeByCode[cur.focusCode];
     if (!n) return;
-    const rr = (CITY_TIER_RULES[n.tier]?.radius || 30) + 14;
+    const rr = (CITY_TIER_RULES[n.tier]?.radius || 62) + 22;
     const cx = cur.rx ?? n.x;
     const cy = cur.ry ?? n.y;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = 6.5;
     ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
 
-    ctx.fillStyle = color;
-    ctx.font = 'bold 13.5px sans-serif';
+    // Đặt nhãn % quân số phía DƯỚI nhãn tên thành (+rr + 114px) để TUYỆT ĐỐI không đè lên lá cờ, tên thành hay thanh máu tường!
+    const badgeY = cy + rr + 96;
+    ctx.font = '900 30px system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(label, cx, cy - rr - 10);
+    ctx.textBaseline = 'middle';
+    const bw = Math.max(170, Math.ceil(ctx.measureText(label).width + 36));
+    ctx.fillStyle = 'rgba(12, 9, 6, 0.94)';
+    ctx.strokeStyle = '#ffe07a';
+    ctx.lineWidth = 3.6;
+    ctx.fillRect(cx - bw / 2, badgeY - 22, bw, 44);
+    ctx.strokeRect(cx - bw / 2, badgeY - 22, bw, 44);
+    ctx.fillStyle = '#fff4c2';
+    ctx.fillText(label, cx, badgeY);
 
     if (cur.sourceCode) {
       const src = state.nodeByCode[cur.sourceCode];
       if (src) {
-        const sr = (CITY_TIER_RULES[src.tier]?.radius || 30) + 10;
+        const sr = (CITY_TIER_RULES[src.tier]?.radius || 62) + 18;
         ctx.strokeStyle = '#ffe67d';
-        ctx.lineWidth = 3.5;
-        ctx.setLineDash([7, 5]);
+        ctx.lineWidth = 6;
+        ctx.setLineDash([14, 10]);
         ctx.beginPath(); ctx.arc(src.x, src.y, sr, 0, Math.PI * 2); ctx.stroke();
         ctx.setLineDash([]);
       }
@@ -4028,7 +4327,23 @@ function render() {
     if (!cur) continue;
     const fCol = state.factionById[fid]?.color || (fid === 'F1' ? '#ff7d6b' : '#6bc8ff');
     const tag = isOnline.value ? (state.factionById[fid]?.regionName || fid) : (fid === 'F1' ? 'P1' : 'P2');
-    drawCursorRing(cur, fCol, `${tag} (${Math.round(CONQUEST_CONSTANTS.SEND_RATIOS[cur.ratioIdx] * 100)}%)`);
+    const pct = Math.round(CONQUEST_CONSTANTS.SEND_RATIOS[cur.ratioIdx] * 100);
+    drawCursorRing(cur, fCol, `⚔️ ${tag} · Xuất ${pct}%`);
+  }
+  // Vẽ nhãn % + số quân ngay giữa tuyến đang kéo/ngắm xuất quân!
+  for (let i = 0; i < previewRouteLabels.length; i += 1) {
+    const pl = previewRouteLabels[i];
+    ctx.font = '900 32px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const bw = Math.max(210, Math.ceil(ctx.measureText(pl.text).width + 38));
+    ctx.fillStyle = 'rgba(16, 12, 7, 0.95)';
+    ctx.strokeStyle = pl.color;
+    ctx.lineWidth = 4;
+    ctx.fillRect(pl.x - bw / 2, pl.y - 24, bw, 48);
+    ctx.strokeRect(pl.x - bw / 2, pl.y - 24, bw, 48);
+    ctx.fillStyle = '#fff4c2';
+    ctx.fillText(pl.text, pl.x, pl.y);
   }
   if (hoveredCode) {
     const hn = state.nodeByCode[hoveredCode];
@@ -4365,16 +4680,9 @@ function toggleAmbushMode() {
   if (isSpectator.value) return;
   const fid = primaryMobileFid.value;
   if (!fid) return;
-  const cur = state?.cursors?.[fid];
-  // Nếu đã chọn thành nguồn + thành đích nối liền -> cử ngay đội mai phục ra giữa đường!
-  if (cur?.sourceCode && cur?.focusCode && cur.sourceCode !== cur.focusCode && state.adjacency.get(cur.sourceCode)?.has(cur.focusCode)) {
-    ambushPlaceMode.value = false;
-    triggerControlAction(fid, 'deployAmbush');
-    return;
-  }
   ambushPlaceMode.value = !ambushPlaceMode.value;
   if (ambushPlaceMode.value) {
-    showCmdToast('🥷 Chạm vào GIỮA ĐOẠN ĐƯỜNG (hoặc thành kề) để đặt quân Mai Phục!');
+    showCmdToast('🥷 Đã hiện các dấu ✕ trên mọi tuyến đường quanh thành — chạm 1 dấu ✕ (hoặc 🌿 bụi rừng) để đặt Mai Phục!');
   }
 }
 function resetDragState() {
@@ -4525,20 +4833,36 @@ function onPointerDown(e) {
     }
     const cur = fid ? state.cursors[fid] : null;
     if (cur) {
-      // 1. Đang bật chế độ ĐẶT MAI PHỤC -> chạm vào bất kỳ điểm nào trên đường quan đạo hoặc thành kề!
+      // 1. Đang bật chế độ ĐẶT MAI PHỤC -> ưu tiên chạm đúng các DẤU ✕ (hoặc bất kỳ điểm nào dọc quan đạo quanh thành)!
       if (ambushPlaceMode.value) {
+        const spots = getActiveAmbushSpots();
+        const hitRadius = isTouch ? 120 : 78;
+        let pickedSpot = null;
+        let pickedDist = Infinity;
+        for (let si = 0; si < spots.length; si += 1) {
+          const d = Math.hypot(spots[si].x - pt.x, spots[si].y - pt.y);
+          if (d <= hitRadius && d < pickedDist) {
+            pickedDist = d;
+            pickedSpot = spots[si];
+          }
+        }
         ambushPlaceMode.value = false;
-        const prefFrom = cur.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === fid ? cur.sourceCode : null;
-        if (hit && prefFrom && hit.code !== prefFrom && state.adjacency.get(prefFrom)?.has(hit.code)) {
-          const fn = state.nodeByCode[prefFrom];
-          sendAmbushCommand('deployAmbushPoint', { fromCode: prefFrom, toCode: hit.code, tx: (fn.x + hit.x) * 0.5, ty: (fn.y + hit.y) * 0.5 });
+        if (pickedSpot) {
+          sendAmbushCommand('deployAmbushPoint', {
+            fromCode: pickedSpot.fromCode,
+            toCode: pickedSpot.toCode,
+            tx: pickedSpot.x,
+            ty: pickedSpot.y,
+            inBush: pickedSpot.inBush,
+          });
           return;
         }
+        const prefFrom = cur.sourceCode && state.nodeByCode[cur.sourceCode]?.ownerId === fid ? cur.sourceCode : null;
         const roadPt = findNearestRoadPoint(pt.x, pt.y, fid, prefFrom);
         if (roadPt && roadPt.dist <= 320) {
           sendAmbushCommand('deployAmbushPoint', { fromCode: roadPt.fromNode.code, toCode: roadPt.toNode.code, tx: roadPt.tx, ty: roadPt.ty });
         } else {
-          showCmdToast('⚠ Hãy chạm gần tuyến đường nối với thành phe mình để đặt Mai Phục!');
+          showCmdToast('⚠ Hãy chạm vào 1 dấu ✕ đỏ/xanh trên tuyến đường quanh thành để đặt Mai Phục!');
         }
         return;
       }
@@ -5195,12 +5519,12 @@ onBeforeUnmount(() => {
           </section>
         </div>
         <div class="help-traits">
-          <span><b>👆 Soi Thông Tin Thành (Ấn 3 Lần):</b> Ấn liên tiếp 3 lần vào thành để xem Địa hình, Lương thực &amp; Võ tướng — không còn bị bật bảng làm phiền khi điều quân!</span>
-          <span><b>🌾 Kinh Tế Lương Thực Trường Kỳ:</b> Đại quân tiêu hao lương mỗi giây (nặng hơn mùa Đông/Sa Mạc). Hãy chiếm <b>🌾 Cánh Đồng</b>, <b>🐄 Trại Chăn Nuôi</b>, <b>🐟 Bãi Đánh Cá</b> (bất chấp mùa Đông!), <b>🦌 Rừng Săn</b> (-20% phí công binh) để nuôi quân! Dư lương ≥140 tăng tốc &amp; công; cạn lương tụt sức chiến đấu!</span>
-          <span><b>⛰️ Ưu/Nhược 7 Địa Hình:</b> Núi (+30% thủ, +22% tầm pháo nhưng đi chậm &amp; ít lương), Đồng Bằng (+15% tốc &amp; +35% lương nhưng dễ công), Rừng (+22% mai phục, -18% pháo), Sông/Biển (+25% thủy sản &amp; dễ bán độ nhi kích), Đồi &amp; Sa Mạc!</span>
-          <span><b>🛤️ Công Binh Mở Đường:</b> Chọn thành nguồn → trỏ điểm chưa nối (≤1450px) → cử công binh mở Sạn Đạo mới để bọc hậu hoặc né Cự Mã!</span>
-          <span><b>🏕️ Doanh Trại &amp; 💣 Pháo Mai Phục:</b> Trại tạm có Cung Thủ tầm gần; Pháo Mai Phục dọc đường tầm xa bắn nổ lan!</span>
-          <span><b>♾️ Quân Vô Hạn &amp; 🏴 Sơn Tặc:</b> Tích quân không giới hạn; dẹp Trại Sơn Tặc thưởng +18 quân, cướp lương dự trữ &amp; rơi Vật phẩm (🚧/🔥/📯)!</span>
+          <span><b>👆 Soi Thông Tin Thành (Ấn 3 Lần):</b> Ấn liên tiếp 3 lần vào thành để xem Địa hình, Kho Lương &amp; Võ tướng — không bị bật bảng làm phiền khi điều quân!</span>
+          <span><b>🌾 KHO LƯƠNG — VÌ SAO DƯƠNG (+/s) &amp; VÌ SAO ÂM (−/s)?</b><br>• <b>Thu lương (+/s):</b> Thành trì tự sinh lương (Đô Thành +3.6/s, Trọng Trấn +2.6/s, Huyện +2.0/s) + chiếm thêm <b>🌾 Cánh Đồng (+5.5/s)</b>, <b>🐟 Bãi Đánh Cá (+5.2/s · bất chấp mùa Đông!)</b>, <b>🐄 Trại Chăn Nuôi (+4.8/s)</b>, <b>🌾 Kho Lương (+4.6/s)</b>, <b>🦌 Rừng Săn (+4.4/s)</b>.<br>• <b>Tiêu lương (−/s):</b> Mỗi lính đồn trú ăn <b>0.032 lương/s</b>, lính hành quân ăn <b>0.024 lương/s</b> (Mùa Đông hao thêm +16%, Sa Mạc +15%). Nếu tích quá đông lính mà ít vùng lương thì <b>Tiêu &gt; Thu ⇒ Âm lương (−/s)</b>!<br>• <b>Cướp Kho Lương Thành:</b> Hạ thành nào là cướp ngay toàn bộ kho lương dự trữ tại thành đó cộng thẳng vào tổng lương phe mình!<br>• <b>4 Mốc Lương:</b> ≥140 Dư Lương (+15% hồi quân, +12% công, +6% tốc) · 35–139 Ổn Định · 1–34 Thiếu Lương (−55% hồi, −18% công) · 0 Cạn Lương (0% hồi, −28% công)!</span>
+          <span><b>🛤️ Quan Đạo Uốn Lượn &amp; Hành Quân Xuyên Thành Đồng Minh:</b> Quân đi đúng theo đường cong thực tế (có ngã 3/4/5, đường biển nét đứt xanh). Có thể điều quân <b>xuyên qua nhiều thành phe mình / đồng minh</b> nối tiếp nhau, nhưng không được bay thẳng qua vùng không có đường!</span>
+          <span><b>⛵ Thủy Chiến &amp; Lên Bờ Đi Bộ:</b> Khi vượt biển hoặc sông rộng quân tự lên Chiến Thuyền; vừa chạm đất liền/đảo lập tức xuống bộ hành quân!</span>
+          <span><b>🥷 Đặt Mai Phục Theo Dấu ✕ &amp; 🌿 Bụi Rừng · 💧 Hồ Nước:</b> Chọn thành → bấm <b>🥷 Phục</b> sẽ hiện <b>dấu ✕</b> dọc mọi tuyến đường nối quanh thành (cả ta &amp; địch); chọn dấu ✕ ở <b>🌿 Bụi Rừng</b> được +15% ST tập kích! Quân đi qua <b>💧 Hồ Nước</b> được tiếp sức +8% tốc hành quân!</span>
+          <span><b>⛰️ Ưu/Nhược 7 Địa Hình:</b> Núi (+28% thủ, +15% pháo nhưng chậm &amp; ít lương), Đồng Bằng (+14% tốc &amp; +28% lương nhưng dễ công), Rừng (+22% mai phục, -15% pháo), Sông/Biển (+22–30% thủy sản), Đồi &amp; Sa Mạc!</span>
           <span><b>🏅 Buff Lịch Sử:</b> {{ REGION_LEGACY_MILESTONES.map((m) => `${m.icon}${m.name}`).join(' · ') }}.</span>
         </div>
       </div>

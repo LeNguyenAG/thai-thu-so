@@ -9,6 +9,7 @@ const props = defineProps({
   regionsByCode: { type: Object, default: () => ({}) },
   activeSlots: { type: Array, default: () => [] }, // [{ factionId, regionCode, displayName, teamId, color, kind }]
   selectedRegionCode: { type: String, default: '' },
+  attackableCodes: { type: Array, default: () => [] },
   canAdvanceSeason: { type: Boolean, default: false },
   compact: { type: Boolean, default: false },
 });
@@ -196,6 +197,7 @@ const inspectedEmpireCities = computed(() => {
 });
 
 const inspectedEmpireRegionSet = computed(() => new Set(inspectedEmpire.value?.allOwnedCodes || []));
+const attackableCodeSet = computed(() => new Set(props.attackableCodes || []));
 
 const inspectedNeighbors = computed(() => {
   const dbReg = inspectedRegionDb.value;
@@ -295,17 +297,19 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
             </linearGradient>
           </defs>
 
-          <!-- Nền đại hải -->
-          <rect x="-10" y="-14" width="120" height="124" fill="#0d131a" rx="3" />
+          <!-- Nền bản đồ gốc Đại Hán khớp 100% vị trí địa lý thật -->
+          <rect x="-10" y="-15" width="120" height="130" fill="#14181e" rx="3" />
+          <image href="/assets/han-imperial-atlas-v1.5.1.png" x="-10" y="-15" width="120" height="130" preserveAspectRatio="xMidYMid slice" opacity="0.58" pointer-events="none" />
 
-          <!-- 22 đa giác lãnh thổ -->
+          <!-- 22 đa giác lãnh thổ (sơn màu đổi chủ / chia 2 màu theo thành chiếm được!) -->
           <g v-for="poly in allPolys" :key="poly.code" class="poly-group" @click="handlePolyClick(poly)">
             <polygon
               :points="poly.pointsAttr"
               :fill="regionFill(poly)"
-              :fill-opacity="inspectedCodeEff === poly.code ? 0.95 : inspectedEmpireRegionSet.has(poly.code) ? 0.86 : 0.68"
-              :stroke="activeSlotByRegion[poly.code] ? '#ffe072' : inspectedCodeEff === poly.code ? '#fff5cc' : inspectedEmpireRegionSet.has(poly.code) ? '#f0cf7b' : '#18140f'"
-              :stroke-width="activeSlotByRegion[poly.code] ? 1.15 : inspectedCodeEff === poly.code ? 0.95 : 0.45"
+              :fill-opacity="inspectedCodeEff === poly.code ? 0.78 : inspectedEmpireRegionSet.has(poly.code) ? 0.68 : 0.52"
+              :stroke="activeSlotByRegion[poly.code] ? '#ffe072' : attackableCodeSet.has(poly.code) ? '#7dffb2' : inspectedCodeEff === poly.code ? '#fff5cc' : inspectedEmpireRegionSet.has(poly.code) ? '#f0cf7b' : '#18140f'"
+              :stroke-width="activeSlotByRegion[poly.code] ? 1.15 : attackableCodeSet.has(poly.code) ? 0.95 : inspectedCodeEff === poly.code ? 0.95 : 0.45"
+              :stroke-dasharray="attackableCodeSet.has(poly.code) && !activeSlotByRegion[poly.code] ? '2.2 1.2' : null"
             />
           </g>
 

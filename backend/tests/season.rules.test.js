@@ -5,7 +5,9 @@ import {
   applySeasonBattleResult,
   computeSeasonEmpires,
   createFreshSeason,
+  getEmpireFrontierTargets,
   startNextSeasonState,
+  validateSeasonMatchup,
 } from '../src/services/season.rules.js';
 
 test('Mùa 1 khởi tạo đủ 22 vùng độc lập nguyên bản', () => {
@@ -112,4 +114,62 @@ test('Thống nhất đủ 22 vùng -> Vô địch Mùa 1, ghi Bảng Vàng và 
   assert.equal(season2.hallOfFame.length, 1);
   assert.equal(season2.hallOfFame[0].empireCode, 'KHUONG');
   assert.equal(computeSeasonEmpires(season2).length, 22);
+});
+
+test('Logic Đế chế Mùa Giải: A chiếm trọn B & C thì CẤM B đánh C, gợi ý đúng vùng giáp B, và lưu chính xác danh sách thành chiếm 1 phần', () => {
+  let season = createFreshSeason(1);
+  // 1. Tư Lệ (A) chiếm trọn Kinh Châu (B) và Dự Châu (C)
+  season = applySeasonBattleResult(season, {
+    gameType: 'CONQUEST', mode: 'ONLINE', outcome: 'FULL_CONQUEST', winnerEmpireCode: 'TU_LE',
+    participants: [
+      { regionCode: 'TU_LE', empireCode: 'TU_LE', won: true, citiesHeld: 6 },
+      { regionCode: 'KINH_CHAU', empireCode: 'KINH_CHAU', won: false, citiesHeld: 0 },
+    ],
+  }).season;
+  season = applySeasonBattleResult(season, {
+    gameType: 'CONQUEST', mode: 'ONLINE', outcome: 'FULL_CONQUEST', winnerEmpireCode: 'TU_LE',
+    participants: [
+      { regionCode: 'TU_LE', empireCode: 'TU_LE', won: true, citiesHeld: 8 },
+      { regionCode: 'DU_CHAU', empireCode: 'DU_CHAU', won: false, citiesHeld: 0 },
+    ],
+  }).season;
+
+  // CẤM Kinh Châu (B) tự tuyên chiến với Dự Châu (C) vì cả 2 đều thuộc Đế chế Tư Lệ (A)!
+  const civilWar = validateSeasonMatchup(season, ['KINH_CHAU', 'DU_CHAU']);
+  assert.equal(civilWar.ok, false, 'Không được cho 2 vùng cùng chung 1 Đế chế đánh nhau trong cùng Mùa!');
+
+  // CHO PHÉP Ích Châu (D, giáp Kinh Châu) đánh Kinh Châu (tự quy về Ích Châu vs Đế chế Tư Lệ)!
+  const validAttack = validateSeasonMatchup(season, ['ICH_CHAU', 'KINH_CHAU']);
+  assert.equal(validAttack.ok, true);
+
+  // Gợi ý biên giới của Đế chế Tư Lệ PHẢI bao gồm Ích Châu / Giao Châu / Dương Châu (giáp Kinh Châu!) nhưng KHÔNG bao gồm Kinh Châu hay Dự Châu!
+  const frontier = getEmpireFrontierTargets(season, 'TU_LE');
+  const targetCodes = frontier.targets.map((t) => t.regionCode);
+  assert.ok(targetCodes.includes('ICH_CHAU'), 'Phải gợi ý đánh Ích Châu (giáp vùng Kinh Châu vừa chiếm!)');
+  assert.ok(targetCodes.includes('DUONG_CHAU'), 'Phải gợi ý đánh Dương Châu!');
+  assert.equal(targetCodes.includes('KINH_CHAU'), false, 'Không gợi ý đánh vùng đã chiếm trọn của mình!');
+  assert.equal(targetCodes.includes('DU_CHAU'), false, 'Không gợi ý đánh vùng đã chiếm trọn của mình!');
+
+  // 2. Chiếm 1 phần (3 thành cụ thể của Ích Châu) -> lưu chính xác cityOwners để trận sau xuất hiện đúng 3 thành đó!
+  const partialRes = applySeasonBattleResult(season, {
+    gameType: 'CONQUEST', mode: 'ONLINE', outcome: 'PARTIAL_CONQUEST',
+    regionCityBreakdown: { ICH_CHAU: { TU_LE: 3, ICH_CHAU: 2 } },
+    regionCityOwners: {
+      ICH_CHAU: {
+        ICH_HAN_TRUNG: 'TU_LE',
+        ICH_TU_DONG: 'TU_LE',
+        ICH_BA_QUAN: 'TU_LE',
+        ICH_THANH_DO: 'ICH_CHAU',
+        ICH_KIEN_NINH: 'ICH_CHAU',
+      },
+    },
+    participants: [
+      { regionCode: 'TU_LE', empireCode: 'TU_LE', won: false, citiesHeld: 11 },
+      { regionCode: 'ICH_CHAU', empireCode: 'ICH_CHAU', won: false, citiesHeld: 2 },
+    ],
+  });
+  const ichTerr = partialRes.season.territories.ICH_CHAU;
+  assert.equal(ichTerr.isSplit, true);
+  assert.equal(ichTerr.cityOwners.ICH_HAN_TRUNG, 'TU_LE');
+  assert.equal(ichTerr.cityOwners.ICH_THANH_DO, 'ICH_CHAU');
 });

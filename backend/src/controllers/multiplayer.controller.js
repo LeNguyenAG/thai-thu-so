@@ -58,6 +58,7 @@ const seasonBattleSchema = z.object({
   winnerEmpireCode: z.string().nullable().optional(),
   summary: z.string().max(400).optional(),
   regionCityBreakdown: z.record(z.string(), z.record(z.string(), z.coerce.number().min(0))).optional(),
+  regionCityOwners: z.record(z.string(), z.record(z.string(), z.string().min(2).max(40))).optional(),
   participants: z.array(z.object({
     regionCode: z.string().min(2).max(40),
     empireCode: z.string().min(2).max(40).optional(),

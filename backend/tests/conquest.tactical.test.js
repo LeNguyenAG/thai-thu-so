@@ -10,6 +10,7 @@ import {
   GRAIN_LOGISTICS_RULES,
   TERRAIN_TACTICAL_RULES,
   buildCityTheaterGraph,
+  buildCurvedRoadWaypoints,
   buildTacticalTerrainFeatures,
   canDeployAmbushSquad,
   computeBattleCalendar,
@@ -20,7 +21,9 @@ import {
   computeShiftedRiverPoints,
   evaluateGrainStatus,
   evaluateNodeVisibility,
+  findAlliedRoadPath,
   getTerrainTacticalInfo,
+  isAtlasGeoPointInSea,
   resolveMaritimeProfile,
   rollNextWeather,
 } from '../../frontend/src/data/conquestEngine.js';
@@ -363,4 +366,91 @@ test('Ưu/Nhược 7 Địa Hình (Núi, Đồng Bằng, Rừng, Sông, Đồi, 
   assert.ok(g.nodes.some((n) => n.tier === 'BAI_CA'), 'Chiến trường có Hoàng Hà phải có Bãi Đánh Cá');
   assert.ok(g.nodes.some((n) => n.tier === 'RUNG_SAN'), 'Phải có Rừng Săn Bắn');
   assert.ok(g.nodes.every((n) => Number.isFinite(n.grainStore) && n.grainStore > 0), 'Mọi thành & điểm tài nguyên phải có kho lương dự trữ để chiếm/cướp');
+});
+
+test('Bản đồ gốc Đại Hán: Tương Dương 100% đất liền, tàu lên bờ lập tức đi bộ, đường cong & hành quân xuyên thành đồng minh chuẩn xác', () => {
+  // 1. Tương Dương (45, 55), Lạc Dương (55, 46), Thành Đô (31, 69) phải nằm 100% TRONG ĐẤT LIỀN; biển Đông (92, 55) mới là biển!
+  assert.equal(isAtlasGeoPointInSea(45, 55), false, 'Tương Dương nằm sâu trong đất liền, tuyệt đối không ở ngoài biển!');
+  assert.equal(isAtlasGeoPointInSea(55, 46), false, 'Lạc Dương nằm trong đất liền!');
+  assert.equal(isAtlasGeoPointInSea(31, 69), false, 'Thành Đô nằm trong đất liền!');
+  assert.equal(isAtlasGeoPointInSea(92, 55), true, 'Đông Hải ngoài khơi phải là mặt biển!');
+  assert.equal(isAtlasGeoPointInSea(91, 84), false, 'Đảo Đài Loan là đất đảo, không ngập nước!');
+
+  // 2. Tàu từ biển vào tới đất liền/thành phải lập tức onWater = false (xuống đi bộ!)
+  const fakeNodes = [{ code: 'PORT', x: 1000, y: 1000, tier: 'DO_THANH' }];
+  const fakeTf = {
+    rivers: [],
+    lakes: [],
+    mountains: [],
+    ambushBushes: [],
+    waterMask: {
+      cols: 10, rows: 10, W: 2000, H: 2000,
+      data: new Uint8Array(100).map((_, idx) => ((idx % 10) >= 6 ? 1 : 0)), // Bên phải x >= 1200 là biển, x < 1200 là đất liền!
+    },
+    sea: { useAtlasSea: true, islands: [] },
+  };
+  const atSea = computePointTerrainEffect(1500, 1000, -1, fakeTf, CONQUEST_WEATHER_EVENTS.QUANG_DANG, { nodes: fakeNodes });
+  const onShore = computePointTerrainEffect(800, 1000, -1, fakeTf, CONQUEST_WEATHER_EVENTS.QUANG_DANG, { nodes: fakeNodes });
+  const inCity = computePointTerrainEffect(1010, 1000, -1, fakeTf, CONQUEST_WEATHER_EVENTS.QUANG_DANG, { nodes: fakeNodes });
+  assert.equal(atSea.onWater, true, 'Ngoài mặt biển phải dùng Chiến Thuyền (onWater=true)');
+  assert.equal(onShore.onWater, false, 'Vừa bước vào đất liền phải đi bộ ngay (onWater=false)!');
+  assert.equal(inCity.onWater, false, 'Trong phạm vi thành trì luôn là đất liền!');
+
+  // 3. Đường hành quân uốn lượn (không thẳng đơ) & Tìm đường xuyên thành đồng minh (CẤM bay thẳng khi không có đường!)
+  const pts = buildCurvedRoadWaypoints({ x: 100, y: 500 }, { x: 900, y: 500 }, [{ x: 500, y: 500, r: 120 }], 7);
+  assert.ok(pts.length >= 5);
+  const midPt = pts[Math.floor(pts.length / 2)];
+  assert.ok(Math.abs(midPt.y - 500) >= 40, 'Đường đi phải cong vòng qua chướng ngại vật, không thẳng tắp!');
+
+  const nodeByCode = {
+    A: { code: 'A', ownerId: 'F1', x: 0, y: 0 },
+    B: { code: 'B', ownerId: 'F3', x: 300, y: 0 }, // Đồng minh của F1!
+    C: { code: 'C', ownerId: 'F1', x: 600, y: 0 },
+    E: { code: 'E', ownerId: 'F2', x: 900, y: 0 }, // Địch!
+    Z: { code: 'Z', ownerId: 'F1', x: 1200, y: 0 }, // Thành ta nằm sau thành địch E!
+  };
+  const adj = new Map([
+    ['A', new Set(['B'])],
+    ['B', new Set(['A', 'C'])],
+    ['C', new Set(['B', 'E'])],
+    ['E', new Set(['C', 'Z'])],
+    ['Z', new Set(['E'])],
+  ]);
+  const isAlly = (o1, o2) => o1 === o2 || (o1 === 'F1' && o2 === 'F3') || (o1 === 'F3' && o2 === 'F1');
+  assert.deepEqual(findAlliedRoadPath('A', 'C', 'F1', nodeByCode, adj, isAlly), ['A', 'B', 'C'], 'Cho phép đi dọc quan đạo xuyên qua thành đồng minh B!');
+  assert.deepEqual(findAlliedRoadPath('A', 'E', 'F1', nodeByCode, adj, isAlly), ['A', 'B', 'C', 'E'], 'Cho phép xuất binh dọc đường đồng minh tới đánh thành địch E!');
+  assert.equal(findAlliedRoadPath('A', 'Z', 'F1', nodeByCode, adj, isAlly), null, 'CẤM bay thẳng cắt ngang qua thành địch E không có đường đồng minh!');
+
+  // 4. Chiếm 1 phần (VD: 3 thành cụ thể của Ký Châu) -> trận sau ĐÚNG 3 thành đó xuất hiện trong bản đồ phe chiếm được!
+  const mockRegions = {
+    KHUONG: {
+      code: 'KHUONG', name: 'Khương', short: 'Khương',
+      cities: [{ id: 1, code: 'KH_1', ten: 'Tây Khương', toaDoX: 40, toaDoY: 10, capDoThanh: 5, danSo: 14000, loaiDiaHinh: 'NUI', isCapital: true }],
+    },
+    KY_CHAU: {
+      code: 'KY_CHAU', name: 'Ký Châu', short: 'Ký',
+      cities: [
+        { id: 11, code: 'KY_NGHIEP', ten: 'Nghiệp Thành', toaDoX: 66, toaDoY: 57, capDoThanh: 6, danSo: 22000, loaiDiaHinh: 'DONG_BANG', isCapital: true },
+        { id: 12, code: 'KY_CULOC', ten: 'Cự Lộc', toaDoX: 70, toaDoY: 63, capDoThanh: 4, danSo: 14000, loaiDiaHinh: 'DONG_BANG' },
+        { id: 13, code: 'KY_NAMBI', ten: 'Nam Bì', toaDoX: 74, toaDoY: 66, capDoThanh: 4, danSo: 13000, loaiDiaHinh: 'SONG' },
+        { id: 14, code: 'KY_TRUNGSON', ten: 'Trung Sơn', toaDoX: 64, toaDoY: 68, capDoThanh: 3, danSo: 11000, loaiDiaHinh: 'NUI' },
+      ],
+    },
+    U_CHAU: {
+      code: 'U_CHAU', name: 'U Châu', short: 'U',
+      cities: [{ id: 20, code: 'U_KE', ten: 'Kế Thành', toaDoX: 84, toaDoY: 74, capDoThanh: 5, danSo: 16000, loaiDiaHinh: 'DONG_BANG', isCapital: true }],
+    },
+  };
+  const partialGraph = buildCityTheaterGraph(
+    [
+      {
+        id: 'F1', regionCode: 'KHUONG', regionName: 'Khương', name: 'Khương', color: '#4f64b8',
+        extraRegionShares: [{ regionCode: 'KY_CHAU', share: 75, ownedCityCodes: ['KY_NGHIEP', 'KY_CULOC', 'KY_NAMBI'] }],
+      },
+      { id: 'F2', regionCode: 'U_CHAU', regionName: 'U Châu', name: 'U Châu', color: '#258aa5' },
+    ],
+    mockRegions
+  );
+  const f1KyCities = partialGraph.nodes.filter((n) => n.ownerId === 'F1' && n.originRegionCode === 'KY_CHAU').map((n) => n.code).sort();
+  assert.deepEqual(f1KyCities, ['KY_CULOC', 'KY_NAMBI', 'KY_NGHIEP'], 'Đúng 3 thành đã chiếm của Ký Châu phải xuất hiện trong phe Khương ở trận sau!');
 });

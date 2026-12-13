@@ -43,6 +43,11 @@ import {
   classifyCityTier,
   evaluateRegionLegacyBuffs,
 } from '../data/conquestEngine.js';
+import {
+  computeEmpireAttackableTargets,
+  resolveEmpireBundleClient,
+  validateClientMatchup,
+} from '../data/seasonMatchLogic.js';
 
 const STORAGE_KEY = 'tts_conquest_campaign_v2';
 const FACTION_PALETTE = ['#d94d42', '#3a88d4', '#3aa86f', '#c99330', '#9d5bd2', '#29a8b8'];
@@ -65,34 +70,14 @@ const mp = useMultiplayerStore();
 const canAdvanceSeason = computed(() => ['ADMIN', 'KING'].includes(auth.user?.systemRole));
 
 function resolveSeasonEmpire(regionCode) {
-  const terr = mp.season?.territories?.[regionCode];
-  const localRec = regionRecords.value?.[regionCode];
-  const empireCode = terr?.dominantEmpireCode || terr?.shares?.[0]?.empireCode || localRec?.ownerCode || regionCode;
-  const extraRegionShares = [];
-  const seenExtra = new Set([regionCode]);
-  if (mp.season?.territories) {
-    for (const [rCode, t] of Object.entries(mp.season.territories)) {
-      if (seenExtra.has(rCode)) continue;
-      const sh = t.shares?.find((s) => s.empireCode === empireCode);
-      if (sh && sh.share >= 30) {
-        seenExtra.add(rCode);
-        extraRegionShares.push({ regionCode: rCode, share: sh.share });
-      }
-    }
-  }
-  for (const [rCode, rec] of Object.entries(regionRecords.value || {})) {
-    if (seenExtra.has(rCode)) continue;
-    if (rec?.ownerCode === empireCode) {
-      seenExtra.add(rCode);
-      extraRegionShares.push({ regionCode: rCode, share: 100 });
-    }
-  }
-  return {
-    empireCode,
-    empireName: regionsByCode.value[empireCode]?.name || regionCode,
-    extraRegionShares,
-  };
+  return resolveEmpireBundleClient(mp.season, regionCode, regionsByCode.value, regionRecords.value);
 }
+
+const empireFrontierSuggestion = computed(() => {
+  const firstCode = activeRegionCodes.value[0];
+  if (!firstCode || !Object.keys(regionsByCode.value).length) return { empireCode: firstCode, empireName: '', controlledRegions: [], targets: [] };
+  return computeEmpireAttackableTargets(mp.season, firstCode, regionsByCode.value, regionRecords.value);
+});
 
 async function handleAdvanceSeason() {
   const nextNum = (mp.season?.seasonNumber || 1) + 1;
@@ -131,6 +116,7 @@ function reportLocalSeasonOnce(result) {
     outcome: result.outcome || 'FULL_CONQUEST',
     winnerEmpireCode: result.winnerEmpireCode || result.winnerRegionCode || null,
     regionCityBreakdown: result.regionCityBreakdown || undefined,
+    regionCityOwners: result.regionCityOwners || undefined,
     participants: result.factions.map((f) => ({
       regionCode: f.regionCode,
       empireCode: f.empireCode || resolveSeasonEmpire(f.regionCode).empireCode,
@@ -313,14 +299,19 @@ function setSlotRegion(slotIdx, code) {
   const next = [...selectedCodes.value];
   const existingIdx = next.slice(0, factionCount.value).indexOf(code);
   if (existingIdx >= 0 && existingIdx !== slotIdx) {
-    // Hoán đổi vị trí nếu người dùng chọn vùng đang nằm ở ô khác
     const old = next[slotIdx];
     next[slotIdx] = code;
     next[existingIdx] = old;
   } else {
     next[slotIdx] = code;
   }
+  const check = validateClientMatchup(mp.season, next.slice(0, factionCount.value), regionsByCode.value, regionRecords.value);
+  if (!check.ok) {
+    notice.value = check.reason;
+    return;
+  }
   selectedCodes.value = next;
+  notice.value = '';
 }
 
 function onMapRegionClick(code) {
@@ -350,6 +341,11 @@ function startBattle() {
   const unique = new Set(activeRegionCodes.value);
   if (unique.size < factionCount.value) {
     notice.value = 'Hãy chọn các vùng khác nhau cho mỗi thế lực tham chiến!';
+    return;
+  }
+  const matchupCheck = validateClientMatchup(mp.season, activeRegionCodes.value, regionsByCode.value, regionRecords.value);
+  if (!matchupCheck.ok) {
+    notice.value = matchupCheck.reason;
     return;
   }
   for (const code of activeRegionCodes.value) {
@@ -608,6 +604,27 @@ onMounted(() => {
             <button @click="drawRandomBorderMatchup"><Dices :size="14" /> Gieo xăm giáp biên</button>
           </div>
 
+          <div v-if="empireFrontierSuggestion.targets.length" class="frontier-suggest-box">
+            <small>
+              🎯 <b>Gợi ý vùng biên giới Đế chế {{ empireFrontierSuggestion.empireName }} có thể tiến đánh</b>
+              (đang nắm {{ empireFrontierSuggestion.controlledRegions.length }} vùng — tự chặn đánh nhầm vùng cùng chủ!):
+            </small>
+            <div class="frontier-chips">
+              <button
+                v-for="tg in empireFrontierSuggestion.targets.slice(0, 8)"
+                :key="tg.regionCode"
+                type="button"
+                class="frontier-chip"
+                :class="{ picked: activeRegionCodes.slice(1).includes(tg.regionCode) }"
+                @click="setSlotRegion(1, tg.regionCode)"
+              >
+                ⚔️ {{ tg.regionName }}
+                <small v-if="tg.defenderEmpireCode !== tg.regionCode">(thuộc {{ tg.defenderEmpireName }})</small>
+                <small v-else-if="tg.isSplit">(🌗 Đang chia)</small>
+              </button>
+            </div>
+          </div>
+
           <div class="selector-group">
             <label>Số thế lực giao chiến (2–6 vùng):</label>
             <div class="btn-row">
@@ -838,6 +855,12 @@ onMounted(() => {
 .ownership-strip small{color:#ffd878}
 
 .quick-presets{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.frontier-suggest-box{padding:8px 10px;border-radius:10px;background:rgba(46,35,16,.65);border:1px solid #8a6e38;display:grid;gap:6px}
+.frontier-suggest-box>small{color:#f5df9c;font-size:.76rem;line-height:1.35}
+.frontier-chips{display:flex;gap:5px;flex-wrap:wrap}
+.frontier-chip{padding:4px 9px;border-radius:8px;border:1px solid #9e7d3c;background:#241c12;color:#ffebb3;font-size:.75rem;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;gap:4px}
+.frontier-chip small{color:#c9b48a;font-weight:500}
+.frontier-chip.picked,.frontier-chip:hover{border-color:#ffd45e;background:#453212;color:#fff6cc}
 .quick-presets button{display:inline-flex;justify-content:center;align-items:center;gap:5px;padding:8px;border-radius:9px;border:1px solid #5d4f38;background:#1e1811;color:#f1dfb6;font-size:.77rem;font-weight:700;cursor:pointer}
 .quick-presets button:hover{border-color:#e5bd57;background:#2f2412}
 
