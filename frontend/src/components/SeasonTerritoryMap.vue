@@ -358,7 +358,7 @@ const showNextSeasonBtn = computed(() => props.season?.status === 'UNIFIED' || p
               text-anchor="middle"
               class="map-region-name"
             >
-              {{ poly.short || poly.name }}
+              {{ attackableCodeSet.has(poly.code) && !activeSlotByRegion[poly.code] ? `🎯${poly.short || poly.name}` : (poly.short || poly.name) }}
             </text>
             <text
               v-if="regionSubLabel(poly)"

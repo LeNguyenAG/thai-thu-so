@@ -1265,29 +1265,33 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
       for (let i = 1; i < tp.points.length; i += 1) ctx.lineTo(tp.points[i].x, tp.points[i].y);
       ctx.closePath();
 
-      ctx.globalAlpha = tp.isSubordinate ? 0.095 : 0.075;
+      ctx.globalAlpha = tp.isSubordinate ? 0.22 : 0.17;
       ctx.fillStyle = tp.ownerColor || '#c9a65a';
       ctx.fill();
 
-      ctx.globalAlpha = tp.isSubordinate ? 0.56 : 0.46;
+      ctx.globalAlpha = tp.isSubordinate ? 0.78 : 0.68;
       ctx.strokeStyle = tp.ownerColor || '#e2c47a';
-      ctx.lineWidth = tp.isSubordinate ? 5.2 : 4.2;
-      if (tp.isSubordinate) ctx.setLineDash([22, 12]);
-      else ctx.setLineDash([12, 8]);
+      ctx.lineWidth = tp.isSubordinate ? 6.8 : 5.6;
+      if (tp.isSubordinate) ctx.setLineDash([24, 12]);
+      else ctx.setLineDash([14, 9]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Nhãn địa danh vùng đất cố định (chìm thanh lịch ngay vùng các thành giao chiến)
+      // Nhãn địa danh vùng đất cố định kèm màu thế lực rõ ràng
       if (tp.labelX >= 80 && tp.labelX <= W - 80 && tp.labelY >= 80 && tp.labelY <= H - 80) {
-        ctx.globalAlpha = tp.isSubordinate ? 0.68 : 0.54;
-        ctx.font = tp.isSubordinate ? '900 48px system-ui, sans-serif' : '900 58px system-ui, sans-serif';
+        const lblText = tp.bannerText || tp.regionName.toUpperCase();
+        ctx.globalAlpha = 0.88;
+        ctx.font = tp.isSubordinate ? '900 44px system-ui, sans-serif' : '900 54px system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.lineWidth = 9;
-        ctx.strokeStyle = 'rgba(10, 8, 5, 0.9)';
-        ctx.strokeText(tp.bannerText || tp.regionName.toUpperCase(), tp.labelX, tp.labelY);
-        ctx.fillStyle = tp.isSubordinate ? '#ffe999' : '#f5e4b8';
-        ctx.fillText(tp.bannerText || tp.regionName.toUpperCase(), tp.labelX, tp.labelY);
+        const tw = ctx.measureText(lblText).width;
+        ctx.fillStyle = 'rgba(12, 9, 6, 0.72)';
+        ctx.strokeStyle = tp.ownerColor || '#e2c47a';
+        ctx.lineWidth = 4;
+        ctx.fillRect(tp.labelX - tw / 2 - 26, tp.labelY - 32, tw + 52, 64);
+        ctx.strokeRect(tp.labelX - tw / 2 - 26, tp.labelY - 32, tw + 52, 64);
+        ctx.fillStyle = tp.isSubordinate ? '#ffe999' : '#fff5d6';
+        ctx.fillText(lblText, tp.labelX, tp.labelY);
       }
     }
     ctx.restore();
@@ -1917,6 +1921,62 @@ export function drawCurvedRoadNetwork(ctx, {
     ctx.fill();
   }
 
+  ctx.restore();
+}
+
+const rgbCache = new Map();
+function hexToRgbTriplet(hex = '#d94d42') {
+  if (rgbCache.has(hex)) return rgbCache.get(hex);
+  const clean = String(hex).replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean.padEnd(6, '0').slice(0, 6);
+  const r = parseInt(full.slice(0, 2), 16) || 180;
+  const g = parseInt(full.slice(2, 4), 16) || 120;
+  const b = parseInt(full.slice(4, 6), 16) || 80;
+  const val = `${r}, ${g}, ${b}`;
+  rgbCache.set(hex, val);
+  return val;
+}
+
+/**
+ * Tô màu nhẹ vùng ảnh hưởng của TỪNG THẾ LỰC ngay trong trận (cập nhật tức thì khi chiếm thành mới!)
+ * Giúp người chơi liếc mắt phân biệt ngay phe Đỏ / Xanh / Lục / Tím mà vẫn giữ rõ địa hình bản đồ gốc!
+ */
+export function drawLiveFactionTerritoryTint(ctx, nodes = [], factionById = {}) {
+  if (!nodes?.length) return;
+  ctx.save();
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
+    if (!node.ownerId || node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID) continue;
+    const f = factionById[node.ownerId];
+    if (!f?.color) continue;
+    const rgb = hexToRgbTriplet(f.color);
+    const radius = node.tier === 'DO_THANH'
+      ? 490
+      : node.tier === 'TRONG_TRAN'
+        ? 400
+        : node.tier === 'HUYEN_THANH'
+          ? 330
+          : 255;
+
+    const grad = ctx.createRadialGradient(node.x, node.y, radius * 0.14, node.x, node.y, radius);
+    grad.addColorStop(0, `rgba(${rgb}, 0.30)`);
+    grad.addColorStop(0.52, `rgba(${rgb}, 0.17)`);
+    grad.addColorStop(0.84, `rgba(${rgb}, 0.06)`);
+    grad.addColorStop(1, `rgba(${rgb}, 0)`);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Đường biên ảnh hưởng nét đứt nhẹ quanh từng thành của phe
+    ctx.strokeStyle = `rgba(${rgb}, 0.36)`;
+    ctx.lineWidth = 4;
+    ctx.setLineDash([16, 14]);
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, radius * 0.52, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
   ctx.restore();
 }
 

@@ -264,6 +264,38 @@ function quickPickBorderRival(code) {
   notice.value = `⚔️ Đã chọn đối thủ ${regionsByCode.value[code]?.name || code} vào Ô Đối thủ ${targetIdx + 1}!`;
 }
 
+function autoFillSurroundingOpponents(selfCode) {
+  if (!selfCode || !Object.keys(regionsByCode.value).length) return [];
+  const frontier = computeEmpireAttackableTargets(mp.season, selfCode, regionsByCode.value);
+  const picked = [];
+  const usedEmpires = new Set([frontier.empireCode]);
+  for (const tg of frontier.targets) {
+    if (picked.length >= 5) break;
+    if (picked.includes(tg.regionCode) || usedEmpires.has(tg.defenderEmpireCode)) continue;
+    picked.push(tg.regionCode);
+    usedEmpires.add(tg.defenderEmpireCode);
+  }
+  for (const tg of frontier.targets) {
+    if (picked.length >= 5) break;
+    if (!picked.includes(tg.regionCode)) picked.push(tg.regionCode);
+  }
+  for (const r of regionsList.value) {
+    if (picked.length >= 5) break;
+    if (r.code === selfCode || picked.includes(r.code)) continue;
+    const emp = resolveControllingEmpireClient(mp.season, r.code);
+    if (usedEmpires.has(emp)) continue;
+    picked.push(r.code);
+    usedEmpires.add(emp);
+  }
+  if (picked.length) createOpponentRegions.value = picked;
+  return picked;
+}
+
+watch(createRegionCode, (nextCode, prevCode) => {
+  if (!nextCode || nextCode === prevCode || !regionsList.value.length) return;
+  autoFillSurroundingOpponents(nextCode);
+});
+
 function handleMapSelectRegion(regionCode) {
   if (activeRoom.value) {
     if (mySlot.value && activeRoom.value.status === 'WAITING') {
@@ -272,14 +304,10 @@ function handleMapSelectRegion(regionCode) {
     return;
   }
   if (mapPickTarget.value === 'SELF') {
-    if (createOpponentRegions.value.includes(regionCode)) {
-      const next = [...createOpponentRegions.value];
-      const idx = next.indexOf(regionCode);
-      next[idx] = createRegionCode.value;
-      createOpponentRegions.value = next;
-    }
     createRegionCode.value = regionCode;
-    notice.value = `🛡️ Đã chọn Phe Ta: ${regionsByCode.value[regionCode]?.name || regionCode} — giờ bấm vào vùng khác hoặc gợi ý Giáp Biên để chọn Đối Thủ!`;
+    const picked = autoFillSurroundingOpponents(regionCode);
+    const topNames = picked.slice(0, Math.max(1, effectiveCreateSlots.value - 1)).map((c) => regionsByCode.value[c]?.name || c);
+    notice.value = `🛡️ Đã chọn Phe Ta: ${regionsByCode.value[regionCode]?.name || regionCode} — 🎯 tự gợi ý vùng xung quanh: ${topNames.join(', ')}!`;
     mapPickTarget.value = 0;
   } else {
     const oppIdx = Number(mapPickTarget.value);
@@ -369,6 +397,7 @@ async function initPage() {
       createOpponentRegions.value = defaults.slice(0, 5);
     }
     await refreshLobby();
+    autoFillSurroundingOpponents(createRegionCode.value);
   } catch (err) {
     error.value = apiError(err, 'Không thể khởi tạo Sảnh Đấu Online.');
   } finally {

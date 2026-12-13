@@ -78,6 +78,37 @@ const empireFrontierSuggestion = computed(() => {
   if (!firstCode || !Object.keys(regionsByCode.value).length) return { empireCode: firstCode, empireName: '', controlledRegions: [], targets: [] };
   return computeEmpireAttackableTargets(mp.season, firstCode, regionsByCode.value, regionRecords.value);
 });
+const attackableRegionSet = computed(() => new Set(empireFrontierSuggestion.value.targets.map((t) => t.regionCode)));
+
+function pickAutoSurroundingOpponents(baseCode, totalSlots = Number(factionCount.value) || 2) {
+  const frontier = computeEmpireAttackableTargets(mp.season, baseCode, regionsByCode.value, regionRecords.value);
+  const picked = [baseCode];
+  const usedEmpires = new Set([frontier.empireCode]);
+  // Ưu tiên 1: Các vùng giáp biên trực tiếp của toàn Đế chế (mỗi đối thủ là 1 đế chế riêng biệt!)
+  for (const tg of frontier.targets) {
+    if (picked.length >= 6) break;
+    if (picked.includes(tg.regionCode) || usedEmpires.has(tg.defenderEmpireCode)) continue;
+    picked.push(tg.regionCode);
+    usedEmpires.add(tg.defenderEmpireCode);
+  }
+  // Ưu tiên 2: Nếu thiếu cho trận 5-6 phe, lấy thêm vùng giáp biên còn lại hoặc vùng khác đế chế
+  for (const tg of frontier.targets) {
+    if (picked.length >= 6) break;
+    if (!picked.includes(tg.regionCode)) picked.push(tg.regionCode);
+  }
+  for (const r of regionsList.value) {
+    if (picked.length >= 6) break;
+    if (picked.includes(r.code)) continue;
+    const emp = resolveSeasonEmpire(r.code).empireCode;
+    if (usedEmpires.has(emp)) continue;
+    picked.push(r.code);
+    usedEmpires.add(emp);
+  }
+  return {
+    codes: picked,
+    suggestedNames: picked.slice(1, totalSlots).map((c) => regionsByCode.value[c]?.name || c),
+  };
+}
 
 async function handleAdvanceSeason() {
   const nextNum = (mp.season?.seasonNumber || 1) + 1;
@@ -296,6 +327,15 @@ function resetAll() {
 }
 
 function setSlotRegion(slotIdx, code) {
+  if (slotIdx === 0) {
+    // Khi chọn vùng xuất quân (Phe 1) -> TỰ ĐỘNG gợi ý & điền sẵn các vùng xung quanh có thể đánh!
+    const auto = pickAutoSurroundingOpponents(code, Number(factionCount.value) || 2);
+    selectedCodes.value = auto.codes;
+    notice.value = auto.suggestedNames.length
+      ? `🎯 Đã chọn ${regionsByCode.value[code]?.name || code} — tự gợi ý đối thủ xung quanh: ${auto.suggestedNames.join(', ')}!`
+      : '';
+    return;
+  }
   const next = [...selectedCodes.value];
   const existingIdx = next.slice(0, factionCount.value).indexOf(code);
   if (existingIdx >= 0 && existingIdx !== slotIdx) {
@@ -559,16 +599,18 @@ onMounted(() => {
 
           <div class="svg-map-wrap">
             <svg viewBox="-12 -14 126 128" class="territory-svg">
+              <image href="/assets/han-imperial-atlas-v1.5.1.png" x="-10" y="-15" width="120" height="130" preserveAspectRatio="xMidYMid slice" opacity="0.45" pointer-events="none" />
               <g v-for="poly in allMapPolys" :key="poly.code" class="map-region" @click="onMapRegionClick(poly.code)">
                 <polygon
                   :points="pointsAttr(poly.points)"
                   :fill="ownerColorOf(poly.code)"
-                  :fill-opacity="activeRegionCodes.includes(poly.code) ? 0.72 : 0.34"
-                  :stroke="activeRegionCodes.includes(poly.code) ? '#ffe680' : '#d6be8c'"
-                  :stroke-width="activeRegionCodes.includes(poly.code) ? 1.15 : 0.45"
+                  :fill-opacity="activeRegionCodes.includes(poly.code) ? 0.72 : attackableRegionSet.has(poly.code) ? 0.48 : 0.28"
+                  :stroke="activeRegionCodes.includes(poly.code) ? '#ffe680' : attackableRegionSet.has(poly.code) ? '#7dffb2' : '#d6be8c'"
+                  :stroke-width="activeRegionCodes.includes(poly.code) ? 1.25 : attackableRegionSet.has(poly.code) ? 0.95 : 0.45"
+                  :stroke-dasharray="attackableRegionSet.has(poly.code) && !activeRegionCodes.includes(poly.code) ? '2.2 1.2' : null"
                 />
                 <text :x="poly.label[0]" :y="100 - poly.label[1]" text-anchor="middle" class="map-lbl">
-                  {{ poly.short || poly.name }}
+                  {{ attackableRegionSet.has(poly.code) && !activeRegionCodes.includes(poly.code) ? `🎯${poly.short || poly.name}` : (poly.short || poly.name) }}
                 </text>
                 <text
                   v-if="(regionRecords[poly.code]?.militaryScore || 0) > 0"

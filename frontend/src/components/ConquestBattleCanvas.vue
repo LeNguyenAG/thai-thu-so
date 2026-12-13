@@ -91,6 +91,7 @@ import {
   drawCurvedRoadNetwork,
   drawDynamicWeatherOverlay,
   drawFortressCitadel,
+  drawLiveFactionTerritoryTint,
   drawMarchingSoldiers,
   drawTacticalTerrainOverlay,
 } from '../data/conquestRenderer.js';
@@ -4116,20 +4117,8 @@ function render() {
   }
   ctx.globalAlpha = 1;
 
-  // 2. Vầng lãnh thổ nhẹ
-  for (let i = 0; i < state.nodes.length; i += 1) {
-    const node = state.nodes[i];
-    if (!node.ownerId || node.ownerId === CONQUEST_CONSTANTS.BANDIT_FACTION_ID) continue;
-    const f = state.factionById[node.ownerId];
-    if (!f) continue;
-    const haloR = node.tier === 'DO_THANH' ? 148 : node.tier === 'TRONG_TRAN' ? 118 : 94;
-    ctx.fillStyle = f.color;
-    ctx.globalAlpha = 0.09;
-    ctx.beginPath(); ctx.arc(node.x, node.y, haloR, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 0.14;
-    ctx.beginPath(); ctx.arc(node.x, node.y, haloR * 0.58, 0, Math.PI * 2); ctx.fill();
-  }
-  ctx.globalAlpha = 1;
+  // 2. Tô màu nhẹ vùng thế lực trực tiếp trên sa bàn (cập nhật tức thì khi chiếm thành mới!)
+  drawLiveFactionTerritoryTint(ctx, state.nodes, state.factionById);
 
   // 3. Tuyến đường công binh & Highlight giao tranh (tái sử dụng Set — 0 cấp phát bộ nhớ!)
   if (state.customRoads.length) {
