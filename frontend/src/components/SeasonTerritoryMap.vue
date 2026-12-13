@@ -744,9 +744,9 @@ async function handleDeleteHof(idx) {
 .compact .season-svg{max-height:360px}
 .poly-group{cursor:pointer;transition:opacity .15s}
 .poly-group:hover polygon{fill-opacity:1;stroke:#fff6c8;stroke-width:1.05}
-.map-region-name{fill:#fff8e6;font-size:3.5px;font-weight:900;paint-order:stroke;stroke:#0d0b08;stroke-width:.85px;font-family:'Segoe UI',system-ui,sans-serif}
-.map-region-sub{fill:#ffe599;font-size:2.45px;font-weight:800;paint-order:stroke;stroke:#0d0b08;stroke-width:.65px;font-family:'Segoe UI',system-ui,sans-serif}
-.map-slot-badge{fill:#fff5b8;font-size:2.8px;font-weight:900;paint-order:stroke;stroke:#241305;stroke-width:.85px;font-family:'Segoe UI',system-ui,sans-serif}
+.map-region-name{fill:#fff8e6;font-size:3.5px;font-weight:800;paint-order:stroke;stroke:#0d0b08;stroke-width:.85px;font-family:Inter,'Segoe UI',Roboto,system-ui,sans-serif;letter-spacing:0}
+.map-region-sub{fill:#ffe599;font-size:2.35px;font-weight:700;paint-order:stroke;stroke:#0d0b08;stroke-width:.6px;font-family:Inter,'Segoe UI',Roboto,system-ui,sans-serif;letter-spacing:0}
+.map-slot-badge{fill:#fff5b8;font-size:2.8px;font-weight:800;paint-order:stroke;stroke:#241305;stroke-width:.85px;font-family:Inter,'Segoe UI',Roboto,system-ui,sans-serif;letter-spacing:0}
 
 .map-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:.72rem;color:#bfb093}
 .map-legend span{display:inline-flex;align-items:center;gap:5px}
@@ -817,8 +817,8 @@ async function handleDeleteHof(idx) {
 .emp-row:hover{border-color:#d4a748}
 .rank-no{color:#e6bc5a;font-weight:800;min-width:22px}
 .emp-swatch{width:10px;height:10px;border-radius:3px;flex-shrink:0}
-.emp-info b,.battle-row b,.hof-row b{display:block;color:#f3e2bb}
-.emp-info small,.battle-row small,.hof-row small{color:#a89a81;font-size:.7rem}
+.emp-info b,.battle-row b,.hof-row b{display:block;color:#f3e2bb;font-family:Inter,'Segoe UI',Roboto,system-ui,sans-serif;letter-spacing:0}
+.emp-info small,.battle-row small,.hof-row small{color:#a89a81;font-size:.7rem;font-family:Inter,'Segoe UI',Roboto,system-ui,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums}
 .battle-row{flex-direction:column;align-items:flex-start;gap:2px}
 .empty-note{margin:0;color:#9f927a;font-size:.76rem;line-height:1.45}
 

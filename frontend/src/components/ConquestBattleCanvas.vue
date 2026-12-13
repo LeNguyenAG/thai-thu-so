@@ -130,6 +130,7 @@ const showTouchDock = ref(typeof window !== 'undefined' && (window.innerWidth <=
 const showFactionsDrawer = ref(false);
 const hideFloatingChrome = ref(false);
 const inspectedCityCode = ref(null);
+const inspectedCannonId = ref(null); // Chạm vào ụ Pháo Mai Phục dọc đường để soi tốc độ bắn (phát/s), tầm & sát thương!
 const ambushPlaceMode = ref(false); // Khi bật: chạm lên đường hoặc thành kề để cử quân đi Mai Phục!
 const selectedAmbushId = ref(null);
 const cmdFeedback = ref('');
@@ -3415,7 +3416,53 @@ function syncHud() {
       };
     })(),
     inspectedNode: (() => {
-      // CHỈ HIỆN KHI ẤN 2 LẦN VÀO THÀNH (inspectedCityCode), KHÔNG HIỆN KHI QUƠ CHUỘT QUA!
+      // Nếu đang soi 1 ụ Pháo Mai Phục dọc đường
+      if (inspectedCannonId.value) {
+        const ac = (state.ambushCannons || []).find((x) => x.id === inspectedCannonId.value);
+        if (ac) {
+          const ownerF = state.factionById[ac.ownerId];
+          const interval = Math.max(0.2, Number(ac.interval || ENGINEERING_RULES.CONQUEST.CANNON_INTERVAL || 2.1));
+          const shotsPerSec = (1 / interval).toFixed(2);
+          const dmg = ac.damage || ENGINEERING_RULES.CONQUEST.CANNON_DAMAGE || 4;
+          const splash = ac.splashRadius || ENGINEERING_RULES.CONQUEST.CANNON_SPLASH_RADIUS || 95;
+          const rangePx = ac.range || ENGINEERING_RULES.CONQUEST.CANNON_RANGE || 470;
+          return {
+            code: ac.id,
+            isCannon: true,
+            name: '💣 Ụ Pháo Mai Phục Dọc Đường',
+            tierName: 'Công sự Pháo binh',
+            terrainIcon: '🎯',
+            terrainName: 'Ẩn nấp ven đường',
+            terrainPros: `Tầm bắn xa ${rangePx}px · Nổ lan diện rộng ${splash}px`,
+            terrainCons: `Tồn tại còn ${Math.ceil(ac.timer)}s · Tự lộ hình 4.2s khi khai hỏa`,
+            grainRate: '0.0',
+            grainStore: 0,
+            fogHidden: false,
+            intelNote: '',
+            regen: '0.0',
+            ownerName: ownerF ? (ownerF.regionName || ownerF.baseName) : 'Quân ta',
+            ownerColor: ownerF?.color || ac.color || '#ff9f43',
+            troops: `${Math.ceil(ac.timer)}s`,
+            wallHp: Math.ceil(ac.hp),
+            wallMaxHp: Math.round(ac.maxHp || 30),
+            firepower: {
+              icon: '💣',
+              name: 'Đại Bác Mai Phục',
+              shotsPerSec,
+              unitLabel: 'phát/giây',
+              dmgPerShot: dmg,
+              rangePx,
+              splashRadius: splash,
+              minTroops: 0,
+              active: true,
+              note: `Bắn ${shotsPerSec} phát/giây (mỗi ${interval.toFixed(1)}s) · Sát thương −${dmg} quân/phát`,
+            },
+            generals: [],
+          };
+        }
+        inspectedCannonId.value = null;
+      }
+      // CHỈ HIỆN KHI ẤN 3 LẦN VÀO THÀNH (inspectedCityCode), KHÔNG HIỆN KHI QUƠ CHUỘT QUA!
       const inspectCode = inspectedCityCode.value;
       const n = inspectCode ? state.nodeByCode[inspectCode] : null;
       if (!n) return null;
@@ -3453,8 +3500,34 @@ function syncHud() {
         : [];
       const terrainInfo = getTerrainTacticalInfo(n.terrain);
       const nodeGrainRate = computeNodeGrainPerSec(n, cal.season);
+      const turret = tier.turret || null;
+      const hasPho1 = Boolean(ownerF?.generals?.some((g) => g.role === 'PHO_TUONG_1' && g.stationedCode === n.code && g.status === 'SAN_SANG'));
+      const firepower = turret
+        ? (() => {
+            const interval = Math.max(0.25, Number(turret.interval || 1.6));
+            const shotsPerSec = (1 / interval).toFixed(2);
+            const isCannon = turret.kind === 'CANNON';
+            const dmg = computeCitadelTurretDamage(n, hasPho1);
+            const active = vis.visible ? Math.floor(n.troops) >= (turret.minTroops || 0) : true;
+            return {
+              icon: isCannon ? '💣' : '🏹',
+              name: turret.name,
+              shotsPerSec,
+              unitLabel: isCannon ? 'phát pháo/giây' : 'mũi tên/giây',
+              dmgPerShot: dmg,
+              rangePx: turret.range,
+              splashRadius: turret.splashRadius || 0,
+              minTroops: turret.minTroops || 0,
+              active,
+              note: isCannon
+                ? `Bắn ${shotsPerSec} phát/giây (mỗi ${interval.toFixed(1)}s) · −${dmg} quân/phát${turret.splashRadius ? ` · nổ lan ${turret.splashRadius}px` : ''}`
+                : `Phóng ${shotsPerSec} mũi/giây (mỗi ${interval.toFixed(1)}s) · −${dmg} quân/mũi`,
+            };
+          })()
+        : null;
       return {
         code: n.code,
+        isCannon: false,
         name: n.name,
         tierName: tier.name,
         terrainIcon: terrainInfo.icon,
@@ -3471,6 +3544,7 @@ function syncHud() {
         troops: vis.visible ? Math.floor(n.troops) : '?',
         wallHp: vis.visible ? Math.ceil(n.wallHp ?? n.wallMaxHp ?? tier.wallMaxHp ?? 55) : '?',
         wallMaxHp: vis.visible ? Math.round(n.wallMaxHp ?? tier.wallMaxHp ?? 55) : '?',
+        firepower,
         generals: gens,
       };
     })(),
@@ -3882,18 +3956,19 @@ function drawAmbushCannon(ctx, ac) {
   ctx.fillRect(18, -8.5, 6, 17);
   ctx.restore();
 
-  // Nhãn HP & thời gian to rõ
+  // Nhãn HP & thời gian gọn gàng, kẹp vị trí để không bị che ở sát mép trên màn hình!
   const txt = `💣 ${ac.hp} · ${Math.ceil(ac.timer)}s`;
-  ctx.font = '900 20px system-ui, sans-serif';
+  const badgeTop = Math.max(46, y - 54);
+  ctx.font = '900 19px "Segoe UI", Inter, system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = 'rgba(10, 8, 6, 0.94)';
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.92)';
   ctx.strokeStyle = ac.color;
   ctx.lineWidth = 2.2;
-  ctx.fillRect(x - 62, y - 54, 124, 28);
-  ctx.strokeRect(x - 62, y - 54, 124, 28);
+  ctx.fillRect(x - 58, badgeTop, 116, 26);
+  ctx.strokeRect(x - 58, badgeTop, 116, 26);
   ctx.fillStyle = '#ffe585';
-  ctx.fillText(txt, x, y - 40);
+  ctx.fillText(txt, x, badgeTop + 13);
   ctx.restore();
 }
 
@@ -4114,7 +4189,7 @@ function ensureStaticSceneCache() {
   sctx.setTransform(1, 0, 0, 1, 0, 0);
   sctx.drawImage(bgCanvas, 0, 0);
   sctx.setTransform(pixelScale, 0, 0, pixelScale, 0, 0);
-  drawTacticalTerrainOverlay(sctx, state.terrainFeatures, state.weather, 0, W, H);
+  drawTacticalTerrainOverlay(sctx, state.terrainFeatures, state.weather, 0, W, H, state.nodes, state.factionById);
   drawLiveFactionTerritoryTint(sctx, state.nodes, state.factionById);
   if (state.customRoads.length) {
     for (let i = 0; i < state.customRoads.length; i += 1) {
@@ -4360,12 +4435,12 @@ function render() {
     ctx.lineWidth = 6.5;
     ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke();
 
-    // Đặt nhãn % quân số phía DƯỚI nhãn tên thành (+rr + 114px) để TUYỆT ĐỐI không đè lên lá cờ, tên thành hay thanh máu tường!
-    const badgeY = cy + rr + 96;
-    ctx.font = '900 30px system-ui, sans-serif';
+    // Đặt nhãn % quân số phía DƯỚI nhãn tên thành (kẹp trong khung hình, font tiếng Việt chuẩn không vỡ chữ!)
+    const badgeY = Math.max(64, Math.min(H - 54, cy + rr + 96));
+    ctx.font = '900 28px "Segoe UI", Inter, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const bw = Math.max(170, Math.ceil(ctx.measureText(label).width + 36));
+    const bw = Math.max(176, Math.ceil(ctx.measureText(label).width + 38));
     ctx.fillStyle = 'rgba(12, 9, 6, 0.94)';
     ctx.strokeStyle = '#ffe07a';
     ctx.lineWidth = 3.6;
@@ -4762,6 +4837,7 @@ function resetDragState() {
 
 function closeInspectedNode() {
   inspectedCityCode.value = null;
+  inspectedCannonId.value = null;
   hoveredCode = null;
   syncHud();
 }
@@ -4852,6 +4928,18 @@ function onPointerDown(e) {
   const pt = canvasCoords(e);
   const hit = findNodeAt(pt.x, pt.y, isTouch, pt.drawW, pt.z);
 
+  // Chạm trực tiếp vào ụ Pháo Mai Phục trên đường -> mở thẻ soi tốc độ bắn (phát/giây), tầm & sát thương!
+  if (!hit && state.ambushCannons?.length) {
+    const cRad = isTouch ? 92 : 68;
+    const hitCannon = state.ambushCannons.find((ac) => Math.hypot(ac.x - pt.x, ac.y - pt.y) <= cRad);
+    if (hitCannon) {
+      inspectedCannonId.value = hitCannon.id;
+      inspectedCityCode.value = null;
+      syncHud();
+      return;
+    }
+  }
+
   // Hàm kiểm tra ẤN 3 LẦN LIÊN TIẾP VÀO CÙNG 1 THÀNH (<= 650ms) mới bật thẻ thông tin thành!
   const registerCityTripleTap = (code) => {
     const nowTap = performance.now();
@@ -4859,6 +4947,7 @@ function onPointerDown(e) {
       lastNodeTap.count += 1;
       lastNodeTap.ts = nowTap;
       if (lastNodeTap.count >= 3) {
+        inspectedCannonId.value = null;
         inspectedCityCode.value = code;
         lastNodeTap = { code: null, count: 0, ts: 0 };
         syncHud();
@@ -5308,34 +5397,6 @@ onBeforeUnmount(() => {
           >
             {{ it.icon }}
           </button>
-          <button
-            v-if="!f.isAi && !f.eliminated"
-            class="eng-btn"
-            tabindex="-1"
-            :title="`Mở Đường Mới (${formatBindingLabel(controlProfiles[f.id]?.bindings?.buildRoad)})`"
-            @click="triggerControlAction(f.id, 'buildRoad')"
-          >🛤️</button>
-          <button
-            v-if="!f.isAi && !f.eliminated"
-            class="eng-btn"
-            tabindex="-1"
-            :title="`Lập Doanh Trại Tạm có Cung Thủ tầm gần (${formatBindingLabel(controlProfiles[f.id]?.bindings?.buildCamp)})`"
-            @click="triggerControlAction(f.id, 'buildCamp')"
-          >🏕️</button>
-          <button
-            v-if="!f.isAi && !f.eliminated"
-            class="eng-btn cannon-btn"
-            tabindex="-1"
-            :title="`Đặt Pháo Mai Phục dọc đường tầm xa (${formatBindingLabel(controlProfiles[f.id]?.bindings?.buildCannon)})`"
-            @click="triggerControlAction(f.id, 'buildCannon')"
-          >💣</button>
-          <button
-            v-if="!f.isAi && !f.eliminated"
-            class="eng-btn"
-            tabindex="-1"
-            :title="`Cử Quân Mai Phục ẩn nấp ven đường (${formatBindingLabel(controlProfiles[f.id]?.bindings?.deployAmbush)})`"
-            @click="toggleAmbushMode"
-          >🥷</button>
           <button v-if="!f.isAi && !f.eliminated" class="surr-ico" tabindex="-1" title="Đầu hàng bảo toàn quân" @click="surrenderFaction(f.id)">
             <Flag :size="11" />
           </button>
@@ -5346,6 +5407,9 @@ onBeforeUnmount(() => {
         <span v-if="isObserver" class="spec-pill" title="Góc nhìn Người Quan Sát: thấy 100% quân số, tường thành, võ tướng & phục binh của tất cả các phe!">👁️ QUAN SÁT · THẤY 100%</span>
         <span v-if="hud.biome" class="biome-pill" :title="hud.biome.summary">{{ hud.biome.icon }} {{ hud.biome.name }}</span>
         <span class="clock-pill"><Crown :size="13" /> {{ formatTime(hud.elapsed) }}</span>
+        <button v-if="!isObserver" class="ctrl-btn" :class="{ gold: showTouchDock }" tabindex="-1" title="Bật/Tắt thanh lệnh nhanh (Đường, Trại, Pháo Mai Phục, Mai Phục, % xuất quân)" @click="showTouchDock = !showTouchDock">
+          🎛️ <span class="hide-sm">Lệnh</span>
+        </button>
         <button v-if="!isObserver" class="ctrl-btn gold" tabindex="-1" title="Đổi kiểu điều khiển (Bàn Trái / Bàn Phải / Chuột) & Gán từng nút" @click="showControls = true; showHelp = false; showHistory = false">
           <Sliders :size="13" /> <span class="hide-sm">Phím/Chuột</span>
         </button>
@@ -5463,6 +5527,16 @@ onBeforeUnmount(() => {
           <button class="close-x-btn" tabindex="-1" aria-label="Đóng thông tin thành" @pointerdown.stop.prevent="closeInspectedNode" @click.stop.prevent>
             <X :size="15" />
           </button>
+        </div>
+        <div v-if="hud.inspectedNode.firepower" class="nic-firepower">
+          <div class="nic-fp-row">
+            <b>{{ hud.inspectedNode.firepower.icon }} {{ hud.inspectedNode.firepower.name }}</b>
+            <span class="nic-fp-rate">{{ hud.inspectedNode.firepower.shotsPerSec }} {{ hud.inspectedNode.firepower.unitLabel }}</span>
+          </div>
+          <p class="nic-fp-desc">
+            🎯 {{ hud.inspectedNode.firepower.note }} · Tầm <b>{{ hud.inspectedNode.firepower.rangePx }}px</b>
+            <template v-if="!hud.inspectedNode.firepower.active"> · ⚠️ Cần ≥{{ hud.inspectedNode.firepower.minTroops }} quân để bắn</template>
+          </p>
         </div>
         <div class="nic-terrain">
           <div class="nic-t-row">
@@ -5674,6 +5748,10 @@ onBeforeUnmount(() => {
 .w-grain{display:inline-flex;align-items:center;gap:2px;font-weight:800;white-space:nowrap}
 .w-grain small{font-size:.66rem;opacity:.92}
 .nic-terrain{padding:5px 7px;border-radius:7px;background:rgba(30,24,16,.88);border:1px solid #4c3e2a;display:grid;gap:2px}
+.nic-firepower{padding:5px 7px;border-radius:7px;background:rgba(46,24,12,.9);border:1px solid #b56835;display:grid;gap:2px}
+.nic-fp-row{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.73rem;color:#ffdca3}
+.nic-fp-rate{padding:1px 6px;border-radius:999px;background:#4a250d;border:1px solid #ff9e4a;color:#fff0b8;font-size:.69rem;font-weight:800;white-space:nowrap}
+.nic-fp-desc{margin:0;font-size:.68rem;line-height:1.3;color:#f5d5b5}
 .nic-t-row{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.73rem;color:#ffe6a3}
 .nic-grain{color:#9cf7b8;font-weight:800;font-size:.71rem;white-space:nowrap}
 .nic-pros,.nic-cons{margin:0;font-size:.68rem;line-height:1.28}
@@ -5705,7 +5783,7 @@ onBeforeUnmount(() => {
 .ctrl-btn.gold{border-color:#d4ab48;background:#35270f;color:#ffeba6}
 .ctrl-btn.danger{border-color:#8a443c;color:#f2a69c}
 
-.stage-banner{position:absolute;left:50%;top:calc(52px + env(safe-area-inset-top));transform:translateX(-50%);z-index:18;padding:6px 16px;border:1px solid #e8c36b;border-radius:999px;background:rgba(24,18,10,.92);color:#ffe69e;font:800 .86rem Georgia,serif;pointer-events:none;white-space:nowrap;max-width:calc(100dvw - 24px);overflow:hidden;text-overflow:ellipsis}
+.stage-banner{position:absolute;left:50%;top:calc(52px + env(safe-area-inset-top));transform:translateX(-50%);z-index:18;padding:6px 16px;border:1px solid #e8c36b;border-radius:999px;background:rgba(24,18,10,.92);color:#ffe69e;font:800 .86rem "Segoe UI",Inter,system-ui,sans-serif;pointer-events:none;white-space:nowrap;max-width:calc(100dvw - 24px);overflow:hidden;text-overflow:ellipsis}
 .node-intel-card{position:absolute;left:calc(8px + env(safe-area-inset-left));bottom:calc(54px + env(safe-area-inset-bottom));z-index:23;width:min(315px,calc(100dvw - 16px));padding:8px 10px;border-radius:10px;border:1px solid color-mix(in srgb,var(--nc) 65%,#6b593a);border-left:4px solid var(--nc);background:rgba(16,12,8,.94);display:grid;gap:6px;pointer-events:auto;font-variant-numeric:tabular-nums;box-shadow:0 6px 18px rgba(0,0,0,.72)}
 .nic-head{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:.78rem;color:#fff0c4}
 .nic-title{display:grid;min-width:0;flex:1}
@@ -5727,7 +5805,7 @@ onBeforeUnmount(() => {
 .help-card{width:min(960px,100%);max-height:90dvh;overflow:auto;-webkit-overflow-scrolling:touch;display:grid;gap:12px;padding:16px 18px;border:1px solid #a88645;border-radius:14px;background:#1a1510}
 .history-modal{width:min(720px,100%)}
 .help-card>header{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.help-card h3{margin:0;color:#f6e2b5;font:700 1.05rem Georgia,serif}
+.help-card h3{margin:0;color:#f6e2b5;font:800 1.05rem "Segoe UI",Inter,system-ui,sans-serif}
 .help-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
 .help-cols section{padding:12px;border:1px solid #4c402d;border-radius:12px;background:#13100c;display:grid;gap:6px}
 .help-cols h4{margin:0;color:#eed291;font-size:.88rem}

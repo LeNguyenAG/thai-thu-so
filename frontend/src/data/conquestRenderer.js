@@ -1446,7 +1446,7 @@ export function drawFortressCitadel(ctx, node, faction, { elapsed, hoveredCode, 
  * - Miền sinh thái bản đồ chính (Sa mạc, Sơn lâm, Bình nguyên, Gò đồi)
  * - Bờ Biển & Quần Đảo Thủy Chiến + Hệ thống Sông Thật Đổi Dòng (Hoàng Hà, Trường Giang, Hán Thủy...) + Hồ Lớn + Dãy Núi Hiểm Yếu!
  */
-export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapsed = 0, W = 3200, H = 1800) {
+export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapsed = 0, W = 3200, H = 1800, liveNodes = null, factionById = null) {
   if (!terrainFeatures) return;
   const isFlood = weather?.code === 'NUOC_LEN';
   const isLowTide = weather?.code === 'NUOC_RONG';
@@ -1474,44 +1474,101 @@ export function drawTacticalTerrainOverlay(ctx, terrainFeatures, weather, elapse
     ctx.restore();
   }
 
-  // 0b. Đường biên giới & vùng lãnh thổ cố định từng Châu (cắt gọn theo khung đã tự tính, kèm nhãn vùng TRỰC THUỘC!)
+  // 0b. Đường biên giới & vùng lãnh thổ ĐỒNG BỘ MÀU TRỰC TIẾP KHI CHIẾM THÀNH (toàn vùng hoặc chia 2 màu tỷ lệ!)
   if (terrainFeatures.territoryPolygons?.length) {
     ctx.save();
     ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
     for (const tp of terrainFeatures.territoryPolygons) {
       if (!tp.points?.length) continue;
+
+      // Tính màu chủ quản THỰC TẾ của vùng đất này dựa trên các thành đang chiếm trong trận!
+      let fillStyle = tp.ownerColor || '#c9a65a';
+      let strokeColor = tp.ownerColor || '#e2c47a';
+      let liveBanner = tp.bannerText || tp.regionName.toUpperCase();
+      let isLiveSplit = false;
+
+      if (Array.isArray(liveNodes) && factionById) {
+        const regCities = liveNodes.filter((n) => n.isDbCity && (n.originRegionCode === tp.regionCode || n.regionCode === tp.regionCode));
+        if (regCities.length > 0) {
+          const counts = new Map();
+          for (let ci = 0; ci < regCities.length; ci += 1) {
+            const oid = regCities[ci].ownerId;
+            if (!oid || oid === CONQUEST_CONSTANTS.BANDIT_FACTION_ID) continue;
+            counts.set(oid, (counts.get(oid) || 0) + 1);
+          }
+          const ranked = Array.from(counts.entries())
+            .map(([fid, cnt]) => ({
+              fid,
+              cnt,
+              pct: Math.round((cnt / regCities.length) * 100),
+              color: factionById[fid]?.color || tp.ownerColor || '#c9a65a',
+              short: factionById[fid]?.regionName || factionById[fid]?.baseName || fid,
+            }))
+            .sort((a, b) => b.cnt - a.cnt);
+
+          if (ranked.length === 1) {
+            fillStyle = ranked[0].color;
+            strokeColor = ranked[0].color;
+            const ownerName = ranked[0].short.toUpperCase();
+            liveBanner = ranked[0].short.toLowerCase() === tp.regionName.toLowerCase()
+              ? tp.regionName.toUpperCase()
+              : `${tp.regionName.toUpperCase()} · THUỘC ${ownerName}`;
+          } else if (ranked.length >= 2) {
+            isLiveSplit = true;
+            strokeColor = ranked[0].color;
+            let minX = Infinity; let maxX = -Infinity;
+            for (let pi = 0; pi < tp.points.length; pi += 1) {
+              if (tp.points[pi].x < minX) minX = tp.points[pi].x;
+              if (tp.points[pi].x > maxX) maxX = tp.points[pi].x;
+            }
+            const grad = ctx.createLinearGradient(minX, 0, Math.max(minX + 10, maxX), 0);
+            let cursor = 0;
+            ranked.forEach((sh, si) => {
+              const start = Math.max(0, Math.min(1, cursor));
+              const end = si === ranked.length - 1 ? 1 : Math.max(start, Math.min(1, cursor + sh.cnt / regCities.length));
+              grad.addColorStop(start, sh.color);
+              grad.addColorStop(Math.max(start, end - 0.015), sh.color);
+              cursor = end;
+            });
+            fillStyle = grad;
+            liveBanner = `${tp.regionName.toUpperCase()} · ${ranked.slice(0, 2).map((s) => `${s.pct}% ${s.short.toUpperCase()}`).join(' / ')}`;
+          }
+        }
+      }
+
       ctx.beginPath();
       ctx.moveTo(tp.points[0].x, tp.points[0].y);
       for (let i = 1; i < tp.points.length; i += 1) ctx.lineTo(tp.points[i].x, tp.points[i].y);
       ctx.closePath();
 
-      ctx.globalAlpha = tp.isSubordinate ? 0.22 : 0.17;
-      ctx.fillStyle = tp.ownerColor || '#c9a65a';
+      ctx.globalAlpha = isLiveSplit ? 0.27 : (tp.isSubordinate ? 0.24 : 0.2);
+      ctx.fillStyle = fillStyle;
       ctx.fill();
 
-      ctx.globalAlpha = tp.isSubordinate ? 0.78 : 0.68;
-      ctx.strokeStyle = tp.ownerColor || '#e2c47a';
-      ctx.lineWidth = tp.isSubordinate ? 6.8 : 5.6;
-      if (tp.isSubordinate) ctx.setLineDash([24, 12]);
+      ctx.globalAlpha = tp.isSubordinate ? 0.78 : 0.7;
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = tp.isSubordinate ? 6.4 : 5.2;
+      if (tp.isSubordinate || isLiveSplit) ctx.setLineDash([22, 12]);
       else ctx.setLineDash([14, 9]);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Nhãn địa danh vùng đất cố định kèm màu thế lực rõ ràng
+      // Nhãn địa danh vùng đất cố định kèm màu thế lực rõ ràng (font tiếng Việt chuẩn không lỗi dấu!)
       if (tp.labelX >= 80 && tp.labelX <= W - 80 && tp.labelY >= 80 && tp.labelY <= H - 80) {
-        const lblText = tp.bannerText || tp.regionName.toUpperCase();
         ctx.globalAlpha = 0.88;
-        ctx.font = tp.isSubordinate ? '900 44px system-ui, sans-serif' : '900 54px system-ui, sans-serif';
+        ctx.font = (tp.isSubordinate || isLiveSplit)
+          ? '900 38px "Segoe UI", Inter, system-ui, sans-serif'
+          : '900 48px "Segoe UI", Inter, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        const tw = ctx.measureText(lblText).width;
-        ctx.fillStyle = 'rgba(12, 9, 6, 0.72)';
-        ctx.strokeStyle = tp.ownerColor || '#e2c47a';
-        ctx.lineWidth = 4;
-        ctx.fillRect(tp.labelX - tw / 2 - 26, tp.labelY - 32, tw + 52, 64);
-        ctx.strokeRect(tp.labelX - tw / 2 - 26, tp.labelY - 32, tw + 52, 64);
-        ctx.fillStyle = tp.isSubordinate ? '#ffe999' : '#fff5d6';
-        ctx.fillText(lblText, tp.labelX, tp.labelY);
+        const tw = ctx.measureText(liveBanner).width;
+        ctx.fillStyle = 'rgba(12, 9, 6, 0.74)';
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 3.8;
+        ctx.fillRect(tp.labelX - tw / 2 - 22, tp.labelY - 28, tw + 44, 56);
+        ctx.strokeRect(tp.labelX - tw / 2 - 22, tp.labelY - 28, tw + 44, 56);
+        ctx.fillStyle = (tp.isSubordinate || isLiveSplit) ? '#ffe999' : '#fff5d6';
+        ctx.fillText(liveBanner, tp.labelX, tp.labelY);
       }
     }
     ctx.restore();
@@ -2072,37 +2129,37 @@ export function drawCurvedRoadNetwork(ctx, {
     const isHighlighted = !staticOnly && Boolean(highlightPathEdges?.has(em.key));
 
     if (isSea) {
-      // Thủy lộ trên biển: hào quang xanh đậm + nét đứt vàng-lam rất rõ!
+      // Thủy lộ trên biển: mảnh gọn sắc nét
       tracePts(pts);
-      ctx.strokeStyle = 'rgba(8, 34, 58, 0.72)';
-      ctx.lineWidth = 22;
+      ctx.strokeStyle = 'rgba(8, 34, 58, 0.62)';
+      ctx.lineWidth = 16;
       ctx.setLineDash([]);
       ctx.stroke();
 
       tracePts(pts);
       ctx.strokeStyle = isHighlighted ? '#ffe97d' : '#7ae8ff';
-      ctx.lineWidth = isHighlighted ? 11 : 8.5;
-      ctx.setLineDash([28, 20]);
+      ctx.lineWidth = isHighlighted ? 9 : 6.5;
+      ctx.setLineDash([26, 20]);
       ctx.lineDashOffset = staticOnly ? 0 : -elapsed * 16;
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      // Quan Đạo đất liền: bóng tối sâu + nền đường cát vàng sáng + tim đường đá cổ (SIÊU RÕ!)
+      // Quan Đạo đất liền gọn gàng, rõ lối đi, không rối mắt!
       tracePts(pts);
-      ctx.strokeStyle = 'rgba(20, 13, 6, 0.88)';
-      ctx.lineWidth = isHighlighted ? 34 : 28;
+      ctx.strokeStyle = 'rgba(20, 13, 6, 0.78)';
+      ctx.lineWidth = isHighlighted ? 26 : 19;
       ctx.setLineDash([]);
       ctx.stroke();
 
       tracePts(pts);
-      ctx.strokeStyle = isHighlighted ? '#ffdc75' : '#d6b474';
-      ctx.lineWidth = isHighlighted ? 21 : 16;
+      ctx.strokeStyle = isHighlighted ? '#ffdc75' : '#cfa968';
+      ctx.lineWidth = isHighlighted ? 16 : 10.5;
       ctx.stroke();
 
       tracePts(pts);
-      ctx.strokeStyle = isHighlighted ? '#fff7d1' : 'rgba(255, 240, 200, 0.72)';
-      ctx.lineWidth = 5;
-      ctx.setLineDash([18, 16]);
+      ctx.strokeStyle = isHighlighted ? '#fff7d1' : 'rgba(255, 240, 200, 0.56)';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([16, 18]);
       ctx.stroke();
       ctx.setLineDash([]);
     }

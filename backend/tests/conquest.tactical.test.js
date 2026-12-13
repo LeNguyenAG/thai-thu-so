@@ -657,4 +657,28 @@ test('Gợi ý kèo Công Bằng / Khuyên 1 cân 2 / 1 cân 3 & Bảng Thống 
   assert.equal(tuLeSide.totalCities, 9);
   assert.equal(report.verdict.status, 'BOSS_1V3');
   assert.ok(report.verdict.coalitionSuggestion?.buttonLabel.includes('1 cân 3'));
+
+  // 4. Mạng lưới Quan Đạo gọn gàng (MST + tối đa 7 tuyến chiến thuật), liên thông 100%, không rối tơ vò!
+  const cleanGraph = buildCityTheaterGraph(
+    [
+      { id: 'F1', regionCode: 'TU_LE', regionName: 'Tư Lệ', name: 'Tư Lệ', color: '#e5484d' },
+      { id: 'F2', regionCode: 'KINH_CHAU', regionName: 'Kinh Châu', name: 'Kinh Châu', color: '#3b82f6' },
+    ],
+    mockRegions
+  );
+  assert.ok(
+    cleanGraph.edges.length <= cleanGraph.nodes.length + 7,
+    `Số tuyến đường (${cleanGraph.edges.length}) phải gọn gàng <= nodes + 7 (${cleanGraph.nodes.length + 7}) để không rối như tơ vò!`
+  );
+  // Kiểm tra liên thông 100%
+  const visited = new Set();
+  const q = [cleanGraph.nodes[0].code];
+  visited.add(q[0]);
+  while (q.length) {
+    const cur = q.shift();
+    for (const nb of cleanGraph.adjacency.get(cur) || []) {
+      if (!visited.has(nb)) { visited.add(nb); q.push(nb); }
+    }
+  }
+  assert.equal(visited.size, cleanGraph.nodes.length, 'Mọi thành & điểm chiến lược phải liên thông 100%!');
 });

@@ -1428,97 +1428,145 @@ export function buildCityTheaterGraph(selectedFactions, regionsByCode, W = 5400,
     passNames,
   };
 
-  // 7. Tạo mạng lưới quan đạo logic theo khoảng cách địa lý thực:
+  // 7. Tạo MẠNG LƯỚI QUAN ĐẠO CHIẾN THUẬT GỌN GÀNG (KHÔNG RỐI NHƯ TƠ VÒ!):
+  // - Bước 7a: Dựng Cây Khung Nhỏ Nhất (MST) nối thông 100% thành trì & địa điểm với 0 đường cắt chéo!
+  // - Bước 7b: Bổ sung có chọn lọc vài tuyến huyết mạch / ngã 3-4 chiến lược (cấm đường song song góc hẹp <32°, cấm cắt xuyên qua thành khác, tối đa 2 Ngã 4 sắc nét trên toàn bản đồ!)
   const adjacency = new Map(nodes.map((n) => [n.code, new Set()]));
   const edges = [];
+  const byCode = Object.fromEntries(nodes.map((n) => [n.code, n]));
+
+  const maxDegreeFor = (node) => {
+    if (node.tier === 'DO_THANH' || node.tier === 'QUAN_AI_BIEN') return 4;
+    if (node.tier === 'TRONG_TRAN') return 3;
+    if (node.regionCode === 'NEUTRAL') return 2;
+    return 3;
+  };
+
+  const segmentsCross = (a, b, c, d) => {
+    if (a.code === c.code || a.code === d.code || b.code === c.code || b.code === d.code) return { cross: false, angle: 90 };
+    const ccw = (p1, p2, p3) => (p3.y - p1.y) * (p2.x - p1.x) > (p2.y - p1.y) * (p3.x - p1.x);
+    const hit = (ccw(a, c, d) !== ccw(b, c, d)) && (ccw(a, b, c) !== ccw(a, b, d));
+    if (!hit) return { cross: false, angle: 90 };
+    const v1x = b.x - a.x; const v1y = b.y - a.y;
+    const v2x = d.x - c.x; const v2y = d.y - c.y;
+    const dot = Math.abs(v1x * v2x + v1y * v2y) / Math.max(1, Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y));
+    const angle = (Math.acos(Math.min(1, dot)) * 180) / Math.PI;
+    return { cross: true, angle };
+  };
+
+  const hasAcuteAngleConflict = (na, nb) => {
+    const checkAt = (pivot, other) => {
+      const angNew = Math.atan2(other.y - pivot.y, other.x - pivot.x);
+      for (const nbCode of adjacency.get(pivot.code) || []) {
+        const ex = byCode[nbCode];
+        if (!ex) continue;
+        const angOld = Math.atan2(ex.y - pivot.y, ex.x - pivot.x);
+        let diff = Math.abs(angNew - angOld);
+        if (diff > Math.PI) diff = Math.PI * 2 - diff;
+        if ((diff * 180) / Math.PI < 30) return true;
+      }
+      return false;
+    };
+    return checkAt(na, nb) || checkAt(nb, na);
+  };
+
+  const passesThroughOtherNode = (na, nb) => {
+    const dx = nb.x - na.x;
+    const dy = nb.y - na.y;
+    const len2 = dx * dx + dy * dy || 1;
+    for (let i = 0; i < nodes.length; i += 1) {
+      const m = nodes[i];
+      if (m.code === na.code || m.code === nb.code) continue;
+      const t = ((m.x - na.x) * dx + (m.y - na.y) * dy) / len2;
+      if (t <= 0.12 || t >= 0.88) continue;
+      const d = Math.hypot(m.x - (na.x + dx * t), m.y - (na.y + dy * t));
+      if (d < 165) return true;
+    }
+    return false;
+  };
+
   const addEdge = (a, b) => {
-    if (a === b || adjacency.get(a)?.has(b)) return;
+    if (a === b || adjacency.get(a)?.has(b)) return false;
     adjacency.get(a).add(b);
     adjacency.get(b).add(a);
     edges.push([a, b]);
+    return true;
   };
 
-  // 7a. Nối nội bộ từng vùng (mỗi thành nối 2 thành gần nhất cùng vùng hoặc cùng phe)
-  for (const faction of selectedFactions) {
-    const group = nodes.filter((n) => n.ownerId === faction.id);
-    for (const a of group) {
-      const nearest = group
-        .filter((b) => b.code !== a.code)
-        .sort((u, v) => Math.hypot(u.x - a.x, u.y - a.y) - Math.hypot(v.x - a.x, v.y - a.y));
-      if (nearest[0]) addEdge(a.code, nearest[0].code);
-      if (nearest[1]) addEdge(a.code, nearest[1].code);
-    }
-  }
-
-  // 7b. Nối các địa điểm trung lập & quan ải lịch sử với 3-4 điểm kề gần nhất
-  const midNodes = nodes.filter((n) => n.regionCode === 'NEUTRAL');
-  for (const m of midNodes) {
-    const nearestAll = nodes
-      .filter((b) => b.code !== m.code)
-      .sort((u, v) => Math.hypot(u.x - m.x, u.y - m.y) - Math.hypot(v.x - m.x, v.y - m.y));
-    const links = m.tier === 'QUAN_AI_BIEN' ? 4 : 3;
-    for (let k = 0; k < Math.min(links, nearestAll.length); k += 1) {
-      addEdge(m.code, nearestAll[k].code);
-    }
-  }
-
-  // 7c. Đảm bảo mỗi phe đều có tuyến xuất binh nối vào hành lang trung tâm / biên giới
-  for (const faction of selectedFactions) {
-    const fNodes = nodes.filter((n) => n.ownerId === faction.id);
-    const pairs = [];
-    for (const a of fNodes) {
-      for (const m of midNodes) pairs.push({ a, m, dist: Math.hypot(a.x - m.x, a.y - m.y) });
-    }
-    pairs.sort((u, v) => u.dist - v.dist);
-    let added = 0;
-    for (const p of pairs) {
-      if (added >= 4) break;
-      if (!adjacency.get(p.a.code)?.has(p.m.code)) {
-        addEdge(p.a.code, p.m.code);
-        added += 1;
-      }
-    }
-  }
-
-  // 7d. Đảm bảo đồ thị LIÊN THÔNG 100% (kể cả khi 1 đế chế có vùng trực thuộc nằm xa, vẫn có quan đạo nối liền!)
+  // 7a. Kruskal Minimum Spanning Tree trên toàn bộ thành trì & điểm chiến lược -> 0 đường cắt chéo, liên thông 100%!
   if (nodes.length > 1) {
-    const getComponents = () => {
-      const seen = new Set();
-      const comps = [];
-      for (const n of nodes) {
-        if (seen.has(n.code)) continue;
-        const comp = [];
-        const q = [n.code];
-        seen.add(n.code);
-        while (q.length) {
-          const cur = q.shift();
-          comp.push(cur);
-          for (const nb of adjacency.get(cur) || []) {
-            if (!seen.has(nb)) { seen.add(nb); q.push(nb); }
-          }
-        }
-        comps.push(comp);
+    const allPairs = [];
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const na = nodes[i];
+        const nb = nodes[j];
+        const dist = Math.hypot(na.x - nb.x, na.y - nb.y);
+        // Ưu tiên nhẹ nối cùng phe trong MST để hình thành hậu phương rõ rệt
+        const sameFactionDiscount = na.ownerId && na.ownerId === nb.ownerId ? 0.88 : 1.0;
+        allPairs.push({ a: na, b: nb, dist, weight: dist * sameFactionDiscount });
       }
-      return comps;
+    }
+    allPairs.sort((u, v) => u.weight - v.weight);
+
+    const parent = new Map(nodes.map((n) => [n.code, n.code]));
+    const findRoot = (c) => {
+      let r = c;
+      while (parent.get(r) !== r) r = parent.get(r);
+      let cur = c;
+      while (parent.get(cur) !== r) { const nxt = parent.get(cur); parent.set(cur, r); cur = nxt; }
+      return r;
     };
-    const byCode = Object.fromEntries(nodes.map((n) => [n.code, n]));
-    let comps = getComponents();
-    while (comps.length > 1) {
-      let bestPair = null;
-      let bestDist = Infinity;
-      for (const aCode of comps[0]) {
-        const na = byCode[aCode];
-        for (let ci = 1; ci < comps.length; ci += 1) {
-          for (const bCode of comps[ci]) {
-            const nb = byCode[bCode];
-            const d = Math.hypot(na.x - nb.x, na.y - nb.y);
-            if (d < bestDist) { bestDist = d; bestPair = [aCode, bCode]; }
-          }
+
+    for (const p of allPairs) {
+      const ra = findRoot(p.a.code);
+      const rb = findRoot(p.b.code);
+      if (ra !== rb) {
+        parent.set(ra, rb);
+        addEdge(p.a.code, p.b.code);
+      }
+    }
+
+    // 7b. Thêm có chọn lọc các tuyến chiến thuật phụ (tạo vòng đánh bọc hậu & tối đa 2 Ngã 4 sắc nét!)
+    const maxExtraLoops = Math.min(7, Math.max(2, Math.floor(nodes.length * 0.34)));
+    let extraAdded = 0;
+    let totalCrossings = 0;
+    const maxCrossings = 2;
+
+    // Ưu tiên: (1) Nối biên giới 2 phe / Quan Ải biên, (2) Đường ngắn không cắt chéo
+    const loopCandidates = allPairs
+      .filter((p) => !adjacency.get(p.a.code).has(p.b.code) && p.dist <= 1950)
+      .sort((u, v) => {
+        const uFront = (u.a.ownerId !== u.b.ownerId || u.a.tier === 'QUAN_AI_BIEN' || u.b.tier === 'QUAN_AI_BIEN') ? 0.82 : 1;
+        const vFront = (v.a.ownerId !== v.b.ownerId || v.a.tier === 'QUAN_AI_BIEN' || v.b.tier === 'QUAN_AI_BIEN') ? 0.82 : 1;
+        return (u.dist * uFront) - (v.dist * vFront);
+      });
+
+    for (const cand of loopCandidates) {
+      if (extraAdded >= maxExtraLoops) break;
+      const { a, b } = cand;
+      if (adjacency.get(a.code).size >= maxDegreeFor(a)) continue;
+      if (adjacency.get(b.code).size >= maxDegreeFor(b)) continue;
+      if (hasAcuteAngleConflict(a, b)) continue;
+      if (passesThroughOtherNode(a, b)) continue;
+
+      let crossCount = 0;
+      let badAngle = false;
+      for (let ei = 0; ei < edges.length; ei += 1) {
+        const ea = byCode[edges[ei][0]];
+        const eb = byCode[edges[ei][1]];
+        const chk = segmentsCross(a, b, ea, eb);
+        if (chk.cross) {
+          crossCount += 1;
+          if (chk.angle < 48) badAngle = true;
         }
       }
-      if (!bestPair) break;
-      addEdge(bestPair[0], bestPair[1]);
-      comps = getComponents();
+      if (badAngle || crossCount >= 2) continue;
+      if (crossCount === 1 && totalCrossings >= maxCrossings) continue;
+
+      if (addEdge(a.code, b.code)) {
+        extraAdded += 1;
+        totalCrossings += crossCount;
+      }
     }
   }
 
@@ -2454,8 +2502,8 @@ export function buildCurvedRoadWaypoints(nodeA, nodeB, obstacles = [], seed = 1)
   const px = -uy;
   const py = ux;
 
-  // Độ cong tự nhiên né chướng ngại vật (đặc biệt Núi Khổng Lồ r=260-360px, Hồ, Đầm Lầy!) — KHÔNG BAO GIỜ thẳng đơ!
-  let bend = ((seed % 2 === 0 ? 1 : -1) * Math.min(145, Math.max(46, dist * 0.12))) * (0.78 + ((seed % 5) * 0.09));
+  // Độ cong mềm mại tự nhiên né núi/hồ (gọn gàng, KHÔNG vòng vèo rối mắt!)
+  let bend = ((seed % 2 === 0 ? 1 : -1) * Math.min(82, Math.max(28, dist * 0.065))) * (0.82 + ((seed % 4) * 0.06));
   const midX = (nodeA.x + nodeB.x) * 0.5;
   const midY = (nodeA.y + nodeB.y) * 0.5;
   let worstOb = null;
@@ -2464,11 +2512,11 @@ export function buildCurvedRoadWaypoints(nodeA, nodeB, obstacles = [], seed = 1)
     const ob = obstacles[i];
     const obR = ob.r || 130;
     // Kiểm tra khoảng cách từ tâm chướng ngại vật tới đoạn thẳng nối A-B
-    const tProj = Math.max(0.15, Math.min(0.85, ((ob.x - nodeA.x) * dx + (ob.y - nodeA.y) * dy) / (dist * dist)));
+    const tProj = Math.max(0.18, Math.min(0.82, ((ob.x - nodeA.x) * dx + (ob.y - nodeA.y) * dy) / (dist * dist)));
     const qx = nodeA.x + dx * tProj;
     const qy = nodeA.y + dy * tProj;
     const dLine = Math.hypot(ob.x - qx, ob.y - qy);
-    const overlap = (obR + 95) - dLine;
+    const overlap = (obR + 75) - dLine;
     if (overlap > worstOverlap) {
       worstOverlap = overlap;
       worstOb = ob;
@@ -2476,10 +2524,10 @@ export function buildCurvedRoadWaypoints(nodeA, nodeB, obstacles = [], seed = 1)
   }
   if (worstOb) {
     const side = ((worstOb.x - midX) * px + (worstOb.y - midY) * py) >= 0 ? -1 : 1;
-    const detour = Math.min(540, Math.max(Math.abs(bend), (worstOb.r || 160) + 125));
+    const detour = Math.min(340, Math.max(Math.abs(bend), (worstOb.r || 150) + 85));
     bend = side * detour;
   }
-  const sCurve = ((seed % 3) - 1) * Math.min(55, dist * 0.055);
+  const sCurve = ((seed % 3) - 1) * Math.min(26, dist * 0.025);
   const c1x = nodeA.x + dx * 0.33 + px * (bend * 0.82 + sCurve);
   const c1y = nodeA.y + dy * 0.33 + py * (bend * 0.82 + sCurve);
   const c2x = nodeA.x + dx * 0.67 + px * (bend * 0.82 - sCurve);

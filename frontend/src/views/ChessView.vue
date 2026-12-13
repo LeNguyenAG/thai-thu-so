@@ -909,14 +909,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .chess-page{display:grid;gap:14px}
 .chess-hero{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:20px 22px;border-top:3px solid #d9a74a;background:radial-gradient(circle at 86% 14%,#b87d2c28,transparent 38%),linear-gradient(145deg,#1d1711,#110e0a)}
-.chess-hero h1{margin:4px 0 8px;color:#f7e4b8;font:800 clamp(22px,2.7vw,33px) Georgia,serif}
+.chess-hero h1{margin:4px 0 8px;color:#f7e4b8;font:800 clamp(22px,2.7vw,33px) "Segoe UI",Inter,system-ui,sans-serif}
 .chess-hero p{margin:0;max-width:860px;color:#cfc2aa;line-height:1.52;font-size:.88rem}
 .hero-btns{display:flex;gap:8px;flex-wrap:wrap}
 
 .modal-backdrop{position:fixed;inset:0;z-index:200;background:#070604e0;display:grid;place-items:center;padding:16px}
 .guide-modal{width:min(1040px,100%);max-height:92vh;overflow:auto;padding:22px;border:1px solid #b58f48;display:grid;gap:14px;background:#17130e}
 .guide-modal>header{display:flex;justify-content:space-between;align-items:center}
-.guide-modal h2{margin:2px 0 0;color:#f6e2b6;font:700 1.3rem Georgia,serif}
+.guide-modal h2{margin:2px 0 0;color:#f6e2b6;font:700 1.3rem "Segoe UI",Inter,system-ui,sans-serif}
 .icon-close{border:1px solid #63533a;background:#241d15;color:#f5e1b8;border-radius:9px;padding:7px;cursor:pointer;display:grid}
 .guide-tabs{display:flex;gap:7px;flex-wrap:wrap}
 .guide-tabs button{padding:8px 13px;border-radius:9px;border:1px solid #594b34;background:#1a1510;color:#ded0b4;font-weight:700;font-size:.8rem;cursor:pointer}
@@ -936,7 +936,7 @@ onBeforeUnmount(() => {
 .lobby-grid{display:grid;grid-template-columns:1.15fr 1fr;gap:14px;align-items:start}
 .setup-card,.army-card{padding:18px;display:grid;gap:13px}
 .setup-card>header,.army-card>header{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
-.setup-card h2,.army-card h2{margin:2px 0 0;color:#f5e1b6;font:700 1.2rem Georgia,serif}
+.setup-card h2,.army-card h2{margin:2px 0 0;color:#f5e1b6;font:700 1.2rem "Segoe UI",Inter,system-ui,sans-serif}
 
 .pair-row{display:grid;grid-template-columns:1fr auto 1fr;gap:10px;align-items:stretch}
 .region-pick{display:grid;gap:5px;padding:11px;border-radius:11px;background:#18140f;border:1px solid #4c402e}

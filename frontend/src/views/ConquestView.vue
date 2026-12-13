@@ -261,6 +261,15 @@ const battleConfig = computed(() => {
 });
 
 const ownershipStats = computed(() => {
+  if (mp.empires?.length) {
+    return mp.empires.slice(0, 6).map((e) => ({
+      code: e.empireCode,
+      name: e.empireName,
+      color: e.color || '#b8944f',
+      count: e.weightedRegions,
+      score: regionRecords.value[e.empireCode]?.militaryScore || 0,
+    }));
+  }
   const counts = {};
   for (const rec of Object.values(regionRecords.value)) {
     const owner = rec.ownerCode || rec.code;
@@ -272,11 +281,37 @@ const ownershipStats = computed(() => {
     .slice(0, 6);
 });
 
+const localMapSplitGradients = computed(() => {
+  const terrs = mp.season?.territories || {};
+  const list = [];
+  for (const poly of allMapPolys) {
+    const t = terrs[poly.code];
+    if (!t || !t.isSplit || !t.shares?.length) continue;
+    const stops = [];
+    let cursor = 0;
+    t.shares.forEach((s, idx) => {
+      const start = Math.max(0, Math.min(100, cursor));
+      const end = idx === t.shares.length - 1 ? 100 : Math.max(start, Math.min(100, cursor + Number(s.share || 0)));
+      stops.push({ offset: `${start}%`, color: s.color || poly.color });
+      stops.push({ offset: `${Math.max(start, end - 0.8)}%`, color: s.color || poly.color });
+      cursor = end;
+    });
+    list.push({ id: `cq-split-${poly.code}`, stops });
+  }
+  return list;
+});
+
 function pointsAttr(points) {
   return (points || []).map(([x, y]) => `${x},${100 - y}`).join(' ');
 }
 
 function ownerColorOf(code) {
+  // ĐỒNG BỘ 100% MÀU CHIẾM ĐƯỢC & CHIA MÀU TỪ MÙA GIẢI!
+  const terr = mp.season?.territories?.[code];
+  if (terr?.shares?.length) {
+    if (terr.isSplit && terr.shares.length > 1) return `url(#cq-split-${code})`;
+    return terr.shares[0].color || allMapPolys.find((p) => p.code === terr.shares[0].empireCode)?.color || '#5e5342';
+  }
   const rec = regionRecords.value[code];
   const owner = rec?.ownerCode || code;
   return regionRecords.value[owner]?.color || allMapPolys.find((p) => p.code === code)?.color || '#5e5342';
@@ -689,12 +724,25 @@ onMounted(() => {
 
           <div class="svg-map-wrap">
             <svg viewBox="-12 -14 126 128" class="territory-svg">
+              <defs>
+                <linearGradient
+                  v-for="grad in localMapSplitGradients"
+                  :key="grad.id"
+                  :id="grad.id"
+                  x1="0%"
+                  y1="0%"
+                  x2="100%"
+                  y2="100%"
+                >
+                  <stop v-for="(st, si) in grad.stops" :key="si" :offset="st.offset" :stop-color="st.color" />
+                </linearGradient>
+              </defs>
               <image href="/assets/han-imperial-atlas-v1.5.1.png" x="-10" y="-15" width="120" height="130" preserveAspectRatio="xMidYMid slice" opacity="0.45" pointer-events="none" />
               <g v-for="poly in allMapPolys" :key="poly.code" class="map-region" @click="onMapRegionClick(poly.code)">
                 <polygon
                   :points="pointsAttr(poly.points)"
                   :fill="ownerColorOf(poly.code)"
-                  :fill-opacity="activeRegionCodes.includes(poly.code) ? 0.72 : attackableRegionSet.has(poly.code) ? 0.48 : 0.28"
+                  :fill-opacity="activeRegionCodes.includes(poly.code) ? 0.78 : (mp.season?.territories?.[poly.code]?.isSplit || (mp.season?.territories?.[poly.code]?.dominantEmpireCode && mp.season.territories[poly.code].dominantEmpireCode !== poly.code)) ? 0.68 : attackableRegionSet.has(poly.code) ? 0.48 : 0.3"
                   :stroke="activeRegionCodes.includes(poly.code) ? '#ffe680' : attackableRegionSet.has(poly.code) ? '#7dffb2' : '#d6be8c'"
                   :stroke-width="activeRegionCodes.includes(poly.code) ? 1.25 : attackableRegionSet.has(poly.code) ? 0.95 : 0.45"
                   :stroke-dasharray="attackableRegionSet.has(poly.code) && !activeRegionCodes.includes(poly.code) ? '2.2 1.2' : null"
@@ -978,14 +1026,14 @@ onMounted(() => {
 <style scoped>
 .conquest-page{display:grid;gap:14px}
 .cq-hero{display:flex;justify-content:space-between;align-items:center;gap:18px;padding:20px 22px;border-top:3px solid #63b582;background:radial-gradient(circle at 86% 14%,#2d8c5a2b,transparent 38%),linear-gradient(145deg,#151d17,#100e0b)}
-.cq-hero h1{margin:4px 0 8px;color:#f4e2b8;font:800 clamp(22px,2.6vw,32px) Georgia,serif}
+.cq-hero h1{margin:4px 0 8px;color:#f4e2b8;font:800 clamp(22px,2.6vw,32px) "Segoe UI",Inter,system-ui,sans-serif}
 .cq-hero p{margin:0;max-width:800px;color:#c2cbbd;line-height:1.52;font-size:.88rem}
 .hero-btns{display:flex;gap:8px;flex-wrap:wrap}
 
 .guide-backdrop{position:fixed;inset:0;z-index:130;background:#070604dd;display:grid;place-items:center;padding:16px}
 .guide-modal{width:min(980px,100%);max-height:92vh;overflow:auto;padding:22px;border:1px solid #a88747;display:grid;gap:14px}
 .guide-modal>header{display:flex;justify-content:space-between;align-items:center}
-.guide-modal h2{margin:3px 0 0;color:#f5e1b6;font:700 1.3rem Georgia,serif}
+.guide-modal h2{margin:3px 0 0;color:#f5e1b6;font:700 1.3rem "Segoe UI",Inter,system-ui,sans-serif}
 .icon-close{border:1px solid #63533a;background:#241d15;color:#f5e1b8;border-radius:9px;padding:7px;cursor:pointer;display:grid}
 .guide-body{display:grid;gap:12px}
 .guide-body article{padding:14px;border:1px solid #4c402d;border-radius:12px;background:#14110d;display:grid;gap:8px}
@@ -997,7 +1045,7 @@ onMounted(() => {
 .lobby-top-grid{display:grid;grid-template-columns:1.18fr 1fr;gap:14px;align-items:start}
 .map-card,.config-card{padding:18px;display:grid;gap:12px}
 .map-card>header,.config-card>header{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.map-card h2,.config-card h2{margin:2px 0 0;color:#f4e0b5;font:700 1.18rem Georgia,serif;display:inline-flex;align-items:center;gap:7px}
+.map-card h2,.config-card h2{margin:2px 0 0;color:#f4e0b5;font:700 1.18rem "Segoe UI",Inter,system-ui,sans-serif;display:inline-flex;align-items:center;gap:7px}
 
 .slot-indicator{display:flex;gap:5px;flex-wrap:wrap}
 .slot-indicator button{padding:4px 9px;border-radius:8px;border:1px solid #594c36;border-left:3px solid var(--sc);background:#1b1610;color:#ded0b4;font-size:.73rem;cursor:pointer}
@@ -1077,7 +1125,7 @@ onMounted(() => {
 
 .history-panel{padding:16px 18px;display:grid;gap:10px}
 .history-panel>header{display:flex;justify-content:space-between;align-items:center}
-.history-panel h3{margin:0;display:inline-flex;align-items:center;gap:7px;color:#f2dca8;font:700 1.05rem Georgia,serif}
+.history-panel h3{margin:0;display:inline-flex;align-items:center;gap:7px;color:#f2dca8;font:700 1.05rem "Segoe UI",Inter,system-ui,sans-serif}
 .history-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px}
 .history-item{padding:10px 12px;border-radius:10px;background:#17130e;border:1px solid #463a28;border-left:3px solid #d4aa5a;display:grid;gap:4px;font-size:.78rem;color:#e6d7b8}
 .history-item small{color:#9a8d77;margin-right:6px}
@@ -1088,7 +1136,7 @@ onMounted(() => {
 
 .result-card{display:grid;justify-items:center;text-align:center;gap:12px;padding:28px 22px;border-top:3px solid #e8c363}
 .gold-crown{color:#f0c457}
-.result-card h2{margin:0;color:#f7e4b9;font:800 1.8rem Georgia,serif}
+.result-card h2{margin:0;color:#f7e4b9;font:800 1.8rem "Segoe UI",Inter,system-ui,sans-serif}
 .unlocked-banner{padding:9px 16px;border-radius:10px;background:#1b3324;border:1px solid #57b57a;color:#b2f7cb;font-weight:700;font-size:.86rem}
 .res-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;width:min(960px,100%)}
 .res-grid article{padding:13px;border:1px solid color-mix(in srgb,var(--fc) 55%,#4a3e2c);border-left:4px solid var(--fc);border-radius:11px;background:#19140f;text-align:left;display:grid;gap:4px}
